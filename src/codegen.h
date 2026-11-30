@@ -1707,17 +1707,14 @@ struct CodeGen {
     // ------------------------------------------------------------------
     // Driver.
 
-    // The program's C, in two parts: between them the driver splices the
-    // runtime's extern support (runtime_ext.h), which is written against
-    // the types in the first.
+    // Between these parts the driver inserts runtime extern support and user
+    // headers, both of which can refer to the generated types.
     string head;     // Types and data.
-    string result;   // Includes, prototypes and code.
+    string result;   // Prototypes and code.
     string ExportHeader();
 
-    // Extern-support C and user headers are inputs to this emission, not
-    // process state that the driver must install before constructing us.
     // A function the extern support declares gets no prototype here.
-    CodeGen(Ast &_ast, string_view runtime_ext_text, const vector<string> &headers,
+    CodeGen(Ast &_ast, string_view runtime_ext_text,
             bool _norfcheck = false, bool _library = false, bool _sharedlibrary = false,
             int64_t _maxstacks = 0, bool _noelide = false, bool _linedirs = false)
         : ast(_ast), library(_library), sharedlibrary(_sharedlibrary),
@@ -1807,18 +1804,9 @@ struct CodeGen {
             }
             externs += "};\n";
         }
-        string includes;
-        for (auto inc : headers) {
-            // Forward slashes even for a Windows path: a backslash inside a
-            // header name is undefined, and every C compiler on Windows takes
-            // the slash form.
-            for (auto &c : inc) if (c == '\\') c = '/';
-            Append(includes, "#include \"", inc, "\"\n");
-        }
         Append(head, "\n/* ---- types ---- */\n#pragma pack(push, 1)\n", tdecls, pdata,
                "#pragma pack(pop)\n\n/* ---- data ---- */\n", data);
-        Append(result, "\n/* ---- includes ---- */\n", includes,
-               "\n/* ---- extern prototypes ---- */\n", externs,
+        Append(result, "\n/* ---- extern prototypes ---- */\n", externs,
                "\n/* ---- prototypes ---- */\n", protos, "\n/* ---- code ---- */\n", code);
     }
 };

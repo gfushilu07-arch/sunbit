@@ -49,3 +49,18 @@ def check_jit_runtime(exe, base):
                 expected_root = path.parent.as_posix() + "/"
                 if "after 1000 9" not in result.stdout or expected_root not in result.stdout:
                     raise RuntimeError(f"incorrect runtime output/resource root:\n{text}")
+
+        # Request both products with the caller, header and output in separate
+        # directories. The emitted C must still be usable after moving the tree.
+        src = root / "with header"
+        src.mkdir()
+        (src / "answer.h").write_text("static inline int64_t answer(void) { return 17; }\n")
+        (src / "main.goose").write_text("extern fn answer() -> i64;\nfn main() { print(answer()); }\n")
+        output = Path("generated C/program.c")
+        result = subprocess.run([exe, "--jit", "--include", "with header/answer.h", "-o", output,
+                                 src / "main.goose"], cwd=root, env=env,
+                                capture_output=True, text=True, timeout=60)
+        if result.returncode or result.stdout.strip() != "17":
+            raise RuntimeError(f"JIT with a separate C output directory:\n{result.stdout}{result.stderr}")
+        if '#include "../with header/answer.h"' not in (root / output).read_text(encoding="utf-8"):
+            raise RuntimeError("emitted C lost its relative header path")

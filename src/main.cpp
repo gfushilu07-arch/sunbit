@@ -1784,23 +1784,13 @@ int Main(int argc, char **argv) {
         // part: a header-only adapter needs no separate compilation or loading.
         for (auto &pkg : ast.packages)
             includes.insert(includes.end(), pkg.cheaders.begin(), pkg.cheaders.end());
-        // A quoted include resolves against the including file's own directory
-        // first, so the --include headers are written relative to where the .c
-        // goes: the generated file then compiles wherever the tree sits,
-        // instead of carrying this machine's absolute paths. A name that is
-        // not a file from here is one the C compiler is meant to find on its
-        // own include path, and is left alone. A JIT run has no file to be
-        // relative to and resolves them from the working directory.
-        if (!outfile.empty())
-            for (auto &inc : includes)
-                if (FileExists(inc)) inc = RelativeTo(inc, DirOf(outfile));
         // The extern-support runtime is written against the generated types,
         // so it goes in after them rather than up front.
         string_view runtime_ext_text;
         for (auto &rf : runtime_files)
             if (string_view(rf.name) == "runtime_ext.h") runtime_ext_text = rf.text;
         auto stackcfg = StackConfigOf(cdefines);
-        CodeGen cg(ast, runtime_ext_text, includes, norfcheck, library, shared,
+        CodeGen cg(ast, runtime_ext_text, norfcheck, library, shared,
                    stackcfg.maxstacks, noelide, debuginfo);
         if (stacks) cg.StackReport(msgs, stackcfg);
         // The packages whose native parts the program needs, which a JIT
@@ -1838,10 +1828,19 @@ int Main(int argc, char **argv) {
                        RuntimeSections({ "jit_c.h" }));
             if (separate)
                 Append(out, RuntimeSections({ "runtime.h" }), cg.head,
-                       RuntimeSections({ "runtime_ext.h" }), cg.result);
+                       RuntimeSections({ "runtime_ext.h" }));
             else
                 Append(out, RuntimeSections({ "runtime.h", "runtime_impl.h", "runtime_threads.h" }),
-                       cg.head, RuntimeSections({ "runtime_ext.h", "runtime_os.h" }), cg.result);
+                       cg.head, RuntimeSections({ "runtime_ext.h", "runtime_os.h" }));
+            Append(out, "\n/* ---- includes ---- */\n");
+            for (auto inc : includes) {
+                // The C on disk can move with its headers. TinyCC compiles a
+                // string, even when -o and --jit are requested together.
+                if (FileExists(inc))
+                    inc = embedded ? AbsolutePath(inc) : RelativeTo(inc, DirOf(outfile));
+                Append(out, "#include \"", ForwardSlashes(inc), "\"\n");
+            }
+            out += cg.result;
             if (embedded)
                 Append(out, "\nvoid gs_jit_cleanup(void) { gs_aligned_free(gs_stks); gs_stks = NULL; "
                             "gs_nstks = 0; }\n");
