@@ -23,7 +23,7 @@
 | 已修复 · 引用 | [relative_function_argument_after_clear](../test/errors_tc/relative_function_argument_after_clear.goose) | §5.1、§7.6 | 将函数作为实参时，检查器应保留对其捕获引用的使用信息。开发版按原始预期拒绝清空操作。 |
 | 已修复 · 引用 | [relative_function_view_shadow_initializer](../test/errors_tc/relative_function_view_shadow_initializer.goose) | §5.1、§7.5–7.6 | 同名局部绑定的初始化表达式仍解析到外层函数。开发版按该绑定找到捕获的引用。 |
 | 已修复 · 引用 | [relative_unshadowed_function_view](../test/errors_tc/relative_unshadowed_function_view.goose) | §5.1、§7.5–7.6 | 内层遮蔽结束后，开发版恢复外层函数及其捕获信息。 |
-| 阻断 · 控制流 | [dispatch_partial_assignment](../test/errors_tc/dispatch_partial_assignment.goose) | §4.4、§8.2 | 变量必须在每条可达的分派路径上完成赋值才可读取。当前漏报。 |
+| 已修复 · 控制流 | [dispatch_partial_assignment](../test/errors_tc/dispatch_partial_assignment.goose) | §4.4、§8.2 | 开发版要求所有能返回的分派路径都完成赋值，遗漏时在读取处报错。 |
 | 阻断 · 控制流 | [for_rebound_optional_sequence](../test/errors_tc/for_rebound_optional_sequence.goose) | §3.8、§6.5 | 循环体改变可空序列绑定后，再次读取需要有效的非空判断。当前漏报。 |
 | 已修复 · 类型 | [nonreturning_call_destination](../test/errors_tc/nonreturning_call_destination.goose) | §7.3 | 上游漏报声明结果与目的类型不匹配。Sunbit 0.1.0-dev.1 在调用处检查声明结果，包括直接转发的多返回值。 |
 | 阻断 · 返回路径 | [pool_default_zero_count](../test/errors_tc/pool_default_zero_count.goose) | §5.4、§7.3 | 零个元素时默认值不求值，仍需报告缺少返回值的路径。 |
@@ -31,10 +31,10 @@
 | 阻断 · 返回路径 | [pool_default_mutable_count](../test/errors_tc/pool_default_mutable_count.goose) | §5.4、§7.3 | 经可写别名改变的数量参与控制流分析。当前漏报缺少返回值。 |
 | 阻断 · 返回路径 | [pool_default_realloc_count](../test/errors_tc/pool_default_realloc_count.goose) | §5.4、§7.3 | 调整池中区间并保留原元素时，默认值可能不求值。当前漏报缺少返回值。 |
 | 已修复 · 错误输出 | [fixed_assignment_defer](../test/codegen/fixed_assignment_defer.goose) | §4.4、§6.6 | 上游在 -O1 和 -O2 输出 42。Sunbit 0.1.0-dev 已修复，调用方写回结果前，延迟动作仍观察到旧值 7。 |
-| 兼容 · 合法程序遭拒 | [conditional_argument_assignment](../test/codegen/conditional_argument_assignment.goose) | §2、§4.4 | 前一个实参已完成初始化，后一个实参可以使用它。当前误报重复赋值。 |
-| 兼容 · 合法程序遭拒 | [dispatch_argument_assignment](../test/codegen/dispatch_argument_assignment.goose) | §4.4、§8.2 | 实参求值一次，实际分派到的分支完成赋值。当前误报。 |
-| 兼容 · 合法程序遭拒 | [let_assigned_in_argument](../test/typing/let_assigned_in_argument.goose) | §2、§4.4 | 实参内一次合法的延后初始化被误报为再次赋值。 |
-| 兼容 · 合法程序遭拒 | [relative_loop_sequence](../test/storage/relative_loop_sequence.goose) | §4.4、§6.5 | 构造循环序列的调用只求值一次。当前误报赋值错误。 |
+| 已修复 · 实参 | [conditional_argument_assignment](../test/codegen/conditional_argument_assignment.goose) | §2、§4.4 | 前一个实参已完成初始化时，后一个实参可以读取它或借用它。 |
+| 已修复 · 控制流 | [dispatch_argument_assignment](../test/codegen/dispatch_argument_assignment.goose) | §4.4、§8.2 | 实参依次求值一次，各分支可分别初始化同一个外层 `let`。 |
+| 已修复 · 实参 | [let_assigned_in_argument](../test/typing/let_assigned_in_argument.goose) | §2、§4.4 | 实参内可以完成一次延后初始化，调用返回后可读。 |
+| 已修复 · 实参 | [relative_loop_sequence](../test/storage/relative_loop_sequence.goose) | §4.4、§6.5 | 生成循环序列的实参只求值一次，循环体可访问其元素。 |
 | 已修复 · 合法程序遭拒 | [relative_shadowed_function_view](../test/storage/relative_shadowed_function_view.goose) | §5.1、§7.5 | 嵌套函数此处捕获同名内层整数，开发版允许在外层引用已用完时清空数组。 |
 | 兼容 · 生成失败 | [named_result_field_link_conversion](../test/storage/named_result_field_link_conversion.goose) | §4.3 | 转换返回数组时应保留指向字段的相对链接。合法程序在生成 C 时报告内部错误。 |
 | 兼容 · 生成失败 | [named_result_unlinked_conversion](../test/storage/named_result_unlinked_conversion.goose) | §4.3、§5.2 | 可选链接为空时也应能完成合法的返回值转换。生成 C 时报告内部错误。 |
@@ -90,3 +90,13 @@ macOS arm64 全量 baseline 使用带断言、内置四个原生模块的编译�
 对照 Rust 1.90 的 `compiler/rustc_passes/src/upvars.rs`，自由变量由已经解析的局部声明标识追踪。Swift 6.2 的 `lib/Sema/TypeCheckCaptures.cpp` 会传播嵌套闭包的捕获信息。Sunbit 的收缩检查需提前查看尚未特化的后续语句，因此在现有词法遍历中保存源声明，在类型检查阶段沿静态函数值查询函数体。整个改动使用现有 C++ 前端。OOPSLA 2024 的 Capture Separation Calculus 把捕获信息纳入类型和并行分离检查，本次修复仅涉及现有单线程收缩规则的判定。[rustc 实现](https://github.com/rust-lang/rust/blob/1.90.0/compiler/rustc_passes/src/upvars.rs) · [Swift 实现](https://github.com/swiftlang/swift/blob/swift-6.2-RELEASE/lib/Sema/TypeCheckCaptures.cpp) · [作者论文](https://doi.org/10.1145/3649853)
 
 macOS arm64 带断言、内置四个原生模块的完整 baseline 用时 381 秒。19 组共 **6,007 项通过，15 次预期失败，0 项意外失败**。按独立夹具计，仍有 **6 个发行阻断和 7 个兼容限制**。其中两个代码生成夹具各在两个优化级别计入 XFAIL。CLI 与 LSP 验收、`logq` 的 74 项应用检查和 VS Code 扩展的 42 项测试均通过。本机日志在 `build/capture-audit/regression.log`。
+
+## 枚举分派与确定赋值 · dev.1 之后
+
+沿用 §2、§4.4、§7.5 和 §8.2。调用先从左到右求值实参，然后按枚举标签选择一个分支。分支可以给捕获的外层 `let` 赋初值。分派后要读取该变量，每一条能返回的路径都必须已赋值。只要一条能返回的路径可能已赋值，分派后再给同一个 `let` 赋值就会报错。以 `abort` 终止的分支不参与合并。以前依赖漏报的程序可以补全遗漏分支，或把共同的初始化移到分派之前。原先被误拒的合法程序可以直接重新检查。[漏赋值](../test/errors_tc/dispatch_partial_assignment.goose) · [可能重复赋值](../test/errors_tc/dispatch_maybe_assigned_let.goose) · [可返回与终止的分支、实参顺序](../test/codegen/dispatch_argument_assignment.goose)
+
+类型检查器沿用现有的 `FlowState`。重载选择完成后，从调用开始处的状态按源码顺序检查实参。每个枚举分支都从最后一个实参之后的同一状态开始检查，出口按已有的 `match` 规则合并。这也修复了普通调用、成员调用、回调以及循环序列表达式中的延后初始化。Rust 1.90 在 MIR 数据流中分别跟踪可能已初始化、可能未初始化的位置，Swift 6.2 在 SIL 中合并来自不同路径的初始化状态。Sunbit 已在前端保存确定赋值与可能赋值，因而可以在这一层修复，无新增依赖。2026 年的 WG21 文稿 P4222R0 也讨论了读取前的静态初始化检查，该文稿是提案。[rustc 初始化分析](https://github.com/rust-lang/rust/blob/1.90.0/compiler/rustc_mir_dataflow/src/impls/initialized.rs) · [Swift 确定初始化](https://github.com/swiftlang/swift/blob/swift-6.2-RELEASE/lib/SILOptimizer/Mandatory/DefiniteInitialization.cpp) · [P4222R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4222r0.pdf)
+
+先检查实参也改变了一个同时违反两条规则的程序的首条诊断。入口调用直接把可变大小元素的数组字面量交给切片形参，现在首先命中 §4.2。原程序保留。新增的用例只触发 §7.8，字面量在合法的按值形参位置构造，其临时存储跨越同一语句中的递归调用。[原程序与切片诊断](../test/errors_tc/cycle_temporary_literal_argument.goose) · [递归临时存储诊断](../test/errors_tc/cycle_constructed_literal_argument.goose)
+
+macOS arm64 的四模块 Debug baseline 共 19 组，**6,026 项通过，10 次预期失败，0 项意外失败**，6 路并发用时 255 秒。五个已修复的夹具移除 XFAIL 后，剩余 8 个不同的已知失败程序，其中 5 个阻断发行，3 个为兼容限制。另测三分支在赋值、跳过和终止三种行为下的 54 种读取或写入组合，检查结果均符合上述规则。五个相关正例分别在 TinyCC 和原生的 -O0、-O1、-O2 运行通过。`bit` 的 CLI 与 LSP 验收、`logq` 的 74 项检查和 VS Code 扩展的 42 项测试通过。全量日志保存在本地 `build/capture-audit/dispatch/regression.log`。本轮完整回归平台为 macOS arm64。

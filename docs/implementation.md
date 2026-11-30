@@ -1262,7 +1262,7 @@ does, but not the branch's slot (`Val::slot`): the slot holding the slice
 is the temporary, and a `format` overload that takes the slice by
 reference is given that temporary (`CheckPrintable`). A reference
 parameter binds a construct's branches themselves instead
-(`BindBranchesByRef`, §3.12). Where the optimizer folds a construct to the
+(`RecheckArgs`, §3.12). Where the optimizer folds a construct to the
 branch taken, `OptViewed` keeps a viewed value a copy (section 4, "Views
 of copies"). This is what lets the shrink rules treat a view of it as a
 view of the temporary alone.
@@ -2150,10 +2150,10 @@ specialization clone's statement list and removes its dead tail. Later
 passes therefore see only checked nodes, without dead-node annotations.
 The source body remains available to other specializations. Pruning uses
 proven exits, never a provisional assumption that recursion cannot return.
-Argument rechecks start from the call's entry reachability, including its
-receiver; an exit found in a later argument during discovery must not erase
-an earlier argument's effects. The continuation still requires the arguments
-to complete, including the dispatch argument that phase 2 does not recheck.
+Argument rechecks restore the flow state from before the first operand,
+including a UFCS receiver. They visit operands in source order, so a
+later operand can read a variable initialized by an earlier one. Only
+calls whose operands complete can reach their continuation.
 
 A `let` declared without an initializer is assigned, or bound with `.=`,
 only where it is not maybe assigned (`NoLetReassign`, §4.4). This is
@@ -3212,8 +3212,8 @@ it matches. `ResolveCall`:
 * undoes the reference rewrite for a parameter that takes the value: a
   slice, or a fixed-class type that an array of another kind constructs by
   copy (`UnrefForValueParam`);
-* re-checks each argument against the resolved parameter type (phase 2,
-  `CheckArg`);
+* restores the call's entry flow and checks each argument against its
+  resolved parameter type before specialization (phase 2, `CheckArg`);
 * applies the callee's shrinks, growths and rebinds, and maps the result
   roots (`CallResult`).
 
@@ -3238,13 +3238,13 @@ or element of any size class, including a slice's slot) or a reference
 an lvalue, and a slice's value is no exception (`TempCopy`), so nothing
 that binds an lvalue by reference treats the copy as storage. It still
 matches a reference parameter as an lvalue does (`UnifyArgRaw`).
-`BindBranchesByRef` checks it against that parameter before the
+`RecheckArgs` checks it against that parameter before the
 specialization and the callee's effects are keyed on it: each branch
 binds by reference (`AutoRef`), and the argument takes the branches'
 merged root and writability.
 
 A slice parameter views a construct's array branches where they lie (spec
-§6.4). So `BindBranchesByRef` checks the argument against a slice
+§6.4). So `RecheckArgs` checks the argument against a slice
 parameter in the same way where phase 1 left either an array (a copy of
 the branch taken) or arrays of two types joined as a slice with no slice
 among them. `CheckJoin` leaves such a join to the call on `argpath`
@@ -3258,17 +3258,16 @@ views (spec §4.2). Keyed on the placeholder instead, the parameter would
 point nowhere yet, which no rule reads, and the callee could keep a view
 of the temporary.
 
-`BindBranchByRef` does this per argument, including for a parameter
-default (`AddParamDefaults`, before `UnifyArg` judges it). A function
+`AddParamDefaults` supplies missing arguments. `RecheckArgs` checks each
+default in its parameter's defining environment. A function
 value's call (`CheckFunValCall`) does the same for its block's parameters.
 At any other parameter, including an untyped one (which takes the
-construct's value type), phase 2 reports the copy, and `BindBranchByRef`
+construct's value type), phase 2 reports the copy, and `RecheckArgs`
 reports the redundant `&`s as the copy's (`RefCopyWarnings`). At a
 reference parameter, phase 2 warns about the `&`s because the branch binds
 by reference without them. Tag dispatch also binds such a construct at the
 dispatch position by reference. For a construct it dispatches by value,
-which phase 2 does not check again, tag dispatch reports the copy and the
-redundant `&`s noted on it. A member builtin reports those noted on its
+tag dispatch reports the copy and the redundant `&`s noted on it. A member builtin reports those noted on its
 receiver, which it takes as checked. A function value's declared reference
 parameter takes its provenance from the argument's check against it.
 
@@ -3291,12 +3290,12 @@ a UFCS receiver included, leaves its own phase 2 to the outer call's, which
 checks it again in full (`Phase2Waits`). Resolution needs only its result,
 and a phase 2 at every level would double the checks per level of nesting:
 `g(g(...g(x)))` and `x.g().g()...` would take time exponential in their
-depth. The waiting call still does the parts of phase 2 that check nothing:
-it undoes the reference rewrite, marks the copies its parameters take as
-temporaries, and warns about a redundant `&`. Where the outer call takes
-the argument as checked instead (the argument it dispatches on, a member
-builtin's receiver, an argument beside an exemplar's opaque value), it
-checks the argument again in full first (`CheckWaitingArg`). An error that
+depth. A waiting call that needs the roots or writability of a reference
+or slice to select its specialization replays its operands from the call's
+entry flow. Nested calls in that replay can themselves wait. A member
+builtin with a waiting receiver, or an exemplar with an opaque argument
+and a waiting operand, replays its discovered operands in order from that
+entry (`RecheckDiscoveredArgs`). An error that
 only the waiting phase 2 finds is reported when the outer call checks the
 argument again. So another error in that call, in a later argument, its
 resolution or its callee's body, can be reported first.
@@ -3423,16 +3422,17 @@ references by value, is an error. The result's provenance is the merge of
 the arms' provenance (the deeper root, exact only when the roots are the
 same, writable only if all arms are). The cases get every argument
 written: a call that would dispatch only by leaving parameters to their
-defaults is an error. Once the cases are chosen, a dispatched call goes
-through the same steps as a resolved call:
+defaults is an error. Once the cases are chosen, `JudgeCallCasts` checks
+the casts. `RecheckArgs` visits the tag in its written position among the
+operands. By-value cases receive a snapshot of the enum at that point.
+Reference cases retain its storage.
 
-* each case's shrinks and growths are applied with the argument nodes
-  (`ApplyCalleeShrinks`, which takes them at every call);
-* its casts are judged (`JudgeCallCasts`);
-* the arguments are checked again in order (`RecheckArgs`, which
-  snapshots the dispatched value in its place);
-* the cases' checkfree rule, rebinds and completion are applied together
-  (`CalleesReturn`).
+Each case starts from the same post-argument flow. The checker specializes
+the case, applies its shrinks, growths and rebinds, and records whether it
+can return (`ApplyCalleeFlow`). `JoinFlow` merges those exits in the same
+way as match arms. A variable is definitely assigned after the call if all
+returning cases assign it or it was already assigned on entry. A `let`
+that any returning case may have assigned cannot be initialized again.
 
 **Nested functions** (`DeclareLocalFn`, §7.5): checking a declaration
 records a `DeclSite` for the function, under the environment declaring it

@@ -1,7 +1,7 @@
-// error: walk calls into its recursive cycle with the non-fixed-size temporary [Tag { name: str(n) }] as an argument
-// A literal of non-fixed-size class viewed by a slice parameter is a
-// temporary of the statement, held across the call into the cycle (§7.8). A
-// fixed-size literal is a native value, which costs no data stack.
+// error: an array literal of variable-size elements is a Tag[]
+// error: never as a temporary for a slice or reference to view
+// The argument must be a legal slice before the recursive body is checked.
+// A variable-size literal has no backing array at this parameter (§4.2).
 struct Tag { name: u8[] }
 recursive fn walk(s: const Tag[:], n: i64) -> i64 {
     if n == 0 { return 0; }
