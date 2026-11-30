@@ -73,9 +73,13 @@ program in-process. In this mode the compiler emits each project header
 relative to the C output where possible, and resolves it to a local file for
 the in-memory run. TinyCC compiles a string and has no output-file directory
 to search for a quoted header. The JIT runtime test puts the caller, header
-and C output in three different directories. See the [vendored TinyCC
-revision](../third_party/tinycc/README.md) and its [header search
-implementation](https://github.com/TinyCC/tinycc/blob/0fb54300b56512754221d80adda85ddb9815bceb/tccpp.c).
+and C output in three different directories, including paths with spaces.
+It mixes absolute and relative spellings for `--include` and `-o` and checks
+the same relative include in each generated file. The CLI path test also
+checks that `-o file.c` in the working directory preserves an explicitly
+rooted header. See the [vendored TinyCC revision](../third_party/tinycc/README.md),
+its [header search implementation](https://github.com/TinyCC/tinycc/blob/0fb54300b56512754221d80adda85ddb9815bceb/tccpp.c)
+and the [GCC quoted include search order](https://gcc.gnu.org/onlinedocs/cpp/Search-Path.html).
 
 Most of those runs, and the runs of the `errors/` and `errors_tc/`
 fixtures, share a compiler process with other fixtures.

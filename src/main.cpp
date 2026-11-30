@@ -129,6 +129,28 @@ string RelativeTo(const string &path, const string &dir) {
     return rel;
 }
 
+// Project headers supplied on the command line resolve from the working
+// directory. Keep the header's final component (it may be a symlink whose
+// own includes resolve beside it) while making its directory relative to
+// the generated file. An in-memory translation has no such directory.
+static string IncludePath(const string &name, const string &outfile, bool embedded) {
+    if (!FileExists(name)) return name;
+    // Preserve an explicitly rooted spelling for -o file.c in the working directory.
+    if (!embedded && IsAbsoluteSource(name) && !filesystem::path(outfile).lexically_normal().has_parent_path())
+        return name;
+    std::error_code ec;
+    auto header = filesystem::absolute(filesystem::path(name), ec);
+    if (ec) return name;
+    if (embedded) return header.string();
+    auto output = filesystem::absolute(filesystem::path(outfile), ec);
+    if (!ec) {
+        auto dir = filesystem::relative(header.parent_path(), output.parent_path(), ec);
+        if (!ec && !dir.empty()) return dir == "." ? header.filename().string()
+                                                  : (dir / header.filename()).string();
+    }
+    return header.string();
+}
+
 // Where the standard library lives (§11.1): an explicit --stdlib or
 // GOOSE_STDLIB, else a `stdlib/` directory found by walking up from the
 // executable (a release's, or the source tree's for a build inside it), else
@@ -1833,13 +1855,8 @@ int Main(int argc, char **argv) {
                 Append(out, RuntimeSections({ "runtime.h", "runtime_impl.h", "runtime_threads.h" }),
                        cg.head, RuntimeSections({ "runtime_ext.h", "runtime_os.h" }));
             Append(out, "\n/* ---- includes ---- */\n");
-            for (auto inc : includes) {
-                // The C on disk can move with its headers. TinyCC compiles a
-                // string, even when -o and --jit are requested together.
-                if (FileExists(inc))
-                    inc = embedded ? AbsolutePath(inc) : RelativeTo(inc, DirOf(outfile));
-                Append(out, "#include \"", ForwardSlashes(inc), "\"\n");
-            }
+            for (auto &inc : includes)
+                Append(out, "#include \"", ForwardSlashes(IncludePath(inc, outfile, embedded)), "\"\n");
             out += cg.result;
             if (embedded)
                 Append(out, "\nvoid gs_jit_cleanup(void) { gs_aligned_free(gs_stks); gs_stks = NULL; "
@@ -1919,11 +1936,6 @@ int Main(int argc, char **argv) {
                 return 1;
             }
             outfile = cat(builddir, "/", PathStem(file), ".c");
-            // The C is written far from where the command was given, so a
-            // header named relative to here is named relative to nowhere
-            // else: absolute, and the C names it relative to itself.
-            for (auto &inc : includes)
-                if (FileExists(inc)) inc = AbsolutePath(inc);
         }
         program.clear();
         astp.reset();

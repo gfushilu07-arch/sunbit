@@ -57,10 +57,11 @@ def check_jit_runtime(exe, base):
         (src / "answer.h").write_text("static inline int64_t answer(void) { return 17; }\n")
         (src / "main.goose").write_text("extern fn answer() -> i64;\nfn main() { print(answer()); }\n")
         output = Path("generated C/program.c")
-        result = subprocess.run([exe, "--jit", "--include", "with header/answer.h", "-o", output,
-                                 src / "main.goose"], cwd=root, env=env,
-                                capture_output=True, text=True, timeout=60)
-        if result.returncode or result.stdout.strip() != "17":
-            raise RuntimeError(f"JIT with a separate C output directory:\n{result.stdout}{result.stderr}")
-        if '#include "../with header/answer.h"' not in (root / output).read_text(encoding="utf-8"):
-            raise RuntimeError("emitted C lost its relative header path")
+        for header, dest in (("with header/answer.h", output), ("with header/answer.h", root / output),
+                             (src / "answer.h", output)):
+            result = subprocess.run([exe, "--jit", "--include", header, "-o", dest, src / "main.goose"],
+                                    cwd=root, env=env, capture_output=True, text=True, timeout=60)
+            if result.returncode or result.stdout.strip() != "17":
+                raise RuntimeError(f"JIT with header {header} and output {dest}:\n{result.stdout}{result.stderr}")
+            if '#include "../with header/answer.h"' not in (root / dest).read_text(encoding="utf-8"):
+                raise RuntimeError(f"emitted C lost its relative path to {header}: {dest}")
