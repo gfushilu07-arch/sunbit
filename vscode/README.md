@@ -121,8 +121,8 @@ ships inside the package.
 ## Compiler setup
 
 Build Goose separately. By default the extension looks in the workspace folder
-for `goose`, `build/Release/goose`, `build/Debug/goose`, and `build/goose` (with
-`.exe` on Windows), then uses `goose` on PATH. For another location, set
+for `bit`, `build/Release/bit`, `build/Debug/bit`, and `build/bit` (with
+`.exe` on Windows), then uses `bit` on PATH. For another location, set
 `goose.compilerPath` to the executable, without shell quotes or arguments.
 
 Checking accepts a file with no `fn main()`, so editing an imported file does
@@ -131,7 +131,7 @@ entry file so that checks and runs use the whole program:
 
 ```json
 {
-  "goose.compilerPath": "${workspaceFolder}/build/Release/goose.exe",
+  "goose.compilerPath": "${workspaceFolder}/build/Release/bit.exe",
   "goose.entryFile": "samples/01_tour.goose",
   "goose.checkOnSave": true,
   "goose.checkTimeout": 15000,

@@ -33,6 +33,10 @@ fn main() {
     } else if argv[1] == "lines" {
         got.append("x\\r");
         while read_line(got) { got.append("|"); }
+    } else if argv[1] == "status" {
+        got.append("x");
+        print(read_line_status(got));
+        print(read_line_status(got));
     } else if argv[1] == "pieces" {
         let max, _ = parse_int(argv[2]);
         while read_stdin(got, max) { print(got.len); }
@@ -66,7 +70,10 @@ def check_runtime_io(exe, base, *, jit):
         if code != 0:
             raise RuntimeError(f"runtime io: goose build:\n{out}{err}")
         runners = [("built", [app])] + ([("JIT", [exe, "run", source, "--"])] if jit else [])
-        cases = [("all", b"a\r\nb\x1ac", [6, 97, 13, 10, 98, 26, 99]),
+        cases = [("status", b"", [0, 0, 1, 120]),
+                 ("status", b"z", [1, 0, 2, 120, 122]),
+                 ("status", b"\r\n", [1, 0, 1, 120]),
+                 ("all", b"a\r\nb\x1ac", [6, 97, 13, 10, 98, 26, 99]),
                  ("lines", b"\nab\r\n", [6, 120, 13, 124, 97, 98, 124]),
                  ("lines", b"ab\r", [6, 120, 13, 97, 98, 13, 124]),
                  ("lines", b"\r", [4, 120, 13, 13, 124]),
@@ -88,6 +95,18 @@ def check_runtime_io(exe, base, *, jit):
                                        f"{mode}: wanted {want}, got exit {code}:\n{out}{err}")
         if tc.IS_WINDOWS:
             return
+        for how, argv in runners:
+            rd, wr = os.pipe()
+            try:
+                os.set_blocking(rd, False)
+                os.write(wr, b"partial")
+                r = subprocess.run([*argv, "status"], cwd=root, env=env, stdin=rd,
+                                   capture_output=True, timeout=300)
+                if r.returncode or tc.decode(r.stdout) != "-1\n-1\n1\n120\n" or r.stderr:
+                    raise RuntimeError(f"runtime io: {how} failed to preserve the builder on read error: {r}")
+            finally:
+                os.close(rd)
+                os.close(wr)
         for mode in (0o600, 0o755):
             target = root / f"kept_{mode:o}.txt"
             target.write_text("old")

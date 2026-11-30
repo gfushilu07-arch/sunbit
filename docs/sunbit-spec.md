@@ -1,0 +1,82 @@
+# Sunbit 语言规范入口与兼容基线
+
+2026-11-30，首个预览版的开发基线。语言名为 **Sunbit**，工具链命令名为 **`bit`**。本次锁定的 Goose 提交是 `f31704ffd3770f1d68c7359ff1f3b7c52c88f32b`。比较行为时使用这个提交的规范、编译器、运行时、标准库和测试。[固定版本规范](https://github.com/aardappel/goose/blob/f31704ffd3770f1d68c7359ff1f3b7c52c88f32b/docs/goose_spec.md) · [工作区规范](goose_spec.md)
+
+## 继承条款与差异
+
+| 范围 | 基线和预览版开发约定 |
+| --- | --- |
+| 源码与类型 | 以 Goose v4 草案的 §1–8 为比较依据，包括求值顺序、数据布局、引用、赋值、函数特化及 `defer`。既有 `.goose` 程序和源码包是兼容测试输入。 |
+| 存储、引用与执行 | §9–11 描述引用的有效期、全程序编译和带类型消息的线程。§11.3 的动态栈明确标为未来设计。已知实现缺陷按下表追踪。 |
+| 标准库与原生边界 | §12、§7.10–7.11 和附录 C 分别规定内建操作、C 互操作和 C 后端的表示。标准库随基线提交取用，源码包解析遵循已有的[包模型](packages.md)。 |
+| 已采纳的 Sunbit 差异 | 项目名和命令名已确定。这一基线尚无单独采纳的语言语义变更。`bit` 与兼容入口 `goose` 运行同一编译器。预览版的版本和缓存目录由入口名决定。`bit` 使用 `SUNBIT_HOME`，默认 `~/.sunbit`。 |
+
+附录和设计笔记沿用各自的规范性标记。解释实现限制时同时查阅[实现说明](implementation.md#10-where-the-compiler-is-more-conservative-than-the-specification)。后续采纳语义差异时，在此记录适用版本、对应条款、受影响的既有程序及回归用例，以便继续对照上游。
+
+## 已知失败与修复顺序
+
+按固定提交的夹具首行计数，共 **19** 个：11 个应拒绝却被接受，5 个合法程序在类型检查阶段遭拒，2 个合法程序在 C 生成阶段报错，1 个程序在特定优化级别产生错误输出。同一夹具可以在多个后端或优化级别各记录一次 XFAIL。表中条款是正确行为的依据，分级是 Sunbit 对候选包的处置建议。[上游测试判定规则](testing.md#known-fixture-failures)
+
+| 处置 | 上游夹具 | 条款 | 应有行为与上游基线偏差 |
+| --- | --- | --- | --- |
+| 阻断 · 引用 | [relative_callback_pass_outer_function](../test/errors_tc/relative_callback_pass_outer_function.goose) | §5.1、§7.5–7.6 | 回调转交外层函数时，该函数捕获的引用仍计入使用范围。检查器漏判。 |
+| 阻断 · 引用 | [relative_function_argument_after_clear](../test/errors_tc/relative_function_argument_after_clear.goose) | §5.1、§7.6 | 将函数作为实参时，检查器应保留对其捕获引用的使用信息。当前接受了应拒绝的清空操作。 |
+| 阻断 · 引用 | [relative_function_view_shadow_initializer](../test/errors_tc/relative_function_view_shadow_initializer.goose) | §5.1、§7.5–7.6 | 同名局部绑定的初始化表达式仍解析到外层函数。其捕获的引用被漏判。 |
+| 阻断 · 引用 | [relative_unshadowed_function_view](../test/errors_tc/relative_unshadowed_function_view.goose) | §5.1、§7.5–7.6 | 内层遮蔽结束后，应恢复外层函数及其捕获信息。检查器漏判。 |
+| 阻断 · 控制流 | [dispatch_partial_assignment](../test/errors_tc/dispatch_partial_assignment.goose) | §4.4、§8.2 | 变量必须在每条可达的分派路径上完成赋值才可读取。当前漏报。 |
+| 阻断 · 控制流 | [for_rebound_optional_sequence](../test/errors_tc/for_rebound_optional_sequence.goose) | §3.8、§6.5 | 循环体改变可空序列绑定后，再次读取需要有效的非空判断。当前漏报。 |
+| 已修复 · 类型 | [nonreturning_call_destination](../test/errors_tc/nonreturning_call_destination.goose) | §7.3 | 上游漏报声明结果与目的类型不匹配。Sunbit 0.1.0-dev.1 在调用处检查声明结果，包括直接转发的多返回值。 |
+| 阻断 · 返回路径 | [pool_default_zero_count](../test/errors_tc/pool_default_zero_count.goose) | §5.4、§7.3 | 零个元素时默认值不求值，仍需报告缺少返回值的路径。 |
+| 阻断 · 返回路径 | [pool_default_runtime_count](../test/errors_tc/pool_default_runtime_count.goose) | §5.4、§7.3 | 数量由运行时决定时必须覆盖零个元素的路径。当前漏报。 |
+| 阻断 · 返回路径 | [pool_default_mutable_count](../test/errors_tc/pool_default_mutable_count.goose) | §5.4、§7.3 | 经可写别名改变的数量参与控制流分析。当前漏报缺少返回值。 |
+| 阻断 · 返回路径 | [pool_default_realloc_count](../test/errors_tc/pool_default_realloc_count.goose) | §5.4、§7.3 | 调整池中区间并保留原元素时，默认值可能不求值。当前漏报缺少返回值。 |
+| 已修复 · 错误输出 | [fixed_assignment_defer](../test/codegen/fixed_assignment_defer.goose) | §4.4、§6.6 | 上游在 -O1 和 -O2 输出 42。Sunbit 0.1.0-dev 已修复，调用方写回结果前，延迟动作仍观察到旧值 7。 |
+| 兼容 · 合法程序遭拒 | [conditional_argument_assignment](../test/codegen/conditional_argument_assignment.goose) | §2、§4.4 | 前一个实参已完成初始化，后一个实参可以使用它。当前误报重复赋值。 |
+| 兼容 · 合法程序遭拒 | [dispatch_argument_assignment](../test/codegen/dispatch_argument_assignment.goose) | §4.4、§8.2 | 实参求值一次，实际分派到的分支完成赋值。当前误报。 |
+| 兼容 · 合法程序遭拒 | [let_assigned_in_argument](../test/typing/let_assigned_in_argument.goose) | §2、§4.4 | 实参内一次合法的延后初始化被误报为再次赋值。 |
+| 兼容 · 合法程序遭拒 | [relative_loop_sequence](../test/storage/relative_loop_sequence.goose) | §4.4、§6.5 | 构造循环序列的调用只求值一次。当前误报赋值错误。 |
+| 兼容 · 合法程序遭拒 | [relative_shadowed_function_view](../test/storage/relative_shadowed_function_view.goose) | §5.1、§7.5 | 嵌套函数此处捕获同名内层整数，当前对外层引用的使用期估计过长。 |
+| 兼容 · 生成失败 | [named_result_field_link_conversion](../test/storage/named_result_field_link_conversion.goose) | §4.3 | 转换返回数组时应保留指向字段的相对链接。合法程序在生成 C 时报告内部错误。 |
+| 兼容 · 生成失败 | [named_result_unlinked_conversion](../test/storage/named_result_unlinked_conversion.goose) | §4.3、§5.2 | 可选链接为空时也应能完成合法的返回值转换。生成 C 时报告内部错误。 |
+
+建议先处理引用有效期和优化级别改变程序结果的用例，再处理控制流、类型与池默认值。保留基线中已弃用的 `reusable` 源码兼容范围时，池的四项也在阻断清单内。**12 项阻断与 7 项兼容限制按夹具计数**，多个夹具可能对应同一处修复。兼容限制如果命中首个交付工程的用法，则须在该工程验收前解决。此处尚未对独立根因或补丁工期作估计。
+
+修复时沿用夹具原有的预期诊断或输出。修复后移除对应 XFAIL 标记，验证原始预期通过，并运行相邻的合法与非法用例。错误输出一项需同时比较 TinyCC 与原生路径和受影响的优化级别。
+
+## 基线验证与复跑
+
+**本机实测，2026-11-30。** macOS 27.0（26A428）arm64，Apple Clang 21.0.0，CMake 4.2.1，Ninja 1.12.1，Python 3.14.4。独立检出构建的编译器报告 `v2026.4-101-gf31704ff`，运行时标识为 `ce832afee04f`。baseline 用 5 个并发任务运行 474 秒，退出码 0，19 组共 5,995 项通过、24 次 XFAIL、0 项意外失败。各组通过和预期失败次数逐组与该提交的上游 macOS 日志一致。
+
+| 含预期失败的测试组 | 通过 | XFAIL 执行次数 |
+| --- | ---: | ---: |
+| 生成 C，原生编译与运行 | 802 | 2 |
+| TinyCC 进程内执行 | 984 | 2 |
+| 应拒绝的类型检查用例 | 1,967 | 11 |
+| 已知类型检查或代码生成失败的正例 | 0 | 9 |
+
+macOS 跳过 Linux 主栈和大页检查、Windows 提交上限检查。TinyCC 分组按测试器既有规则跳过 40 个用例及 2 个示例。完整日志保存在本机工作区的 `build/baseline-f31704ff/macos-arm64/tests.log`，同目录有配置和编译日志。该目录由 Git 忽略。
+
+从上述提交的独立检出目录执行以下命令。Debug 构建打开编译器断言，`GOOSE_BUILTIN_LIBS=all` 启用 audio、gfx、physics 和 ui。物理包解析到 `805ad8698593e2f7fb05d7b3f62d8cf75b6e435f`，gfx 的 `v2` 标签在本次构建解析到 `8ee6375b65d6c76e162c5d24ba915d3ecb759cf3`。
+
+```sh
+CC=/usr/bin/clang CXX=/usr/bin/clang++ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DGOOSE_BUILTIN_LIBS=all
+cmake --build build --target goose --parallel 6
+build/goose version
+python3 -u test/run_tests.py --exe build/goose --profile baseline --cc native --require-clang -j 5 --gpu-jobs 1
+```
+
+上游在同一提交的 GitHub Actions 中通过了 macOS、Windows、Ubuntu baseline、Linux ASan/UBSan 和 Tree-sitter 检查。上游 macOS 日志结束于 `all tests passed`，四个分组累计记录 24 次 XFAIL。比较下游结果时同时核对测试退出码、XFAIL 所属夹具、后端与跳过项。[对应提交的上游 CI](https://github.com/aardappel/goose/actions/runs/46342263669) · [上游 macOS baseline](https://github.com/aardappel/goose/actions/runs/46342263669/job/141596528644)
+
+## Sunbit 预览版验证记录
+
+2026-11-30，macOS arm64。开发版本 `0.1.0-dev`，运行时 `ce832afee04f`。打开编译器断言并编入四个原生模块，完整 baseline 用时 458 秒，**5,997 项通过，20 次预期失败，0 项意外失败**。编译器由 Apple Clang 21.0.0 构建，本轮测试生成的 C 使用 Clang 22.1.4。逐组比较原基线，原生和 TinyCC 各增加一个通过的夹具，各减少两次按优化级别计数的 XFAIL。其余组的通过及预期失败数一致。完整日志保存在本地 `build/sunbit-preview/macos-arm64/baseline.log`。
+
+`fixed_assignment_defer` 在 -O0、-O1、-O2 的 JIT 与原生执行均输出 7。该版本剩 18 个已知失败夹具，其中 11 个为建议发行阻断，7 个为兼容限制。
+
+## 0.1.0-dev.1 的类型检查与标准库契约
+
+一个可达调用即使已知会终止执行，初始化标注类型的变量时仍须满足声明的结果类型。直接转发多返回值时逐项检查。此前通过检查的 `Pair` 到 `i64` 的隐式赋值现在会在调用处报错，源码应修正接收类型或函数签名。合法的整数拓宽和所有分支都显式返回的控制表达式继续通过。规则沿用 Goose §7.3。调研时对照 Rust 1.90 取调用签名输出类型的实现，以及 Zig 0.15.2 的显式 `noreturn` 类型。本轮复用既有可达性分析和类型转换规则。[单结果负例](../test/errors_tc/nonreturning_call_destination.goose) · [多结果负例](../test/errors_tc/nonreturning_forwarded_results.goose) · [合法控制流与拓宽](../test/typing/diverging_values.goose) · [rustc 调用检查](https://github.com/rust-lang/rust/blob/1.90.0/compiler/rustc_hir_typeck/src/callee.rs) · [Zig noreturn](https://ziglang.org/documentation/0.15.2/#noreturn)
+
+标准库 `os` 新增 `read_line_status(out)`，读到一行返回 1，正常读完返回 0，读取失败返回 -1。失败时保留调用前缓冲区的内容。`flush_stdout_checked()` 让程序在退出前检查写出和刷新结果。沿用现有 C 运行时和行缓冲，无新增依赖。已有 `read_line`、`flush_stdout` 调用可继续使用。采用新接口的项目需使用此版本或更新的工具链重新构建。设计参考 Go 1.25 的 Scanner 将读取错误与 EOF 区分的做法，以及 Loris Cro 对 Zig 缓冲与刷新的讨论。[Sunbit 标准库](stdlib.md) · [Go Scanner](https://github.com/golang/go/blob/go1.25.0/src/bufio/scan.go) · [Zig I/O 设计说明](https://kristoff.it/blog/zig-new-async-io/)
+
+macOS arm64 全量 baseline 使用带断言、内置四个原生模块的编译器。19 组共 **5,999 项通过，19 次预期失败，0 项意外失败**。对比 0.1.0-dev，类型错误组新增两项通过，减少一次 XFAIL，其余组计数相同。当前有 **17 个已知失败夹具**，其中 10 个阻断发行，7 个为兼容限制。运行时标识为 `0125ff7f34fd`。完整日志在本地 `build/sunbit-preview/0.1.0-dev.1/macos-arm64/baseline.log`。

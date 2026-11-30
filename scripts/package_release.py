@@ -7,17 +7,19 @@ it was built in is not there (main.cpp's StdlibDirs, jit.h's JitLibPath,
 builtin.h's BuiltinSrcDir and BuiltinPackageLinkFile), so a release is one
 directory:
 
-  goose[.exe]          the compiler, with the blessed packages compiled in
+  bit[.exe]            the Sunbit compiler, with the blessed packages compiled in
+  goose[.exe]          compatibility entry point for existing projects
   stdlib/              the standard library
   tcclib/              TinyCC's headers and support archive, for in-process runs
   pkg/<package>/       each builtin package's Goose sources, sidecar, docs and
                        license, without its vendored dependencies (third_party/);
-                       lib/ holding the static libraries a `goose build` of a
+                       lib/ holding the static libraries a `bit build` of a
                        program using it links, and link-msvc.rsp and
                        link-cc.rsp naming them relative to themselves
+  examples/logq/, logq[.exe]  the JSON Lines tool and its Sunbit sources
   docs/, samples/      as in this tree (less the samples' test harness)
   vscode/              the prebuilt VS Code extension
-  man/goose.1          the help as a man page (goose help --man)
+  man/bit.1, man/goose.1  the help for each entry point
   licenses/            the licenses of what the compiler and the packages'
                        libraries are built from
   README.md, LICENSE
@@ -27,7 +29,7 @@ given here first. Files from this tree are the ones git tracks, so nothing a run
 left in samples/ or docs/ is shipped. If no packages are compiled in, the release
 will omit the pkg/ directory.
 
-  python scripts/package_release.py --build build --config Release --out dist/goose
+  python scripts/package_release.py --build build --config Release --out dist/sunbit
 """
 
 import argparse
@@ -37,6 +39,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXE_SUFFIX = ".exe" if os.name == "nt" else ""
@@ -165,7 +168,7 @@ def main():
 
     build = Path(args.build).resolve()
     out = Path(args.out).resolve()
-    exe_name = "goose" + EXE_SUFFIX
+    exe_name = "bit" + EXE_SUFFIX
     exe = next((p for p in (build / args.config / exe_name, build / exe_name) if p.exists()), None)
     if not exe:
         fail(f"no {exe_name} under {build} for {args.config}")
@@ -173,7 +176,8 @@ def main():
         shutil.rmtree(out)
     out.mkdir(parents=True)
 
-    copy_file(exe, out / exe_name)
+    for name in ("bit", "goose"):
+        copy_file(exe, out / (name + EXE_SUFFIX))
     tcclib = build / "tcclib"
     if not (tcclib / "include" / "stddef.h").exists():
         fail(f"{tcclib} is incomplete: build the compiler first")
@@ -192,15 +196,23 @@ def main():
     copy_tracked("stdlib", out)
     copy_tracked("docs", out)
     copy_tracked("samples", out, skip=SAMPLES_HARNESS)
-    for rel in ("README.md", "LICENSE", "vscode/goose-language.vsix", "vscode/README.md",
-                "vscode/LICENSE"):
+    for rel in ("README.md", "LICENSE", "docs/sunbit-spec.md", "docs/design/sunbit-direction.md",
+                "vscode/goose-language.vsix", "vscode/README.md", "vscode/LICENSE"):
         copy_file(REPO_ROOT / rel, out / rel)
+    example = Path("examples/logq")
+    for name in ("main.goose", "query.goose", "README.md"):
+        copy_file(REPO_ROOT / example / name, out / example / name)
+    with TemporaryDirectory(prefix="sunbit release ") as home:
+        subprocess.run([out / exe_name, "build", "-O2", "-o", out / ("logq" + EXE_SUFFIX),
+                        out / example / "main.goose"], cwd=out, env={**os.environ, "SUNBIT_HOME": home},
+                       check=True)
     collect_licenses(REPO_ROOT / "third_party", out / "licenses")
-    man = subprocess.run([str(out / exe_name), "help", "--man"], capture_output=True)
-    if man.returncode != 0 or not man.stdout.startswith(b".TH GOOSE 1"):
-        fail(f"goose help --man failed:\n{man.stderr.decode(errors='replace')}")
     (out / "man").mkdir()
-    (out / "man" / "goose.1").write_bytes(man.stdout)
+    for name in ("bit", "goose"):
+        man = subprocess.run([str(out / (name + EXE_SUFFIX)), "help", "--man"], capture_output=True)
+        if man.returncode or not man.stdout.startswith(f".TH {name.upper()} 1".encode()):
+            fail(f"{name} help --man failed:\n{man.stderr.decode(errors='replace')}")
+        (out / "man" / (name + ".1")).write_bytes(man.stdout)
     print(f"wrote {out}")
 
 

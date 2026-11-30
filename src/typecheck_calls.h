@@ -3814,6 +3814,7 @@ inline void TypeCheck::CheckReturn(Return *r) {
     {
         FlagScope rs(inreturn, true);
         if (r->vals.size() == 1) {
+            auto reachable_at_entry = reachable;
             auto one = tspec->retsknown && tspec->rets.size() == 1 ? tspec->rets[0] : nullptr;
             Val v;
             {
@@ -3841,7 +3842,7 @@ inline void TypeCheck::CheckReturn(Return *r) {
                             vals[i] = DecayRef(vals[i]);
                             NoRelRefCopy(r->vals[0], rt, i);
                         }
-                        MustFit(vals[i], r->vals[0], rt);
+                        MustFit(vals[i], r->vals[0], rt, reachable_at_entry);
                     }
                 }
             } else {

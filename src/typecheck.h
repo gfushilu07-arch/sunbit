@@ -2038,7 +2038,7 @@ struct TypeCheck {
 
     string fitfail;  // A specific reason from the last failing FitsAt, if any.
 
-    void MustFit(Val &v, Node *n, TypeExpr *dt);
+    void MustFit(Val &v, Node *n, TypeExpr *dt, bool reachable_at_entry = false);
     void CheckArrayCount(Node *n, TypeExpr *t, int64_t count) {
         if (!t || t->kind != TY_ARRAY) return;
         auto a = t->arr;

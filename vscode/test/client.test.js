@@ -56,7 +56,7 @@ test('without a folder, the open Goose file\'s directory is the working director
     assert.equal(setup.enabled, false);
     assert.deepEqual(setup.entryFiles, []);
     assert.deepEqual(setup.args, ['lsp']);
-    assert.equal(setup.compiler, 'goose');
+    assert.equal(setup.compiler, 'bit');
 });
 
 test('createClient starts goose lsp on stdio with the entry files and the commands lenses may name as initialization options', () => {

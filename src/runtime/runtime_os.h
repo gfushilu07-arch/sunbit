@@ -444,6 +444,9 @@ GS_API void gs_os_write_stderr(sl_u8 s) {
 
 GS_API void gs_os_flush_stdout(void) { fflush(stdout); }
 
+/* Include errors from an earlier write as well as from the final flush. */
+GS_API uint8_t gs_os_flush_stdout_checked(void) { return fflush(stdout) == 0 && !ferror(stdout); }
+
 /* fgetc takes the stream's lock for every byte; read_line takes it once
    per line and reads the bytes without it. */
 #ifdef _WIN32
@@ -458,22 +461,36 @@ GS_API void gs_os_flush_stdout(void) { fflush(stdout); }
 
 /* One line of stdin, without its newline or a carriage return before it;
    false at end of input. */
-GS_API uint8_t gs_os_read_line(gs_rref out) {
+static int64_t gs_os_read_line_impl(gs_rref out, int checked) {
     gs_os_lock_stdin();
     int c = gs_os_getc_stdin();
-    if (c == EOF) { gs_os_unlock_stdin(); return 0; }
+    int got = c != EOF;
     int64_t start = out.hdr->len;
     while (c != EOF && c != '\n') {
         uint8_t b = (uint8_t)c;
         gs_bld_append(out, &b, 1);
         c = gs_os_getc_stdin();
     }
+    int failed = checked && c == EOF && ferror(stdin);
     gs_os_unlock_stdin();
+    if (failed) {
+        out.stk->top -= out.hdr->len - start;
+        out.hdr->len = start;
+        return -1;
+    }
     if (c == '\n' && out.hdr->len > start && out.hdr->base[out.hdr->len - 1] == '\r') {
         out.hdr->len--;
         out.stk->top--;
     }
-    return 1;
+    return got;
+}
+
+GS_API uint8_t gs_os_read_line(gs_rref out) {
+    return (uint8_t)gs_os_read_line_impl(out, 0);
+}
+
+GS_API int64_t gs_os_read_line_status(gs_rref out) {
+    return gs_os_read_line_impl(out, 1);
 }
 
 /* All of stdin. */

@@ -1,10 +1,32 @@
+# Sunbit
+
+Sunbit is an independent systems language based on Goose. Its compiler command
+is `bit`. The development preview accepts `.goose` sources.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --target bit
+build/bit version
+build/bit check examples/logq/main.goose
+build/bit run examples/logq/main.goose -- --help
+build/bit build -o logq examples/logq/main.goose
+```
+
+With a multi-configuration generator, use the executable in `build/Release/`.
+An unpacked toolchain has `bit` and the standard library in the same directory.
+Native builds use a system C compiler. Set `SUNBIT_HOME` to override the default
+cache in `~/.sunbit`. The `goose` compatibility command uses `GOOSE_HOME`.
+The [logq guide](examples/logq/README.md) includes file and pipeline examples.
+
+## Upstream Goose documentation
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/logo/logo_white_fg_trans_bg_mini.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/logo/logo_black_fg_white_bg_mini.png">
   <img alt="The Goose programming language" src="docs/logo/logo_black_fg_white_bg_mini.png">
 </picture>
 
-# The Goose Programming Language
+## The Goose Programming Language
 
 A memory-safe systems language with no heap allocator, garbage collector, or
 lifetime annotations. In this repository's benchmarks, Goose runs faster than

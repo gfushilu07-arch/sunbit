@@ -1,0 +1,105 @@
+"""Exercise the two compiler entry points from outside the toolchain directory."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from lsp_protocol import Client, uri_of
+from toolchain import EXE_SUFFIX
+
+
+def check_diagnostic(bit, cwd, run):
+    source = cwd / "diagnostic.goose"
+    line = '\tlet text = "é🦆"; print(missing);'
+    body = f"fn main() {{\n{line}\n}}\n"
+    source.write_text(body, encoding="utf-8")
+    prefix = line[:line.index("missing")]
+    items = json.loads(run([bit, "check", "--diagnostics", "json", source], status=1))
+    cli = next(item for item in items if "missing" in item["message"])
+    assert (cli["line"], cli["col"]) == (2, len(prefix.encode()) + 1), cli
+
+    client = Client(bit, cwd)
+    try:
+        client.request("initialize", {"processId": None, "rootUri": uri_of(cwd), "capabilities": {}})
+        client.send("initialized", {}, request=False)
+        client.send("textDocument/didOpen", {"textDocument": {
+            "uri": uri_of(source), "languageId": "goose", "version": 1, "text": body}}, request=False)
+        reported = client.diagnostics_for(uri_of(source))
+        lsp = next(item for item in reported if "missing" in item["message"])
+        assert lsp["range"]["start"] == {"line": 1, "character": len(prefix.encode("utf-16-le")) // 2}, lsp
+        client.request("shutdown", None)
+        client.send("exit", request=False)
+        assert client.p.wait(timeout=30) == 0
+    finally:
+        if client.p.poll() is None:
+            client.p.kill()
+            client.p.wait()
+
+
+def check(bin_dir, root, *, unpacked):
+    bit, goose = (bin_dir / (name + EXE_SUFFIX) for name in ("bit", "goose"))
+    cwd = root / "client project"
+    cwd.mkdir()
+    profile = root / "home"
+    profile.mkdir()
+    env = {**os.environ, "SUNBIT_HOME": str(root / "bit cache"), "GOOSE_HOME": str(root / "goose cache")}
+    env.pop("GOOSE_STDLIB", None)
+    env.pop("GOOSE_CC", None)
+
+    def run(args, status=0, environ=env, stderr_contains=None):
+        proc = subprocess.run(args, cwd=cwd, env=environ, text=True, encoding="utf-8",
+                              capture_output=True, timeout=120)
+        assert proc.returncode == status, (args, proc.returncode, proc.stdout, proc.stderr)
+        if stderr_contains:
+            assert stderr_contains in proc.stderr, proc.stderr
+        return proc.stdout
+
+    version = run([bit, "version"])
+    assert version.startswith("Sunbit ") and "Goose baseline f31704ff" in version, version
+    assert run([bit, "--version"]) == version
+    assert run([goose, "version"]).startswith("goose ")
+    for command, variable, default in ((bit, "SUNBIT_HOME", ".sunbit"), (goose, "GOOSE_HOME", ".goose")):
+        help_text = run([command, "help"])
+        assert f"usage: {command.stem} " in help_text and variable in help_text, help_text
+        assert f"~/{default}" in help_text and "file.goose" in help_text
+        assert run([command, "help", "--man"]).startswith(f".TH {command.stem.upper()} 1")
+        assert Path(json.loads(run([command, "toolchain", "--json"]))["home"]) == Path(env[variable])
+        fallback = {**env, "HOME": str(profile), "USERPROFILE": str(profile)}
+        del fallback[variable]
+        assert Path(json.loads(run([command, "toolchain", "--json"], environ=fallback))["home"]) == profile / default
+
+    source = cwd / "hello.goose"
+    source.write_text('import os;\nfn main() { assert(is_dir(".")); print("hello"); }\n', encoding="utf-8")
+    run([bit, "check", source.name])
+    if unpacked:
+        # A developer's checkout may still be present on the build machine.
+        # The release must diagnose a missing stdlib even on that machine.
+        isolated = cwd / "isolated" / "a" / "b" / "bin"
+        isolated.mkdir(parents=True)
+        lone_bit = shutil.copy2(bit, isolated)
+        run([lone_bit, "check", source.name], status=1, stderr_contains="found no standard library")
+        run([lone_bit, "check", "--stdlib", bin_dir / "stdlib", source.name])
+    assert run([bit, "run", source.name]) == "hello\n"
+    binary = cwd / ("hello" + EXE_SUFFIX)
+    run([bit, "build", "-o", binary, source.name])
+    assert (Path(env["SUNBIT_HOME"]) / "build").is_dir()
+    assert not (Path(env["GOOSE_HOME"]) / "build").exists()
+    assert run([binary]) == "hello\n"
+    run([bit, "build", "--cc", "sunbit-no-such-cc", source.name], status=1,
+        stderr_contains="sunbit-no-such-cc")
+    check_diagnostic(bit, cwd, run)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin-dir", type=Path, required=True, help="the build or unpacked toolchain directory")
+    parser.add_argument("--unpacked", action="store_true", help="also check that the release has no build-time stdlib fallback")
+    args = parser.parse_args()
+    with TemporaryDirectory(prefix="sunbit cli ") as temp:
+        check(args.bin_dir.resolve(), Path(temp), unpacked=args.unpacked)
+    print("Sunbit CLI checks passed")

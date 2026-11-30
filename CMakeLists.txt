@@ -82,6 +82,19 @@ add_executable(goose
     src/gfx.h
 )
 
+# Both entry points use the same compiler. Keep the goose target available to
+# upstream tooling and provide bit beside it in each build configuration.
+add_custom_target(bit ALL
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:goose>"
+            "$<TARGET_FILE_DIR:goose>/bit${CMAKE_EXECUTABLE_SUFFIX}"
+    DEPENDS goose
+    VERBATIM)
+set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES
+             "$<TARGET_FILE_DIR:goose>/bit${CMAKE_EXECUTABLE_SUFFIX}")
+set(SUNBIT_VERSION "0.1.0-dev.1" CACHE STRING "Sunbit version reported by bit")
+set_property(SOURCE src/version.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+             "SUNBIT_VERSION=\"${SUNBIT_VERSION}\"")
+
 # Keep argv, CRT file access, filesystem paths and Win32's narrow APIs in
 # the same encoding as Goose strings. Windows 10 1903+ applies this before
 # the C runtime constructs argv; setlocale() in main would be too late.
@@ -194,9 +207,9 @@ foreach(header runtime.h runtime_ext.h)
         endif()
     endforeach()
 endforeach()
-file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/jit_symbols.inc" CONTENT "${jit_symbols}" @ONLY)
+# Only generated/ belongs on the include path: a built bit would shadow <bit>.
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/jit_symbols.inc" CONTENT "${jit_symbols}" @ONLY)
 target_sources(goose PRIVATE src/jit_runtime.c src/jit_runtime.h)
-target_include_directories(goose PRIVATE "${CMAKE_BINARY_DIR}")
 set_property(TARGET goose PROPERTY C_STANDARD 11)
 
 # The blessed packages GOOSE_BUILTIN_LIBS names (src/blessed.txt; `all`, or

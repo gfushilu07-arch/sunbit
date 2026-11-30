@@ -1,0 +1,108 @@
+# Sunbit 首个语言预览版实施计划
+
+本文展开总方案的第 1–4 步，覆盖首个预览版 M1。先行任务的执行结果记录在下方，其余任务按各自验收条件推进。
+
+**交付目标**　开发者从解包目录运行 `bit`，检查并构建一个完全用本语言编写的工具 `logq`，把生成的程序交给没有安装 Sunbit 的用户处理日志。
+
+**架构与技术栈**　沿用 C++20 前端、TinyCC 进程内运行、C 后端、系统 C 编译器与 CMake。应用放入 `examples/logq/`，按第三方项目的方式仅使用公开标准库。编译器回归沿用现有夹具；应用和发行包验收由 Python 标准库驱动。
+
+**设计依据**　[语言设计与调研](../../design/sunbit-direction.md)。Sunbit 工具链的命令名已确定为 `bit`。本计划提议预览阶段沿用 `.goose`，并采用下列 `logq` 接口。任务框用于实施时记录结果。
+
+## 验收用的命令行契约
+
+`logq [--level VALUE] [--count] [FILE|-]`。默认读 stdin。每行是一个 UTF-8 JSON 对象；从 1 开始编号。LF、CRLF 和末行无换行均可。空输入有零条记录，文件结束处的单个换行不额外产生记录；输入中的空行报错。
+
+| 情形 | 可观察行为 |
+| --- | --- |
+| 无筛选或 `--level VALUE` | 依次输出匹配的原始行，每行以 LF 结束。筛选字段是顶层 `level`，区分大小写，只匹配字符串。缺失或类型不同则跳过；重复键与 `json::member` 一致，取第一个。 |
+| `--count` | 成功读完后只输出匹配数和换行，零条输出 `0`。 |
+| 参数缺失、未知参数或多余文件 | 退出码 2，stderr 显示用法。`--help` 输出用法并退出 0。 |
+| 读文件失败、无效 UTF-8、坏 JSON 或顶层非对象 | 退出码 1，stderr 写输入名和原因；内容错误另带物理行号。遇到首个错误即停。筛选模式中已发出的行有效；计数模式遇错时 stdout 为空。 |
+| stdin 读失败或 stdout 报告写入、刷新错误 | 退出码 1，stderr 报告错误。读取失败时只保留先前已输出的完整行。POSIX 管道读端提前关闭时遵循继承的 `SIGPIPE` 处置。 |
+| 正常完成 | 退出码 0，stderr 为空。应用运行所需的代码和标准库编入可执行文件。 |
+
+例如输入两行 `{"level":"info","msg":"ready"}` 和 `{"level":"error","msg":"disk"}`，`logq --level error` 输出第二行，`logq --level error --count` 输出 `1`。全程只保留当行、读取块、当行解析节点和计数器，空间随最长记录变化。
+
+## 先行任务 · 上游基线与首版支持范围
+
+- [x] 固定 Goose 提交 `f31704ff`，以 `docs/goose_spec.md` 为基线建立 [Sunbit 规范入口与兼容基线](../../sunbit-spec.md)，分列继承条款、已采纳的差异、已知实现限制和源码兼容范围。
+- [x] 用该提交运行现有 baseline，保留平台、工具链版本和结果。逐项审阅 19 个已知失败夹具，记录影响的条款与用户可见后果。已将 12 项列为建议发行阻断、7 项列为兼容限制，并指明回归要求。候选日期取决于后续修复的工期。
+- [x] 以该记录作为后续 `bit` 与 Goose 结果比较的共同起点。工具链身份工作和缺陷修复可以并行，候选包验收时统一核对阻断项。
+
+本地 macOS arm64 baseline 已完成，5,995 项通过、24 次预期失败、0 项意外失败。[环境、跳过项与复跑命令](../../sunbit-spec.md#基线验证与复跑)
+
+## 任务一 · 可辨认、可安装的 Sunbit 工具链
+
+- [x] 在 `test/cli_paths.py`、`test/resource_paths.py` 或相邻的独立测试中固定用户入口。在含空格的解包路径和独立的空工作目录运行 `bit version`、`bit check hello.goose`、`bit run hello.goose`、`bit build -o hello hello.goose`。验证版本含 Sunbit 版本及可追溯的 Goose 基线，两种运行方式都得到同一行输出。首次验证应指出尚缺的发行入口。
+- [x] 在 `CMakeLists.txt`、`src/main.cpp`、`src/version.cpp` 及负责路径的现有实现接入可执行文件名 `bit`（Windows 为 `bit.exe`）、版本和帮助信息。沿用同一套编译阶段。预览版使用独立的 `SUNBIT_HOME` 和默认缓存目录；在 `src/toolchain.h` 的 `GooseHome()` 入口统一解析供构建和包管理使用的目录，测试显式目录、默认目录与标准库发现。保留可运行上游回归的 `goose` 兼容入口或构建产物，让现有调用者继续可用。
+- [x] 在 `scripts/package_release.py` 中适配发行文件与资源定位，盘点现有检查对 `goose`、`GOOSE_HOME` 和 build 目录的假设。`vscode/src/config.js`、`vscode/package.json` 使打包出的扩展在用户未指定编译器路径时查找 `bit`。打开同一份含 Tab 和非 ASCII 字符的错误源码，CLI 和 LSP 的位置各按自己的列编码指向同一处。
+- [ ] 在原生平台执行现有 baseline（`python3 test/run_tests.py --exe <编译器路径> --profile baseline --cc native --require-clang`），在 Linux 沿用现有 sanitizer 配置。与先行任务保存的基线结果比较，记录新增失败、意外通过和已确认的修复；一次夹具可对应多个测试执行。
+
+## 任务二 · 用本语言实现日志查询工具
+
+- [x] 新建 `test/logq_cli.py`，用真实子进程以字节形式断言 stdout、stderr 和退出码。先写上表的例子，以及坏行前已有匹配输出、计数中途报错、空输入、空行、缺字段、重复键、非对象、合法非 ASCII 与非法 UTF-8 的用例。
+- [x] 新建 `examples/logq/main.goose` 作为参数、输入和退出码入口；`examples/logq/query.goose` 处理单行。通过 `import os;` 使用公开接口。stdin 用 `read_line_status(out)` 区分正常结束与读取错误，普通文件用 `read_file(path, offset, max, out)` 按 64 KiB 分块，保留跨块的行片段。该 API 每块重新打开文件，预览验收使用内容固定的普通文件。加入恰好跨块的 CRLF、多字节字符、超出一个块的单行、末行无 LF 和打不开的文件测试。
+- [x] 调用 `json::parse`、`json::member`、`json::as_string`。节点和解码缓冲区限于单行处理作用域，计数器只保存数字。标准库 JSON 解析器接受部分非 UTF-8 原始字节，因此在解析前验证原行编码；合法的 U+FFFD 应通过。匹配时写回原始输入行，保留空格、转义和字段顺序。[现有 JSON 契约](../../stdlib.md#the-document-tree)
+- [x] 让同一组用例运行于 `bit run examples/logq/main.goose -- <参数>` 以及 `bit build -o <临时目录>/logq examples/logq/main.goose` 的产物。测试脚本接口定为 `python3 test/logq_cli.py --exe <编译器路径>`。在 `examples/logq/README.md` 给出从空目录构建、管道筛选和错误定位三个可复现示例。
+
+## 任务三 · 验证语言的内存与诊断承诺
+
+- [x] 用 `test/logq_cli.py` 生成固定宽度的 1 万行和 100 万行输入，边生成边写入临时文件，分别在新进程中执行原生 `--count`。计数必须精确；记录平台、编译器版本、优化级别、时间、峰值 RSS、最大行长和读取块大小。用操作系统的峰值进程指标，区分虚拟地址预留与实际驻留内存。
+- [x] Linux 原生构建的建议验收线是大输入 RSS 比小输入多出的部分不超过 16 MiB（相同构建、行长和环境，各运行三次取中位数）。这是一项待测目标；超限时定位输入缓冲、JSON 节点或运行时驻留页的增量，保留原始数字。逐行查询和 `--count` 各测一次，前者将 stdout 定向到文件或空设备。
+- [x] 在 `test/lifetimes/` 和 `test/errors_tc/` 核对或补齐与应用直接有关的一对用例：能在单行作用域内读取借用的字段；不能把短作用域输入的视图保存到更长寿命的目的地。写入应用文档的每个语言或标准库缺口，都附最小例子、负责层和是否阻挡交付。上游性能数字单独标明来源。
+
+## 任务四 · 从发行包完成第一次用户验收
+
+- [ ] 接入 `.github/workflows/ci.yml` 运行应用测试。在 `.github/workflows/release.yml` 和 `scripts/package_release.py` 延用四个目标：Linux x64、Windows x64、macOS arm64 和 macOS x64。产出工具链归档、相应平台的 `logq` 可执行文件和 SHA-256 校验和；包内文档列明 `build` 需要的系统 C 工具链。
+- [ ] 沿用发行流程现有的“移走构建树”测试。解包后把 `examples/logq/` 单独复制到仓库外，使用包内编译器和标准库构建。把生成的 `logq` 拷到另一个临时目录，移除 Sunbit 的 PATH 和缓存依赖，用同一份输入比对结果。覆盖 Windows 的 `.exe`、路径空格，以及系统找不到 C 编译器时 `build` 的诊断。
+- [ ] 先用手动构建产生候选归档与测试结果。验收记录列出四个平台、两条运行路径、已知限制、RSS 原始数据及上游基线；将源码兼容和诊断差异记入项目规范。这个里程碑的完成证据是另一位开发者依据随包说明成功构建并运行首个应用。
+
+## 工作量与关键路径
+
+按一名熟悉 C++ 和编译器工程的开发者估算，工具链身份与路径 3–5 个工作日，CLI 与双后端测试 3–5 日，内存和诊断验证 2–3 日，发行包与四平台验收 3–5 日，顺序总量约 **11–18 个工作日**。估算以能使用现有 CI runner 为前提。先行任务中的基线梳理及阻断缺陷修复需单独估算。任务一启动后工具开发可以用基线 Goose 推进，最终签收使用 Sunbit 候选包。
+
+## 实施记录 · 2026-11-30
+
+`bit` 与 `goose` 共享编译产物，根据启动名选择版本、帮助和缓存。VS Code 保留原扩展设置与 LSP 握手协议，默认通过 `bit` 启动。调研时对照了 rustup 的多名称入口。Sunbit 已有完整编译管线，接入该命令只需要 CMake 和现有 C++ 驱动。[rustup 入口实现，6898ba6d](https://github.com/rust-lang/rustup/blob/6898ba6d347d1ab91bc03d5f352bf3e665e9f1be/src/bin/rustup-init.rs)
+
+上游夹具 `fixed_assignment_defer` 在固定大小值赋值时暴露了内联后提前写回的问题。Sunbit 让这类控制表达式先生成可复制的结果，再写入可观察的目的地。需要最终地址构造的类型继续遵守原有契约。对照 Go 编译器用临时值保持求值顺序的实现，本仓库修复位于 C 代码生成阶段。原用例在 JIT 和原生构建的三个优化级别都输出 `7`。[Go 求值顺序处理，3fabb12e](https://github.com/golang/go/blob/3fabb12ed4319bf21867d5ad5ff0032b9f21c8b1/src/cmd/compile/internal/walk/order.go)
+
+`logq` 的入口与单行查询分别放在 `main.goose`、`query.goose`。JSON 解析与 UTF-8 解码沿用标准库。jaq 将 CLI、查询求值与 JSON 支持分包，Sunbit 的单字段筛选只需要公开的 JSON 树接口和两个源文件。[jaq 工作区结构，126f17a7](https://github.com/01mf02/jaq/blob/126f17a7f3137876aeaa73dd5246811068f767bd/Cargo.toml) · [logq 使用说明](../../../examples/logq/README.md)
+
+复跑工具链契约使用 `python3 test/sunbit_cli.py --bin-dir build`。复跑应用与内存测量使用 `python3 test/logq_cli.py --exe build/bit --measure`。测试将源码复制到仓库外的含空格目录，构建原生程序，单独部署，并清空该程序的 PATH 后验证输出、stderr 与退出码。
+
+macOS arm64 完整 baseline 从 5,995 项通过、24 次 XFAIL 变为 5,997 项通过、20 次 XFAIL，逐组差异来自一个修复。[规范与基线对照](../../sunbit-spec.md#sunbit-预览版验证记录)
+
+内存测量使用固定 35 字节的 JSON 对象，一条记录另加 LF，每 1,000 行有一条匹配。下表为独立进程各运行三次得到的峰值 RSS 中位数。文件读取块长 65,536 字节，原生构建使用 `-O2`。Linux arm64 的两种模式均通过 16 MiB 增量验收线。macOS 用 `wait4`，Linux 用 GNU time 的子进程峰值。本机原始数据和每次耗时保存在 `build/sunbit-preview/{macos-arm64,linux-arm64}/logq-memory.json`。
+
+| 平台 | 模式 | 1 万行 | 100 万行 |
+| --- | --- | ---: | ---: |
+| macOS arm64 | 计数 | 1.88 MiB | 1.86 MiB |
+| macOS arm64 | 行筛选 | 1.86 MiB | 1.86 MiB |
+| Linux arm64 容器 | 计数 | 1.40 MiB | 1.40 MiB |
+| Linux arm64 容器 | 行筛选 | 1.40 MiB | 1.39 MiB |
+
+正在使用的 `query_line` 在单行作用域内借用解析出的字段并通过类型检查。已有负例 `test/errors_tc/slice_element_inner_local.goose` 将内层行缓冲的切片保存到外层数组，`bit check` 按 §9.2 在赋值处拒绝。JSON 文档树的正例也已纳入完整回归。
+
+已用 macOS arm64 Release 构建内置 physics、gfx、audio、ui 的开发预览归档、独立的 `logq` 与 SHA-256 清单。移走整个构建检出，再将归档解包到含空格的新路径。包内编译器通过 CLI 与 LSP 验收，JIT、重新构建的程序、随包程序各通过 30 个应用用例。Linux arm64 容器通过 CLI 与 60 个应用用例。四目标发行矩阵已接入 CI；本轮尚待 Linux x64、macOS x64、Windows x64 的候选包、Linux sanitizer 和独立开发者验收。
+
+## 0.1.0-dev.1 审计记录
+
+| 审计对象 | 上一版实测 | 本轮改动与验收方法 |
+| --- | --- | --- |
+| 编译器类型检查 | 单结果初始化和多结果转发各有一个把 `Pair` 当作 `i64` 的用例，均通过 `bit check`。 | 两个用例现在均在第 5 行报告期望 `i64`、实际为 `Pair`。保留原始负例，新增多结果负例及合法的整数拓宽正例。 |
+| `logq` 和 `os` | stdin 读取出错时 `--count` 输出 0 并成功退出。把 stdout 接到只读文件时，`--help` 也成功退出。 | 读取失败时保留先前读完的行，抑制最终计数。正常退出前检查 stdout。测试覆盖只读输出、输入中途出错、缓冲区回滚和 POSIX 管道提前关闭。 |
+| 已修复的代码生成 | `fixed_assignment_defer` 曾因优化改变赋值顺序。 | JIT 和原生在 -O0、-O1、-O2 均仍输出 7。同一组合下合法的发散控制流和整数拓宽用例均通过。 |
+| 发行资源发现 | 源码树中的标准库可能掩盖归档缺件。 | 发行构建清空标准库和 TinyCC 的编译时回退目录。CI 从真实归档解包，并验证单独拷出的 `bit` 能报告缺少标准库，显式指定随包标准库后能检查同一程序。 |
+
+| 0.1.0-dev.1 实测 | 结果 |
+| --- | --- |
+| macOS arm64 完整 baseline | 19 个分组，5,999 项通过、19 次 XFAIL、0 项意外失败。带断言和四个原生模块，用时 827 秒。 |
+| macOS arm64 发行归档 | 从含空格的路径运行包内编译器，移走原构建目录和源检出后通过 CLI、LSP 和 62 项示例检查。`logq` 的 JIT、从随包源码构建的程序、随包二进制各通过 37 项。 |
+| Linux arm64 | Docker Desktop 中断后，在 Lima 的 Ubuntu 24.04 容器用 Clang 18.1.3 重新编译。通过 CLI、LSP、JIT 和原生运行时 I/O 检查，两个错配程序均按预期遭拒。`logq` 两条运行路径共通过 74 项。 |
+| 编辑器与应用运行时 | macOS 的 VS Code 扩展 42 项全部通过。对 `logq` 生成的 C 和嵌入运行时启用 ASan/UBSan，macOS arm64、Linux arm64 各通过 37 项。 |
+| 内存 | 文件输入从 1 万行增至 100 万行，每种规模测三次。计数和筛选两种模式的峰值 RSS 中位数在 Linux 均为 1.625 MiB，在 macOS 均约为 1.84 MiB。 |
+
+日志、内存测量原始值与归档校验和保存在本地 `build/sunbit-preview/0.1.0-dev.1/`。上版与本版生成的 C 均有一条 `frexp` 的指针对齐警告，已运行的用例未报告运行时错误，C 互操作的对齐保证仍需单独核实。Linux 的完整编译器 sanitizer 回归、三个其余发行目标的归档和独立开发者验收仍待完成。
+
+下一批先处理 §5.1、§7.5–7.6 的四个引用捕获阻断夹具。先核对函数作为参数传递时的捕获信息，再检查同名绑定初始化和离开内层作用域后的名称解析。每个修复都配合法和非法的相邻用例，再运行完整 baseline。[待修复夹具及分级](../../sunbit-spec.md#已知失败与修复顺序)

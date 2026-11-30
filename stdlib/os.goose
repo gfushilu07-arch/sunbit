@@ -33,11 +33,14 @@ extern fn list_dir(path: const u8[:], out: u8[>..]&) -> bool = "gs_os_list_dir";
 
 // Standard streams.
 extern fn read_line(out: u8[>..]&) -> bool = "gs_os_read_line";  // one line of stdin, no newline; false at end
+// Appends a complete line (1), or leaves out unchanged at EOF (0) or on I/O error (-1).
+extern fn read_line_status(out: u8[>..]&) -> i64 = "gs_os_read_line_status";
 extern fn read_stdin(out: u8[>..]&) = "gs_os_read_stdin";        // everything until end of input
 extern fn read_stdin(out: u8[>..]&, max: i64) -> bool = "gs_os_read_stdin_max";  // up to max bytes; false at end
 extern fn write_stdout(s: const u8[:]) = "gs_os_write_stdout";
 extern fn write_stderr(s: const u8[:]) = "gs_os_write_stderr";
 extern fn flush_stdout() = "gs_os_flush_stdout";
+extern fn flush_stdout_checked() -> bool = "gs_os_flush_stdout_checked";  // false on a write or flush error
 
 // Arguments and environment.
 extern fn arg_count() -> i64 = "gs_os_arg_count";

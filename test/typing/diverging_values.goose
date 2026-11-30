@@ -19,7 +19,14 @@ fn arms(x: i64) -> i64 {
     }
 }
 
+fn stopped_small() -> i32 { abort("stop"); }
+fn widened(stop: bool) -> i64 {
+    if stop { let n: i64 = stopped_small(); return n; }
+    return 17;
+}
+
 fn main() {
+    assert(widened(false) == 17);
     print(pick(0), " ", pick(1));
     print(choose(0), " ", choose(5));
     print(arms(0), " ", arms(1));

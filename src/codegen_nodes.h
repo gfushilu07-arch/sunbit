@@ -1015,6 +1015,16 @@ inline void Assign::CgStmt(CodeGen &cg) {
         else cg.L(lv.s, " = ", x, ";");
         return;
     }
+    // A control expression can run defers after delivering its value. Finish
+    // it in a fresh slot before assigning to storage those defers may observe.
+    // Relative aggregates require construction at their final address (§7.3).
+    if (cg.IsCtl(rhs) && !cg.NeedsResultLocation(t)) {
+        auto result = cg.T();
+        cg.FixedLocal(t, result);
+        cg.GenAny(rhs, cg.FreshLv(result, t));
+        cg.L(lv.s, " = ", result, ";");
+        return;
+    }
     cg.GenAny(rhs, Dst { DK_LVALUE, lv.s, lv.t });
 }
 

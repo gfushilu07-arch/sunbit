@@ -63,6 +63,8 @@ namespace goose {
 
 // In version.cpp: the compiler's version, as the build found it.
 const char *CompilerVersion();
+const char *SunbitVersion();
+const char *GooseBaseline();
 
 string DirOf(const string &path) {
     auto pos = path.find_last_of("/\\");
@@ -703,10 +705,10 @@ R"(  --stats               Print what the compile did: the declarations parsed,
   --diagnostics json    Print the errors and warnings as JSON on stdout, and
                         the --stats lines on stderr.
   --offline             Fetch nothing: a package that is not fetched is an
-                        error at its import, which goose fetch resolves.
+                        error at its import, which @cmd@ fetch resolves.
   -D NAME[=VALUE]       Define a C macro in the generated program (or -DNAME).
   --stdlib dir          The standard library's directory (or GOOSE_STDLIB);
-                        found from where goose is by default.
+                        found from where @cmd@ is by default.
   --update              Fetch packages at a tag or branch again (a commit is
                         never fetched again).
   --stack-reserve size  Address space reserved per data stack, from 64K, with a
@@ -729,22 +731,22 @@ R"(  --debug               Overflow, range and tag checks that name the source
 // The help on a command or topic, `goose help` or `goose --help`'s for ""
 // or "help", and "" for none. Each starts with its usage lines and a blank
 // line, which a command line without a file prints.
-string HelpText(const string &topic) {
+static string HelpTemplate(const string &topic) {
     if (topic.empty() || topic == "help") return
-R"(usage: goose <command> file.goose [options]
-       goose file.goose [options] [-- program args...]
+R"(usage: @cmd@ <command> file.goose [options]
+       @cmd@ file.goose [options] [-- program args...]
 
 Commands:
-  run        Compile a program and run it in this process, which goose
+  run        Compile a program and run it in this process, which @cmd@
              file.goose does too.
   build      Build an executable or shared library with a C compiler.
   check      Parse and typecheck a program, and run nothing.
   fetch      Fetch the packages a program declares.
-  format     Rewrite Goose files in the standard layout.
-  toolchain  Report the C compiler, cmake and git found, and GOOSE_HOME.
+  format     Rewrite @language@ files in the standard layout.
+  toolchain  Report the C compiler, cmake and git found, and @home@.
   version    Print the compiler's version (or --version).
   lsp        Serve an editor over the Language Server Protocol.
-  completion Print a shell's completion script for goose.
+  completion Print a shell's completion script for @cmd@.
   help       Print this (or --help, -h); with a command, that command's help.
 
 Common options:
@@ -760,24 +762,24 @@ Common options:
   -- args...      What follows is the program's arguments.
 
 Environment:
-  GOOSE_HOME      Fetched packages, build intermediates and settings
-                  (default ~/.goose).
+  @home@      Fetched packages, build intermediates and settings
+                  (default ~/@dir@).
   GOOSE_CC        The C compiler, where --cc is not given.
   GOOSE_STDLIB    The standard library, where --stdlib is not given.
   GOOSE_PROGRESS  plain or live: how progress shows on stderr.
 
-goose <command> --help, or goose help <command>, lists a command's options.
-goose help c covers writing the C yourself (goose -o out.c), and goose help
-internals the options for looking into the compiler and testing it. goose
+@cmd@ <command> --help, or @cmd@ help <command>, lists a command's options.
+@cmd@ help c covers writing the C yourself (@cmd@ -o out.c), and @cmd@ help
+internals the options for looking into the compiler and testing it. @cmd@
 help --man prints all of the help as a man page.
 )";
     if (topic == "run") return cat(
-R"(usage: goose run file.goose [options] [-- program args...]
-       goose file.goose [options] [-- program args...]
+R"(usage: @cmd@ run file.goose [options] [-- program args...]
+       @cmd@ file.goose [options] [-- program args...]
 
 Compiles the program and runs it in this process with TinyCC, and exits with
 its exit code. What follows -- is the program's arguments. A program that
-starts threads needs goose build.
+starts threads needs @cmd@ build.
 
 Options:
   -O0, -O1, -O2         Inlining level (default -O2; -O0 with -g).
@@ -788,12 +790,12 @@ R"(  --cc name|path        The C compiler for packages' native parts: msvc,
                         what it prints.
 )");
     if (topic == "build") return cat(
-R"(usage: goose build file.goose [options]
+R"(usage: @cmd@ build file.goose [options]
 
 Builds an executable beside the source with a C compiler on this machine,
-or a shared library with --shared (goose toolchain says which), linking the
+or a shared library with --shared (@cmd@ toolchain says which), linking the
 runtime and the native parts of the packages the program uses. Intermediates
-go under GOOSE_HOME.
+go under @home@.
 
 Options:
   -o exe                Where the executable goes.
@@ -801,7 +803,7 @@ Options:
                         compiler optimizes at every level, unless --debug.
   --debug               Overflow, range and tag checks that name the source
                         line they fail on, and C debug information.
-  -g, --debug-info      --debug, and the C built for stepping the Goose source
+  -g, --debug-info      --debug, and the C built for stepping the @language@ source
                         in a debugger: #line directives, no inlining unless an
                         -O is given, and a debug map beside the C.
 )", COMPILEOPTIONS,
@@ -818,7 +820,7 @@ R"(  --cc name|path        The C compiler: msvc, clang-cl, clang, gcc, cc or a
   --dry-run             Print the commands the build would run, and run none.
 )");
     if (topic == "check") return cat(
-R"(usage: goose check file.goose [options]
+R"(usage: @cmd@ check file.goose [options]
 
 Parses and typechecks the program and what it imports, and writes and runs
 nothing.
@@ -826,9 +828,9 @@ nothing.
 Options:
 )", COMPILEOPTIONS);
     if (topic == "fetch") return
-R"(usage: goose fetch [--update] file.goose
+R"(usage: @cmd@ fetch [--update] file.goose
 
-Fetches the packages the program declares from git into GOOSE_HOME, and
+Fetches the packages the program declares from git into @home@, and
 compiles nothing. A run or a build fetches what is missing as well.
 
 Options:
@@ -836,8 +838,8 @@ Options:
                         never fetched again).
 )";
     if (topic == "format") return
-R"(usage: goose format [--check] file.goose|dir...
-       goose format [-]
+R"(usage: @cmd@ format [--check] file.goose|dir...
+       @cmd@ format [-]
 
 Rewrites each file in the standard layout, in place: indentation, the
 spaces between tokens, blank lines and trailing commas, with the types
@@ -857,19 +859,19 @@ Exit status:
                         or an option is wrong.
 )";
     if (topic == "lsp") return
-R"(usage: goose lsp [--stdio] [--stdlib dir]
-       goose lsp --probe
+R"(usage: @cmd@ lsp [--stdio] [--stdlib dir]
+       @cmd@ lsp --probe
 
 Serves an editor over the Language Server Protocol, on stdin and stdout:
 diagnostics as files change, hover, go to definition, references and
 rename, document and workspace symbols, semantic highlighting, signature
 help, completion, inlay hints, folding and selection ranges, code
-lenses, and formatting as goose format does. It analyzes the programs whose entry files the editor configures
+lenses, and formatting as @cmd@ format does. It analyzes the programs whose entry files the editor configures
 (the initializationOptions' entryFiles, with the standard library's
 directory as stdlib) and every open file none of them imports; the
 initializationOptions' commands are the client's own commands a code lens
 may name (goose.run, goose.showInstantiations). It fetches nothing: a
-package not fetched is an error at its import, which goose fetch resolves.
+package not fetched is an error at its import, which @cmd@ fetch resolves.
 
 Options:
   --probe               Print the protocol version and exit.
@@ -877,10 +879,10 @@ Options:
   --stdlib dir          The standard library's directory (or GOOSE_STDLIB).
 )";
     if (topic == "toolchain") return
-R"(usage: goose toolchain [--cc name|path] [--json] [--refresh]
+R"(usage: @cmd@ toolchain [--cc name|path] [--json] [--refresh]
 
-Reports the C compiler a build would use, cmake, git, GOOSE_HOME and the
-modules compiled into goose. Exits with 1 when there is no C compiler.
+Reports the C compiler a build would use, cmake, git, @home@ and the
+modules compiled into @cmd@. Exits with 1 when there is no C compiler.
 
 Options:
   --cc name|path        Look for this C compiler: msvc, clang-cl, clang, gcc,
@@ -890,33 +892,33 @@ Options:
                         take the one kept from last time.
 )";
     if (topic == "version") return
-R"(usage: goose version
-       goose --version
+R"(usage: @cmd@ version
+       @cmd@ --version
 
 Prints the compiler's version and the runtime's: a hash of the runtime's
-text, which the runtime that goose --emit-runtime writes has to match.
+text, which the runtime that @cmd@ --emit-runtime writes has to match.
 )";
     if (topic == "completion") return
-R"(usage: goose completion bash|zsh|fish|powershell
+R"(usage: @cmd@ completion bash|zsh|fish|powershell
 
-Prints the script that completes goose's commands, options and .goose
+Prints the script that completes @cmd@'s commands, options and .goose
 files in that shell. To have it in every shell:
 
-  bash        goose completion bash > ~/.local/share/bash-completion/completions/goose
-  zsh         goose completion zsh > "${fpath[1]}/_goose"
-  fish        goose completion fish > ~/.config/fish/completions/goose.fish
-  powershell  goose completion powershell >> $PROFILE
+  bash        @cmd@ completion bash > ~/.local/share/bash-completion/completions/@cmd@
+  zsh         @cmd@ completion zsh > "${fpath[1]}/_@cmd@"
+  fish        @cmd@ completion fish > ~/.config/fish/completions/@cmd@.fish
+  powershell  @cmd@ completion powershell >> $PROFILE
 
-or, for the shell at hand, source <(goose completion bash) (or zsh).
+or, for the shell at hand, source <(@cmd@ completion bash) (or zsh).
 )";
     if (topic == "c") return cat(
-R"(usage: goose -o out.c file.goose [options]
-       goose --emit-runtime runtime.c
-       goose --<package>-link msvc|cc
+R"(usage: @cmd@ -o out.c file.goose [options]
+       @cmd@ --emit-runtime runtime.c
+       @cmd@ --<package>-link msvc|cc
 
 Writes the program's C, for a build of your own or a C host. It links with
 the runtime that --emit-runtime writes, compiled once with the C compiler
-and flags the programs use. goose build --dry-run prints the commands for
+and flags the programs use. @cmd@ build --dry-run prints the commands for
 the program at hand.
 
 Options:
@@ -930,18 +932,18 @@ Options:
   --emit-runtime out.c  Write the runtime's C.
   --<package>-link msvc|cc
                         Print the response file that links the native part of
-                        a package compiled into goose (--gfx-link cc).
+                        a package compiled into @cmd@ (--gfx-link cc).
   -O0, -O1, -O2         Inlining level (default -O2; -O0 with -g).
 )", DEBUGOPTION, COMPILEOPTIONS);
     if (topic == "internals") return cat(
-R"(usage: goose [options] file.goose
+R"(usage: @cmd@ [options] file.goose
 
 Options for looking into what the compiler does, and for its test suite.
 
 Options:
   --tokens              Print the file's tokens.
   --parse               Stop after parsing.
-  --check               Stop after typechecking, as goose check does.
+  --check               Stop after typechecking, as @cmd@ check does.
   --dump                Print the parsed program back as source.
   --dump-docs           Print the documentation comments of the program's
                         declarations, fields and variants.
@@ -959,12 +961,30 @@ Options:
                         reference the same program must print the same with.
   --gen-runtime-header  Regenerate src/runtime_inline.h from src/runtime/.
 
-goose format --verify file.goose|dir... formats each file in memory and
+@cmd@ format --verify file.goose|dir... formats each file in memory and
 writes nothing: it checks the result as a format does, and that formatting
 it again changes nothing, and skips a file that does not parse.
 )");
     return "";
 }
+
+// Expand only the placeholders in compiler-owned help and shell templates.
+static string DriverText(string text) {
+    auto substitute = [&](string_view key, string_view value) {
+        size_t pos = 0;
+        while ((pos = text.find(key, pos)) != string::npos) {
+            text.replace(pos, key.size(), value);
+            pos += value.size();
+        }
+    };
+    substitute("@cmd@", DriverName());
+    substitute("@home@", HomeVariable());
+    substitute("@dir@", HomeDirectoryName());
+    substitute("@language@", sunbit_driver ? "Sunbit" : "Goose");
+    return text;
+}
+
+string HelpText(const string &topic) { return DriverText(HelpTemplate(topic)); }
 
 // The diagnostics as `--diagnostics json` prints them: an array with one
 // object per error or warning, holding its severity, its message, where it
@@ -1167,14 +1187,14 @@ static string CompletionScript(const string &shell) {
     auto words = [](const vector<string> &ws) {
         string s;
         for (auto &w : ws) Append(s, s.empty() ? "" : " ", w);
-        return s;
+        return DriverText(s);
     };
     auto runopts = words(HelpOptions("run"));
     string s;
     if (shell == "bash") {
-        Append(s, "# goose completion bash: source this, or install it as\n"
-                  "# ~/.local/share/bash-completion/completions/goose\n"
-                  "_goose() {\n"
+        Append(s, "# @cmd@ completion bash: source this, or install it as\n"
+                  "# ~/.local/share/bash-completion/completions/@cmd@\n"
+                  "_@cmd@() {\n"
                   "    local cur=${COMP_WORDS[COMP_CWORD]} verb= i opts\n"
                   "    for ((i = 1; i < COMP_CWORD; i++)); do\n"
                   "        case ${COMP_WORDS[i]} in -*) ;; *) verb=${COMP_WORDS[i]}; break ;; esac\n"
@@ -1191,12 +1211,12 @@ static string CompletionScript(const string &shell) {
                   "    [[ -z $verb ]] && COMPREPLY=($(compgen -W \"", words(verbs), "\" -- \"$cur\"))\n"
                   "    COMPREPLY+=($(compgen -f -X '!*.goose' -- \"$cur\") $(compgen -d -- \"$cur\"))\n"
                   "}\n"
-                  "complete -o filenames -F _goose goose\n");
+                  "complete -o filenames -F _@cmd@ @cmd@\n");
     } else if (shell == "zsh") {
-        Append(s, "#compdef goose\n"
-                  "# goose completion zsh: source this, or install it as _goose in a\n"
+        Append(s, "#compdef @cmd@\n"
+                  "# @cmd@ completion zsh: source this, or install it as _@cmd@ in a\n"
                   "# directory on $fpath\n"
-                  "_goose() {\n"
+                  "_@cmd@() {\n"
                   "    local verb word\n"
                   "    for word in ${words[2,CURRENT-1]}; do\n"
                   "        [[ $word == -* ]] || { verb=$word; break }\n"
@@ -1223,19 +1243,19 @@ static string CompletionScript(const string &shell) {
                   "    fi\n"
                   "    _files -g '*.goose'\n"
                   "}\n"
-                  "if [[ $zsh_eval_context[-1] == loadautofunc ]]; then _goose \"$@\"; else compdef _goose goose; fi\n");
+                  "if [[ $zsh_eval_context[-1] == loadautofunc ]]; then _@cmd@ \"$@\"; else compdef _@cmd@ @cmd@; fi\n");
     } else if (shell == "fish") {
         auto quote = [](const string &t) {
             string q = "'";
             for (auto c : t) { if (c == '\'' || c == '\\') q += '\\'; q += c; }
             return q + "'";
         };
-        Append(s, "# goose completion fish: install it as ~/.config/fish/completions/goose.fish\n"
-                  "complete -c goose -f\n");
+        Append(s, "# @cmd@ completion fish: install it as ~/.config/fish/completions/@cmd@.fish\n"
+                  "complete -c @cmd@ -f\n");
         for (auto &v : verbs)
-            Append(s, "complete -c goose -n __fish_use_subcommand -a ", v, " -d ", quote(summary[v]), "\n");
+            Append(s, "complete -c @cmd@ -n __fish_use_subcommand -a ", v, " -d ", quote(summary[v]), "\n");
         auto flag = [&](const string &cond, const string &o) {
-            Append(s, "complete -c goose -n ", quote(cond), " ");
+            Append(s, "complete -c @cmd@ -n ", quote(cond), " ");
             if (o.rfind("--", 0) == 0) Append(s, "-l ", o.substr(2));
             else if (o.size() == 2) Append(s, "-s ", o.substr(1));
             else Append(s, "-o ", o.substr(1));
@@ -1246,9 +1266,9 @@ static string CompletionScript(const string &shell) {
         string verbset;
         for (auto &v : verbs) Append(verbset, " ", v);
         for (auto &o : HelpOptions("run")) flag(cat("not __fish_seen_subcommand_from", verbset), o);
-        Append(s, "complete -c goose -n '__fish_seen_subcommand_from help' -a ", quote(words(topics)), "\n"
-                  "complete -c goose -n '__fish_seen_subcommand_from completion' -a ", quote(words(shells)), "\n"
-                  "complete -c goose -n 'not __fish_seen_subcommand_from help completion version toolchain lsp' "
+        Append(s, "complete -c @cmd@ -n '__fish_seen_subcommand_from help' -a ", quote(words(topics)), "\n"
+                  "complete -c @cmd@ -n '__fish_seen_subcommand_from completion' -a ", quote(words(shells)), "\n"
+                  "complete -c @cmd@ -n 'not __fish_seen_subcommand_from help completion version toolchain lsp' "
                   "-a '(__fish_complete_suffix .goose)'\n");
     } else if (shell == "powershell") {
         auto list = [](const vector<string> &ws) {
@@ -1256,8 +1276,8 @@ static string CompletionScript(const string &shell) {
             for (size_t i = 0; i < ws.size(); i++) Append(l, i ? ", " : "", "'", ws[i], "'");
             return l + ")";
         };
-        Append(s, "# goose completion powershell: add this to $PROFILE\n"
-                  "Register-ArgumentCompleter -Native -CommandName goose, goose.exe -ScriptBlock {\n"
+        Append(s, "# @cmd@ completion powershell: add this to $PROFILE\n"
+                  "Register-ArgumentCompleter -Native -CommandName @cmd@, @cmd@.exe -ScriptBlock {\n"
                   "    param($wordToComplete, $commandAst, $cursorPosition)\n"
                   "    $words = @($commandAst.CommandElements | Select-Object -Skip 1 | ForEach-Object { $_.ToString() })\n"
                   "    if ($wordToComplete -and $words.Count -gt 0) { $words = @($words | Select-Object -First ($words.Count - 1)) }\n"
@@ -1285,7 +1305,7 @@ static string CompletionScript(const string &shell) {
                   "    }\n"
                   "}\n");
     }
-    return s;
+    return DriverText(s);
 }
 
 // What `goose help --man` prints: the help of every command and topic as a
@@ -1320,10 +1340,11 @@ static string ManPage() {
     auto overview = HelpText("");
     auto body = overview.substr(overview.find("\n\n") + 2);
     string s;
-    Append(s, ".TH GOOSE 1 \"\" \"goose ", CompilerVersion(), "\" \"Goose Manual\"\n"
-              ".SH NAME\n"
-              "goose \\- the Goose compiler, its build tool and its language server\n"
-              ".SH SYNOPSIS\n", roff(overview.substr(0, overview.find("\n\n"))),
+    Append(s, ".TH ", sunbit_driver ? "BIT" : "GOOSE", " 1 \"\" \"", DriverName(), " ",
+           sunbit_driver ? SunbitVersion() : CompilerVersion(), "\" \"",
+           DriverText("@language@ Manual\"\n.SH NAME\n@cmd@ \\- the @language@ compiler, "
+                      "its build tool and its language server\n.SH SYNOPSIS\n"),
+           roff(overview.substr(0, overview.find("\n\n"))),
               ".SH DESCRIPTION\n", roff(body), ".SH COMMANDS\n");
     for (auto v : VERBS) {
         if (string_view(v) == "help") continue;
@@ -1335,6 +1356,7 @@ static string ManPage() {
 }
 
 int Main(int argc, char **argv) {
+    sunbit_driver = LowerNoExe(BaseName(argv[0])) == "bit";
     auto exe = ExePath(argv[0]);
     // The verb forms, `goose run|build|check|fetch|format|toolchain|version|help ...`.
     // A first argument that is none of them is read as an option or a file,
@@ -1370,8 +1392,8 @@ int Main(int argc, char **argv) {
             string near;
             for (auto known : VERBS)
                 if (EditDistance(v, known) <= 2 && near.empty()) near = known;
-            fprintf(stderr, "goose: unknown command %s%s (goose help lists the commands)\n", v.c_str(),
-                    near.empty() ? "" : cat(": did you mean ", near, "?").c_str());
+            fprintf(stderr, "%s: unknown command %s%s (%s help lists the commands)\n", DriverName(), v.c_str(),
+                    near.empty() ? "" : cat(": did you mean ", near, "?").c_str(), DriverName());
             return 1;
         }
     }
@@ -1379,7 +1401,7 @@ int Main(int argc, char **argv) {
         auto shell = argc > 2 ? string(argv[2]) : string();
         auto script = CompletionScript(shell);
         if (script.empty() || argc > 3) {
-            fprintf(stderr, "goose completion takes bash, zsh, fish or powershell%s\n",
+            fprintf(stderr, "%s completion takes bash, zsh, fish or powershell%s\n", DriverName(),
                     shell.empty() ? "" : cat(", not ", shell).c_str());
             return 1;
         }
@@ -1394,14 +1416,18 @@ int Main(int argc, char **argv) {
         }
         auto help = HelpText(topic);
         if (help.empty()) {
-            fprintf(stderr, "no help on %s: goose help lists the commands\n", topic.c_str());
+            fprintf(stderr, "no help on %s: %s help lists the commands\n", topic.c_str(), DriverName());
             return 1;
         }
         fputs(help.c_str(), stdout);
         return 0;
     }
     if (verb == "version") {
-        printf("goose %s (runtime %s)\n", CompilerVersion(), RuntimeVersion().c_str());
+        if (sunbit_driver)
+            printf("Sunbit %s (Goose baseline %s, build %s, runtime %s)\n",
+                   SunbitVersion(), GooseBaseline(), CompilerVersion(), RuntimeVersion().c_str());
+        else
+            printf("goose %s (runtime %s)\n", CompilerVersion(), RuntimeVersion().c_str());
         return 0;
     }
     if (verb == "lsp") return RunLsp(exe, vector<string>(argv + firstarg, argv + argc));
@@ -1545,7 +1571,7 @@ int Main(int argc, char **argv) {
         else if (arg == "-D" && i + 1 < argc) cdefines.push_back(argv[++i]);
         else if (arg.rfind("-D", 0) == 0 && arg.size() > 2) cdefines.push_back(arg.substr(2));
         else if (!arg.empty() && arg[0] == '-') {
-            fprintf(stderr, "unknown option: %s (goose --help lists them)\n", arg.c_str());
+            fprintf(stderr, "unknown option: %s (%s --help lists them)\n", arg.c_str(), DriverName());
             return 1;
         }
         else files.push_back(arg);
@@ -1567,7 +1593,7 @@ int Main(int argc, char **argv) {
         }
     }
     if (shared && verb != "build") {
-        fprintf(stderr, "--shared is an option of goose build\n");
+        fprintf(stderr, "--shared is an option of %s build\n", DriverName());
         return 1;
     }
     // What `goose build` builds with; its -o names the executable or shared
@@ -1576,8 +1602,8 @@ int Main(int argc, char **argv) {
     string builddir;
     if (verb == "run") {
         if (!outname.empty()) {
-            fprintf(stderr, "goose run takes no -o: it compiles and runs the program in this "
-                            "process\n");
+            fprintf(stderr, "%s run takes no -o: it compiles and runs the program in this "
+                            "process\n", DriverName());
             return 1;
         }
         forcejit = true;
@@ -1589,8 +1615,8 @@ int Main(int argc, char **argv) {
         parseonly = true;
     } else if (verb == "build") {
         if (multitest || (!headername.empty() && !shared)) {
-            fprintf(stderr, "goose build takes one program, and --header only with --shared; "
-                            "the flag form (-o out.c) writes the C for a C host\n");
+            fprintf(stderr, "%s build takes one program, and --header only with --shared; "
+                            "the flag form (-o out.c) writes the C for a C host\n", DriverName());
             return 1;
         }
         if (shared) standalone = true;
@@ -1612,9 +1638,9 @@ int Main(int argc, char **argv) {
     }
     if (files.empty()) {
         auto help = HelpText(verb);
-        fprintf(stderr, "%s\n%s\n", help.substr(0, help.find("\n\n") + 1).c_str(),
-                verb.empty() ? "goose --help lists the commands and common options."
-                             : cat("goose ", verb, " --help lists its options.").c_str());
+        fprintf(stderr, "%s\n%s%s\n", help.substr(0, help.find("\n\n") + 1).c_str(), DriverName(),
+                verb.empty() ? " --help lists the commands and common options."
+                             : cat(" ", verb, " --help lists its options.").c_str());
         return 1;
     }
     // With no output file the program is compiled into this process and run,

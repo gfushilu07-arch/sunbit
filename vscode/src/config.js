@@ -17,12 +17,12 @@ function compilerPath(configured, folder) {
         const expanded = expand(configured, folder, '');
         return /[\\/]/.test(expanded) ? path.resolve(folder, expanded) : expanded;
     }
-    const name = process.platform === 'win32' ? 'goose.exe' : 'goose';
+    const name = process.platform === 'win32' ? 'bit.exe' : 'bit';
     for (const relative of [name, `build/Release/${name}`, `build/Debug/${name}`, `build/${name}`]) {
         const candidate = path.join(folder, relative);
         if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
     }
-    return 'goose';
+    return 'bit';
 }
 
 function settings(vscode, uri, definition = {}, taskFolder) {

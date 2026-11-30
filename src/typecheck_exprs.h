@@ -978,6 +978,7 @@ inline Node *TypeCheck::WholeSlice(Node *n) {
 inline Val TypeCheck::CheckValue(Node *&n, TypeExpr *expected, bool callsite, bool branchcopy,
                                  bool inferred) {
     auto orig = n;
+    auto reachable_at_entry = reachable;
     auto v = CheckV(n, expected);
     // An argument's casts are its call's to judge (JudgeCallCasts).
     if (!callsite) JudgeCastAt(orig, expected && expected->kind != TY_VOID ? expected : nullptr, v);
@@ -1007,7 +1008,7 @@ inline Val TypeCheck::CheckValue(Node *&n, TypeExpr *expected, bool callsite, bo
         if (!KeepsRef(v, expected)) v = DecayRef(v);
         auto from = LoadType(v.type);
         auto litfloat = v.litfloat;
-        MustFit(v, n, expected);
+        MustFit(v, n, expected, reachable_at_entry);
         NoRelRefCopy(n, expected);
         if (reachable && expected->kind == TY_FLT) {
             if (IsIntT(from)) ToFloat(n, from, expected);
@@ -1041,16 +1042,28 @@ inline Val TypeCheck::Operand(Node *n) {
     return v;
 }
 
-inline void TypeCheck::MustFit(Val &v, Node *n, TypeExpr *dt) {
+inline void TypeCheck::MustFit(Val &v, Node *n, TypeExpr *dt, bool reachable_at_entry) {
     FlagScope recording(recordingrelative, true);
     auto vt = DecayedType(v);
     if (vt->kind == TY_ARRAY && vt->arr->akind == A_FIXED)
         CheckArrayCount(n, dt, ArraySize(vt->arr));
-    if (!reachable) return;  // A diverging operand fits anything.
+    // An exiting control expression has no value. A call entered on a live
+    // path still has its declared result types, even when it never resumes.
+    auto call = Is<Call>(n);
+    if (!reachable && !(reachable_at_entry && call && !call->rettypes.empty())) return;
     fitfail.clear();
     fitnode = n;
     auto from = LoadType(v.type);
-    if (FitsAt(v, dt)) {
+    auto fits = [&] {
+        if (reachable) return FitsAt(v, dt);
+        // Validate the conversion without recording a store or adapting the
+        // AST for a value that will never be delivered to this destination.
+        DestScope ds(*this, Dest {});
+        auto result = v;
+        return FitsAt(result, dt);
+    };
+    if (fits()) {
+        if (!reachable) return;
         if (IsIntT(dt) && !TypeEq(from, dt)) {
             RelyOnNamed(v, n);
             if (v.flexint && dt->intstorage != IS_VARINT) RetypeFlexInt(n, dt);

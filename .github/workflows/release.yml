@@ -8,9 +8,8 @@
 # compiler with every blessed package compiled in (GOOSE_BUILTIN_LIBS=all),
 # the standard library, TinyCC's runtime, the packages' sources and the
 # libraries a `goose build` links, the docs, the samples and the VS Code
-# extension. Before it is archived, the build tree it came from is moved
-# away and the samples run with the compiler in it, in-process and through
-# `goose build`, so it is tested as it will be unpacked.
+# extension. The checks run against an unpacked archive outside the checkout,
+# after the original build tree has been moved away.
 #
 # Beside the archives, the release has SHA256SUMS: the SHA-256 of each, in
 # the format `sha256sum -c` reads. It is named without the version, so
@@ -78,19 +77,29 @@ jobs:
         shell: bash
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; else version="snapshot-${GITHUB_SHA::7}"; fi
-          echo "RELEASE_NAME=goose-$version-${{ matrix.platform }}" >> "$GITHUB_ENV"
+          echo "RELEASE_NAME=sunbit-$version-${{ matrix.platform }}" >> "$GITHUB_ENV"
           echo "GOOSE_VERSION=$version" >> "$GITHUB_ENV"
 
       # The version the compiler reports: the tag, as the shallow checkout
       # may have no tags for git describe to find.
       - name: Configure
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DGOOSE_BUILTIN_LIBS=all "-DGOOSE_VERSION=${{ env.GOOSE_VERSION }}"
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DGOOSE_BUILTIN_LIBS=all -DGOOSE_STDLIB_PATH= -DGOOSE_TCC_LIB_PATH= "-DGOOSE_VERSION=${{ env.GOOSE_VERSION }}" "-DSUNBIT_VERSION=${{ env.GOOSE_VERSION }}"
 
       - name: Build
         run: cmake --build build --config Release --parallel
 
       - name: Package
         run: python scripts/package_release.py --build build --config Release --out dist/${{ env.RELEASE_NAME }}
+
+      - name: Archive
+        shell: bash
+        working-directory: dist
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a -tzip "$RELEASE_NAME.zip" "$RELEASE_NAME"
+          else
+            tar -czf "$RELEASE_NAME.tar.gz" "$RELEASE_NAME"
+          fi
 
       # The compiler knows where its build put the standard library, TinyCC's
       # runtime and the packages; with that gone it has to find them beside
@@ -103,28 +112,33 @@ jobs:
       # builds it into GOOSE_HOME instead (build/goose-home for the samples
       # runner), which passes the samples but is not a release that works
       # without git and cmake.
-      - name: Test the release
+      - name: Test the unpacked release
         shell: bash
         run: |
-          python samples/run_samples.py --exe "dist/$RELEASE_NAME/goose${{ runner.os == 'Windows' && '.exe' || '' }}"
+          unpacked=$(mktemp -d)
+          suffix=""
+          if [ "$RUNNER_OS" = Windows ]; then
+            suffix=".exe"
+            python -m zipfile -e "dist/$RELEASE_NAME.zip" "$unpacked"
+          else
+            python -m tarfile -e "dist/$RELEASE_NAME.tar.gz" "$unpacked"
+          fi
+          package="$unpacked/$RELEASE_NAME"
+          unset GOOSE_STDLIB GOOSE_TCCLIB
+          python test/sunbit_cli.py --bin-dir "$package" --unpacked
+          python test/logq_cli.py --exe "$package/bit$suffix" --project "$package/examples/logq" --native "$package/logq$suffix"
+          cp "$package/logq$suffix" "dist/logq-${RELEASE_NAME#sunbit-}$suffix"
+          python samples/run_samples.py --exe "$package/goose$suffix"
           if [ -e build/goose-home/pkg ]; then
             echo "the release fetched packages it has compiled in:"; ls -R build/goose-home/pkg | head -20; exit 1
-          fi
-
-      - name: Archive
-        shell: bash
-        working-directory: dist
-        run: |
-          if [ "$RUNNER_OS" = Windows ]; then
-            7z a -tzip "$RELEASE_NAME.zip" "$RELEASE_NAME"
-          else
-            tar -czf "$RELEASE_NAME.tar.gz" "$RELEASE_NAME"
           fi
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.RELEASE_NAME }}
-          path: dist/${{ env.RELEASE_NAME }}.*
+          path: |
+            dist/${{ env.RELEASE_NAME }}.*
+            dist/logq-*
           if-no-files-found: error
 
   release:
@@ -142,7 +156,7 @@ jobs:
 
       - name: Checksums
         working-directory: dist
-        run: sha256sum *.zip *.tar.gz > SHA256SUMS
+        run: sha256sum *.zip *.tar.gz logq-* > SHA256SUMS
 
       # The action uploads a release's files before it publishes it, which a
       # repository with immutable releases requires, except for a
@@ -151,7 +165,7 @@ jobs:
       - uses: softprops/action-gh-release@v3
         id: release
         with:
-          name: Goose ${{ github.ref_name }}
+          name: Sunbit ${{ github.ref_name }}
           prerelease: ${{ contains(github.ref_name, '-') }}
           draft: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
@@ -159,6 +173,7 @@ jobs:
           files: |
             dist/*.zip
             dist/*.tar.gz
+            dist/logq-*
             dist/SHA256SUMS
           body: |
             Prebuilt compilers with the blessed packages (gfx, audio, ui, physics) compiled in. Unpack anywhere and put the directory on PATH; see "Install a release" in README.md for what each platform needs besides, and for checking a download against SHA256SUMS.

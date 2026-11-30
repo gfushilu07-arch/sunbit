@@ -1,0 +1,100 @@
+# Sunbit 技术架构与开发顺序 · 评审稿
+
+2026-11-30 · 待评审 · 语言名 **Sunbit** · 工具链命令 **`bit`** · 上游基线 **Goose `f31704ff`**
+
+## 产品定位与首版范围
+
+Sunbit 是一门基于 Goose 演进的独立系统编程语言。目标是让原本会选 Rust 的新项目，多一个能直接编译为原生程序的选择。用户选择 Sunbit 的具体理由应可通过源码和测量来验证：处理一段输入时，可以直接借用其中的字段，引用有效期由编译器推断；构建动态数据时，可以按作用域批量回收存储。首批场景建议选命令行工具、解析器和数据处理程序。产品交付包括语言规范、编译器、运行时、标准库、开发工具、软件包和发行包。
+
+**已经确定**的是独立语言定位和命令名 `bit`。**本次提请评审**的是首版语言模型、后端选择、Goose 源码兼容范围及交付顺序。Rust 源码或 crate 的直接编译属于另一种兼容目标。与现有原生库互操作建议走 C ABI。首个应用 `logq` 用于检验语言能否独立交付，从一个真实程序中发现标准库和工具链的问题。
+
+**已有证据**来自固定的 Goose 基线。本地 macOS arm64 的 Debug 编译器已完成完整 baseline，19 个测试分组的通过和预期失败计数均与同一提交的上游 macOS CI 一致。Sunbit 自有发行包仍需独立验收。[实测结果、已知限制与复跑方法](../sunbit-spec.md) · [编译器实现说明](../implementation.md) · [现有 CI](../../.github/workflows/ci.yml)
+
+### 源码导航的实测结果
+
+在 `f31704ff` 的 Git 跟踪文件中，`src/` 有 4 个 C++ 源文件和 69 个头文件。核心编译阶段由 `src/main.cpp` 按序包含，很多函数体位于头文件。另有 3,125 个 `.goose` 文件，其中 2,958 个在 `test/`。这两部分适合用不同的工具阅读。
+
+| 要回答的问题 | 在本仓库的结果 |
+| --- | --- |
+| 改类型检查会影响哪些入口？ | 在固定提交的临时副本上运行 CodeGraph v1.6.6，默认索引用时 51.5 秒，记录了 390 个文件。`codegraph callers TypeCheckProgram` 同时返回命令行的 `Main` 和语言服务器的 `Analyze`，两处调用都经源码核对。适合用来发现需要一起回归的入口。[CLI](../../src/main.cpp) · [LSP](../../src/lsp_workspace.h) · [CodeGraph 版本](https://github.com/colbymchenry/codegraph/releases/tag/v1.6.6) |
+| C++ 调用对应哪个定义？ | 使用 CMake 导出的 `compile_commands.json` 和本机 Apple clangd 21，从 `main.cpp` 的调用跳到 `src/typecheck.h` 的 `TypeCheckProgram` 定义。编译数据库带有实际的 C++20 参数和构建目录里的生成头文件路径。[类型检查入口](../../src/typecheck.h) · [clangd 编译数据库](https://clangd.llvm.org/design/compile-commands) |
+| 标准库重载最终落到哪里？ | 此次 CodeGraph 默认索引中的 `.goose` 文件数为 0。仓库自带的 `goose lsp` 能从 JSON 示例的双参数 `read_file(path, src)` 跳到 `stdlib/os.goose` 对应重载。再按外部符号名 `gs_os_read_file` 可定位 C 运行时定义，也能在 CMake 生成的 JIT 符号表中核对。[示例](../../samples/18_json.goose) · [标准库声明](../../stdlib/os.goose) · [运行时](../../src/runtime/runtime_os.h) |
+
+建议把 CodeGraph CLI 用作可选的编译器开发工具，先用它找调用者，再用 clangd、源码和针对性测试核对。阅读标准库和语言测试时使用 Goose 自带的 LSP。后续若多次需要从 AI 会话查询同一索引，再接 CodeGraph MCP。
+
+## 技术架构
+
+```mermaid
+flowchart TD
+    CLI["bit check / run / build"] --> FRONT["源码与 import → 解析 AST → 名称解析"]
+    LSP["编辑器经 bit lsp"] --> FRONT
+    FRONT --> TYPE["类型检查、引用根推断与函数特化"]
+    TYPE --> INDEX["源码索引、编辑器诊断"]
+    TYPE --> OPT["优化与边界检查消除"]
+    OPT --> CHECK["check 返回检查结果"]
+    OPT --> C["生成 C"]
+    C --> JIT["run · TinyCC 进程内执行"]
+    C --> NATIVE["build · 系统 C 编译器及链接器"]
+    RT["C 运行时、操作系统接口"] --> JIT
+    RT --> NATIVE
+    LIB["Sunbit 标准库与源码包"] --> FRONT
+    NATIVE --> OUT["可执行文件或 C ABI 共享库"]
+```
+
+图中展示各入口共享的阶段。编辑器需要处理未完成的源码，分析时使用编辑器缓冲区并保留源位置。项目测试应在相同源码和相同诊断类别下比较 CLI 与 LSP；两者的报错数量和坐标编码可能不同。[编译驱动](../../src/main.cpp) · [LSP 工作区分析](../../src/lsp_workspace.h)
+
+| 层 | 现有实现与边界 | 首版建议与验证办法 |
+| --- | --- | --- |
+| **语言规范** | 以固定提交的 `docs/goose_spec.md` 为起点。引用根约束一个视图能够存活的范围，只增长数组允许已有元素引用跨追加使用。 | 为 Sunbit 建立版本化规范入口，记录采用的条款和差异。每条行为变更给出一份可接受程序和相邻的拒绝或失败用例，以及旧源码的迁移方式。 |
+| **前端与语义检查** | C++20 编译器的 `lexer.h`、`parser.h`、`resolve.h` 生成并解析 AST；`typecheck*.h` 负责类型、引用根和函数特化。泛型按使用情形特化。 | CLI 与 LSP 继续使用同一套语义检查。声明位置、引用来源和目的地都来自前端。用“行内读取借用字段通过、把它保存到更长作用域遭拒”贯通规范、编译器与诊断。 |
+| **优化与执行** | `optimize*.h`、`bce.h`、`codegen*.h` 在已检查的程序上优化、消除可证明多余的检查并生成 C。TinyCC 运行和系统 C 编译器构建消费生成的 C。 | 建议沿用现有 AST 与特化结果，保留 C 后端。对有确定结果的程序，比较 JIT 与原生运行、-O0 与 -O2 的输出及退出码。Rust 性能对照同时记录负载、机器、编译参数、时间和峰值内存。 |
+| **内存、并发与 C 边界** | `src/runtime/` 管理数据栈和 OS 资源。语言用作用域回收动态值，线程通过类型化队列交换可发送的数据。C 接口已有宿主初始化、同线程调用导出函数和退出的约定。 | 将跨作用域引用、数组增长和收缩、线程消息、宿主线程限制列入支持范围说明。第三方 C 函数按声明的调用和内存契约使用。资源清理优先使用已有 `defer` 与库接口。协程和 `own` 在上游属于研究提案。[语言参考](../reference.md) · [运行时](../../src/runtime) · [所有权研究](ownership.md) |
+| **标准库与包** | `stdlib/` 提供 OS、容器、JSON、二进制读写等接口。根源文件可以声明路径包和带 Git ref 的包，编译器负责解析和缓存。 | 预览版直接使用源码包。固定依赖用提交哈希，区分可移动标签和不可变提交。先验证冷缓存构建、热缓存离线构建和依赖版本冲突，再根据两个独立工程的结果决定项目清单、锁文件和包注册表的投入。[包模型](../packages.md) |
+| **工具链与发行** | `src/main.cpp` 为命令入口，`toolchain.h`、`build.h`、`packages.h` 负责工具发现与构建。现有格式化、LSP、VS Code 扩展和打包脚本可复用。 | 正式入口用 `bit`。建议独立版本、缓存和标准库发现路径，继续接受 `.goose`。发行测试应从解包后的目录调用工具链，在仓库外构建程序，再把原生产物移到另一目录运行。[打包脚本](../../scripts/package_release.py) · [发行流程](../../.github/workflows/release.yml) |
+
+**目录策略。** 保留 `src/`、`stdlib/`、`test/`、`bench/`、`vscode/` 和 `tree-sitter/` 的现有职责。[Sunbit 规范入口与兼容基线](../sunbit-spec.md) 记录采用的版本和已知差异，首个用户工程计划放入 `examples/logq/`。语言变更以规范和测试为共同依据。上游修复按固定提交引入，在 Sunbit 的兼容用例上复验后记录来源。首版先沿用现有编译阶段的物理布局，模块间若出现可测的编译耗时或维护问题，再拆分编译单元。
+
+## 开发顺序与阶段验收
+
+**第一项工程工作是冻结可比对的基线。** 在固定提交上查到 19 个已知失败夹具：11 个错误接受、5 个类型检查阶段失败、2 个代码生成阶段失败、1 个在特定优化级别输出错误。这是测试标记的清点。每项是否影响内存安全或首版支持范围，需要逐项核查。[已知失败的判定方式](../testing.md#known-fixture-failures)
+
+| 顺序 | 依赖与交付 | 通过条件 |
+| --- | --- | --- |
+| **1 · 语言基线与缺陷分级** | 从 `f31704ff` 固定语言规则、编译器、运行时和测试。建立版本化规范入口、支持范围和已知差异，运行上游 baseline 并记录 19 项夹具的归属。 | 同一提交可重复构建。每项已知失败都有预期行为、影响范围和处置优先级。凡是会破坏首版承诺的错误接受或错误输出，列为发行阻断项。 |
+| **2 · 独立工具链与语义修复** | 基线就绪后，一条线实现 `bit version/check/run/build`、资源定位、缓存和编辑器发现；另一条线用原有夹具修复阻断项。两条线使用同一规范基线。 | 在仓库外，`bit check` 能解释一条非法引用，`bit run` 与 `bit build` 产物对合法程序给出一致结果。标记修复的缺陷通过对应回归。安装 Sunbit 的用户可以与 Goose 分别使用各自的资源目录。 |
+| **3 · 首个完整应用** | 公开的 I/O、JSON、诊断与构建接口可用后，以第三方项目的用法编写 `logq`。筛选、计数、坏行和大文件用例分别暴露不同层的问题。应用可先在固定基线上开发，最终用 `bit` 验收。 | 同一套输入经两种运行路径产生一致的输出和退出码。固定最大行长、增加总行数测量峰值内存。缺口归到应用、标准库、类型规则或运行时，并附复现所需的普通用例。 |
+| **4 · 首个可交付预览版（M1）** | 汇合工具链、阻断项修复和应用。使用现有打包流程生成候选归档，核验安装说明和校验和。 | Linux x64、Windows x64、macOS arm64/x64 的解包测试通过。另一位开发者能在仓库外构建应用，单独复制产物后仍能运行。随包说明准确覆盖已验证行为与已知限制。 |
+| **5 · 首项独立语言演进（M2）** | 用首个工程的证据选题。建议优先评估借用视图的错误诊断：同时标出来源、存储目标和越界的作用域。若主要成本来自反复打开文件，则先比较作用域文件读取 API 和增加语言所有权规则的成本。 | 一项提案从用户程序、现有绕法和代价走到明确裁决。采纳的变更具备规范或 API 契约、实现、诊断或行为测试、兼容说明。保留旧用例并验证新旧行为差异。 |
+| **6 · 多工程与版本承诺（M3 → M4）** | M3 用独立的二进制索引工具和版本化依赖检验缓存、离线重建及升级。M4 用两个工程和固定测试集核验版本兼容、支持平台与性能边界。 | M3 能以固定源码和依赖重建两个工程，并定位依赖冲突。M4 公布可依赖的语言和标准库范围、升级示例、目标平台和实测结果，再确定稳定版本号。 |
+
+**工期口径。** 原估算的 11–18 个工作日覆盖一名熟悉 C++ 编译器的开发者完成 M1 的工具链接入、首个应用、测量和发行包验收。新增的基线梳理及阻断缺陷修复需在第 1 步后单独估算，四个目标的 runner 可用是排期前提。M2 之后按实测缺口排优先级。[M1 拆解与测试契约](../superpowers/plans/2026-11-30-sunbit-preview.md)
+
+## 本轮请评审的三个决定
+
+| 决定 | 建议 | 影响 |
+| --- | --- | --- |
+| 首批要说服哪些开发者采用 Sunbit？ | 先服务在桌面和服务器操作系统上编写原生命令行工具、解析器和数据处理组件的人。 | 能优先验证引用推断、确定的存储生命周期和原生交付。若要把异步网络服务列为首批场景，网络 I/O、调度与取消语义就要提前。 |
+| 首版继承到哪一层？ | 接受 Goose 的数据栈、引用根推断、消息并发和 C ABI，保留 C++20 → C 实现链路。独立维护规范、测试和发行。 | 可直接复用现有测试和平台支持。LLVM、独立中间表示与完整自举，分别等到有具体负载、工程成本或工具需求时提出。 |
+| 首个预览版承诺什么兼容？ | 建议首版继续读取 `.goose` 和既有源码包，使用 `bit` 启动，单独管理版本和缓存。公开支持范围以验收结果为准。 | 固定上游样例可直接参与每日回归。若首版就引入新扩展名，需同步定义导入查找、同名文件优先级、编辑器识别和包迁移规则。 |
+
+## 对照项目与取舍
+
+下表固定在本次查阅的提交。提交日期用于说明维护活动。所列问题是维护者或用户报告的具体例子，不能代表整个项目的质量。
+
+| 项目与版本 | 功能、依赖和目录 | 观察到的问题与对 Sunbit 的影响 |
+| --- | --- | --- |
+| **Hylo**，新实现 `32561886`，11 月 29 日 | 以可变值语义和泛型实现系统编程。编译器用 Swift，链接 LLVM 23。前端、后端和解释器在 `Sources/FrontEnd`、`Sources/BackEnd`、`Sources/Interpreter`，标准库和测试独立。旧仓库已明确把贡献者导向新实现。 | #685 报告带 Tab 的源码会让诊断箭头错位。Sunbit 应用项目和编辑器共用一组诊断位置用例；沿用 Goose 的引用根规则，独立评估语义改动。[新实现](https://github.com/hylo-lang/hylo-new/tree/32561886ddaddc1eeeb400d215f20cfc57baaa17) · [构建依赖](https://github.com/hylo-lang/hylo-new/blob/32561886ddaddc1eeeb400d215f20cfc57baaa17/Package.swift) · [问题记录](https://github.com/hylo-lang/hylo-new/issues/685) |
+| **Roc**，`3e43bf22`，11 月 30 日 | 新编译器用 Zig。`src/parse`、`canonicalize`、`check`、`layout` 分别负责解析、规范化、检查和布局；`src/lsp` 同时有协议单测和调用真实编译器的集成测试。 | #13317 记录了编译器在错误信息里提示过时的类型语法。Sunbit 将 CLI、编辑器诊断和规范样例按同一条语言规则验收；每次改动继续按现有阶段组织源码。[编译器与测试](https://github.com/roc-lang/roc/blob/3e43bf22d3d8e6c241167ad82e07c7cb447f3343/src/README.md) · [问题记录](https://github.com/roc-lang/roc/issues/13317) |
+| **Mojo**，`c271fd99`，11 月 29 日 | 2026 年 8 月开放编译器源码。C++ 编译器基于 MLIR，使用 Bazel。`Mojo/lib` 放编译库，`tools` 放命令，`stdlib`、`test`、`integration-test`、`proposals` 分开维护；子项目有自己的 `AGENTS.md`。 | #7839 记录用户需要为更多浮点类型提供字符串解析。高阶后端和日常标准库可用性是两项独立投入。Sunbit 先用真实应用识别标准库缺口，并沿用现有 C 后端；借鉴其提案、实现和集成测试的分工。[编译器结构](https://github.com/modular/modular/blob/c271fd99cb0c10915b7561fec8316817c42ea0b9/Mojo/docs/compiler/README.md) · [项目规则](https://github.com/modular/modular/blob/c271fd99cb0c10915b7561fec8316817c42ea0b9/Mojo/AGENTS.md) · [问题记录](https://github.com/modular/modular/issues/7839) · [团队发布文章](https://www.modular.com/blog/mojo-open-source) |
+| **jaq**，`126f17a7`，11 月 19 日 | Rust 实现的 jq 类工具。Cargo workspace 把 `jaq` 命令、`jaq-core` 求值器、`jaq-json` 数据模型和 `jaq-std` 函数库拆开。 | 其完整查询语言需要专用求值器。Sunbit 的首个应用只提供固定的筛选和计数操作，使测试集中在参数、流式 I/O、对象生命周期和发布产物上。[项目](https://github.com/01mf02/jaq/tree/126f17a7f3137876aeaa73dd5246811068f767bd) · [workspace 依赖](https://github.com/01mf02/jaq/blob/126f17a7f3137876aeaa73dd5246811068f767bd/Cargo.toml) |
+
+### 对内存模型有直接意义的研究
+
+- **PLDI 2026，Escape with Your Self**。作者用可达性类型追踪表达式结果能访问的资源，并在 Lean 中验证了双向类型检查算法。Sunbit 可用同类问题检查自己的规范：当函数从多个输入中选择一个视图返回时，编译器怎样确定视图能存到哪个作用域？先用合法与非法程序界定这条规则，再衡量扩大推断能力的收益。这篇论文的证明适用于论文中的系统。[会议论文与摘要](https://pldi26.sigplan.org/details/pldi-2026-papers/92/Escape-with-Your-Self-Sound-and-Expressive-Bidirectional-Typing-with-Avoidance-for-R)
+- **ECOOP 2025，Spegion**。作者研究隐式、非词法区域与带大小信息的分配。对 Sunbit 的启发是把“程序能否安全通过”和“存储实际占用到何时”分开测量。首个应用用不同输入规模、固定最大行长测峰值内存；只有测出与现有区域模型有关的具体限制，再做语言实验。[出版方论文](https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ECOOP.2025.15)
+
+## AI 规则、技能与 MCP
+
+- 仓库根 [AGENTS.md](../../AGENTS.md) 保存长期规则。[sunbit-language-change](../../.agents/skills/sunbit-language-change/SKILL.md) 只在改语言行为或标准库契约时提供阶段定位与验证方法，可随仓库版本演进。其格式参考 [Agent Skills 规范](https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx)。
+- **GitHub MCP** 适合读取指定提交的源码、issue 和 PR；团队接入官方服务器时，可选择只读的 `repos`、`issues`、`pull_requests` 工具组。复核时保留 commit 链接和 issue 编号，未连接 MCP 的环境可以用 `gh api` 读取相同证据。[官方服务器与工具组选项](https://github.com/github/github-mcp-server/tree/1a3b6a7a9151343200f3566ac24ea5db29f7319e)
+- **Context7 MCP** 可用于查 CMake 等外部依赖的版本文档。其官方 `context7-mcp` 技能适合团队需要标准化文档查询时选用。Sunbit 自身语义仍以工作区规范和测试为依据。现有服务能支持这两类工作，首版的构建和 CI 直接使用本地命令。[官方技能](https://github.com/upstash/context7/tree/dd443f807fb8d4d54ed05ffde176b21c159530ae/skills/context7-mcp) · [查询接口](https://github.com/upstash/context7/blob/dd443f807fb8d4d54ed05ffde176b21c159530ae/docs/api-guide.mdx)

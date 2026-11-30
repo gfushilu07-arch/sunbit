@@ -10,19 +10,25 @@
 
 namespace goose {
 
-// The environment variable, else ~/.goose. With forward slashes throughout,
+// Set once from the invocation name before processing any command.
+inline bool sunbit_driver = false;
+inline const char *DriverName() { return sunbit_driver ? "bit" : "goose"; }
+inline const char *HomeVariable() { return sunbit_driver ? "SUNBIT_HOME" : "GOOSE_HOME"; }
+inline const char *HomeDirectoryName() { return sunbit_driver ? ".sunbit" : ".goose"; }
+
+// The environment variable, else the product directory in the user's home. With forward slashes throughout,
 // which every tool on Windows takes, so that paths made from it are all of
 // one kind.
 inline string GooseHome() {
     string home;
-    if (auto env = getenv("GOOSE_HOME"); env && *env) home = env;
+    if (auto env = getenv(HomeVariable()); env && *env) home = env;
     else {
         #ifdef _WIN32
             auto profile = getenv("USERPROFILE");
         #else
             auto profile = getenv("HOME");
         #endif
-        home = cat(profile && *profile ? profile : ".", "/.goose");
+        home = cat(profile && *profile ? profile : ".", "/", HomeDirectoryName());
     }
     for (auto &c : home) if (c == '\\') c = '/';
     while (home.size() > 1 && home.back() == '/') home.pop_back();
@@ -372,7 +378,7 @@ inline bool FindToolchain(string request, Toolchain &out, string &why,
         if (found) {
             cfg.CheckKeys({ "cc" });
             request = cfg.Str("cc");
-            how = "GOOSE_HOME/config";
+            how = cat(HomeVariable(), "/config");
         }
     }
     auto lowered = request;
@@ -551,7 +557,7 @@ inline string ToolsReport(const Tools &t, bool json, const vector<string> &built
     string mods;
     for (auto &m : builtin) Append(mods, mods.empty() ? "" : ", ", m);
     Append(s, "built in:     ", mods.empty() ? "no packages" : mods, "\n");
-    Append(s, "GOOSE_HOME:   ", t.home, "\n");
+    Append(s, HomeVariable(), ":   ", t.home, "\n");
     return s;
 }
 

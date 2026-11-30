@@ -1,4 +1,4 @@
-// xfail: stdout-O1,O2 42
+// all-levels
 // The defer reads the previous slot value before the caller assigns the result (§§4.4, 6.6).
 struct Small { value: i64 }
 var slot = Small { value: 7 };

@@ -5,6 +5,9 @@
 
 namespace goose {
 
+const char *SunbitVersion() { return SUNBIT_VERSION; }
+const char *GooseBaseline() { return "f31704ffd3770f1d68c7359ff1f3b7c52c88f32b"; }
+
 const char *CompilerVersion() { return GOOSE_VERSION; }
 
 }  // namespace goose
