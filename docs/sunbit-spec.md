@@ -19,10 +19,10 @@
 
 | 处置 | 上游夹具 | 条款 | 应有行为与上游基线偏差 |
 | --- | --- | --- | --- |
-| 阻断 · 引用 | [relative_callback_pass_outer_function](../test/errors_tc/relative_callback_pass_outer_function.goose) | §5.1、§7.5–7.6 | 回调转交外层函数时，该函数捕获的引用仍计入使用范围。检查器漏判。 |
-| 阻断 · 引用 | [relative_function_argument_after_clear](../test/errors_tc/relative_function_argument_after_clear.goose) | §5.1、§7.6 | 将函数作为实参时，检查器应保留对其捕获引用的使用信息。当前接受了应拒绝的清空操作。 |
-| 阻断 · 引用 | [relative_function_view_shadow_initializer](../test/errors_tc/relative_function_view_shadow_initializer.goose) | §5.1、§7.5–7.6 | 同名局部绑定的初始化表达式仍解析到外层函数。其捕获的引用被漏判。 |
-| 阻断 · 引用 | [relative_unshadowed_function_view](../test/errors_tc/relative_unshadowed_function_view.goose) | §5.1、§7.5–7.6 | 内层遮蔽结束后，应恢复外层函数及其捕获信息。检查器漏判。 |
+| 已修复 · 引用 | [relative_callback_pass_outer_function](../test/errors_tc/relative_callback_pass_outer_function.goose) | §5.1、§7.5–7.6 | 回调转交外层函数时，该函数捕获的引用仍计入使用范围。开发版在清空操作处报错。 |
+| 已修复 · 引用 | [relative_function_argument_after_clear](../test/errors_tc/relative_function_argument_after_clear.goose) | §5.1、§7.6 | 将函数作为实参时，检查器应保留对其捕获引用的使用信息。开发版按原始预期拒绝清空操作。 |
+| 已修复 · 引用 | [relative_function_view_shadow_initializer](../test/errors_tc/relative_function_view_shadow_initializer.goose) | §5.1、§7.5–7.6 | 同名局部绑定的初始化表达式仍解析到外层函数。开发版按该绑定找到捕获的引用。 |
+| 已修复 · 引用 | [relative_unshadowed_function_view](../test/errors_tc/relative_unshadowed_function_view.goose) | §5.1、§7.5–7.6 | 内层遮蔽结束后，开发版恢复外层函数及其捕获信息。 |
 | 阻断 · 控制流 | [dispatch_partial_assignment](../test/errors_tc/dispatch_partial_assignment.goose) | §4.4、§8.2 | 变量必须在每条可达的分派路径上完成赋值才可读取。当前漏报。 |
 | 阻断 · 控制流 | [for_rebound_optional_sequence](../test/errors_tc/for_rebound_optional_sequence.goose) | §3.8、§6.5 | 循环体改变可空序列绑定后，再次读取需要有效的非空判断。当前漏报。 |
 | 已修复 · 类型 | [nonreturning_call_destination](../test/errors_tc/nonreturning_call_destination.goose) | §7.3 | 上游漏报声明结果与目的类型不匹配。Sunbit 0.1.0-dev.1 在调用处检查声明结果，包括直接转发的多返回值。 |
@@ -35,11 +35,11 @@
 | 兼容 · 合法程序遭拒 | [dispatch_argument_assignment](../test/codegen/dispatch_argument_assignment.goose) | §4.4、§8.2 | 实参求值一次，实际分派到的分支完成赋值。当前误报。 |
 | 兼容 · 合法程序遭拒 | [let_assigned_in_argument](../test/typing/let_assigned_in_argument.goose) | §2、§4.4 | 实参内一次合法的延后初始化被误报为再次赋值。 |
 | 兼容 · 合法程序遭拒 | [relative_loop_sequence](../test/storage/relative_loop_sequence.goose) | §4.4、§6.5 | 构造循环序列的调用只求值一次。当前误报赋值错误。 |
-| 兼容 · 合法程序遭拒 | [relative_shadowed_function_view](../test/storage/relative_shadowed_function_view.goose) | §5.1、§7.5 | 嵌套函数此处捕获同名内层整数，当前对外层引用的使用期估计过长。 |
+| 已修复 · 合法程序遭拒 | [relative_shadowed_function_view](../test/storage/relative_shadowed_function_view.goose) | §5.1、§7.5 | 嵌套函数此处捕获同名内层整数，开发版允许在外层引用已用完时清空数组。 |
 | 兼容 · 生成失败 | [named_result_field_link_conversion](../test/storage/named_result_field_link_conversion.goose) | §4.3 | 转换返回数组时应保留指向字段的相对链接。合法程序在生成 C 时报告内部错误。 |
 | 兼容 · 生成失败 | [named_result_unlinked_conversion](../test/storage/named_result_unlinked_conversion.goose) | §4.3、§5.2 | 可选链接为空时也应能完成合法的返回值转换。生成 C 时报告内部错误。 |
 
-建议先处理引用有效期和优化级别改变程序结果的用例，再处理控制流、类型与池默认值。保留基线中已弃用的 `reusable` 源码兼容范围时，池的四项也在阻断清单内。**12 项阻断与 7 项兼容限制按夹具计数**，多个夹具可能对应同一处修复。兼容限制如果命中首个交付工程的用法，则须在该工程验收前解决。此处尚未对独立根因或补丁工期作估计。
+固定上游基线最初有 **12 项阻断与 7 项兼容限制**，按夹具计数。保留基线中已弃用的 `reusable` 源码兼容范围时，池的四项也在阻断清单内。兼容限制如果命中首个交付工程的用法，则须在该工程验收前解决。各版修复后的计数见下文验证记录。
 
 修复时沿用夹具原有的预期诊断或输出。修复后移除对应 XFAIL 标记，验证原始预期通过，并运行相邻的合法与非法用例。错误输出一项需同时比较 TinyCC 与原生路径和受影响的优化级别。
 
@@ -80,3 +80,13 @@ python3 -u test/run_tests.py --exe build/goose --profile baseline --cc native --
 标准库 `os` 新增 `read_line_status(out)`，读到一行返回 1，正常读完返回 0，读取失败返回 -1。失败时保留调用前缓冲区的内容。`flush_stdout_checked()` 让程序在退出前检查写出和刷新结果。沿用现有 C 运行时和行缓冲，无新增依赖。已有 `read_line`、`flush_stdout` 调用可继续使用。采用新接口的项目需使用此版本或更新的工具链重新构建。设计参考 Go 1.25 的 Scanner 将读取错误与 EOF 区分的做法，以及 Loris Cro 对 Zig 缓冲与刷新的讨论。[Sunbit 标准库](stdlib.md) · [Go Scanner](https://github.com/golang/go/blob/go1.25.0/src/bufio/scan.go) · [Zig I/O 设计说明](https://kristoff.it/blog/zig-new-async-io/)
 
 macOS arm64 全量 baseline 使用带断言、内置四个原生模块的编译器。19 组共 **5,999 项通过，19 次预期失败，0 项意外失败**。对比 0.1.0-dev，类型错误组新增两项通过，减少一次 XFAIL，其余组计数相同。当前有 **17 个已知失败夹具**，其中 10 个阻断发行，7 个为兼容限制。运行时标识为 `0125ff7f34fd`。完整日志在本地 `build/sunbit-preview/0.1.0-dev.1/macos-arm64/baseline.log`。
+
+## 静态函数值的引用捕获 · dev.1 之后
+
+本次开发沿用 §5.1、§7.5–7.6。嵌套函数作为实参传递时，类型检查器把函数体内对外层变量的读取计入引用的使用范围。它在尚未检查的表达式中按词法声明识别同名变量，也会检查仍可能被调用的重载。现有源码若在回调仍要读取某个引用时清空其所属数组，`bit check` 会在清空处报错。可把清空移到最后一次读取之后，或在清空前取得所需值的独立副本。原先因内层同名整数而被误拒的合法程序可直接重新检查。
+
+有一项新增的兼容限制。尾随块使用隐式参数 `it`，外层也有一个叫 `it` 的函数，且块内接收 `it` 的调用同时支持普通值与静态函数时，前瞻检查会把外层函数列入候选。即使回调实际只接收整数，也可能在此前的清空操作处报错。把块写为 `{ n => expect(n); }` 即可消除歧义。这个合法用例以独立 XFAIL 跟踪，显式参数的写法也有通过用例。[隐式参数限制](../test/storage/relative_implicit_overloaded_argument.goose) · [同名绑定与显式参数](../test/storage/relative_shadowed_function_view.goose)
+
+对照 Rust 1.90 的 `compiler/rustc_passes/src/upvars.rs`，自由变量由已经解析的局部声明标识追踪。Swift 6.2 的 `lib/Sema/TypeCheckCaptures.cpp` 会传播嵌套闭包的捕获信息。Sunbit 的收缩检查需提前查看尚未特化的后续语句，因此在现有词法遍历中保存源声明，在类型检查阶段沿静态函数值查询函数体。整个改动使用现有 C++ 前端。OOPSLA 2024 的 Capture Separation Calculus 把捕获信息纳入类型和并行分离检查，本次修复仅涉及现有单线程收缩规则的判定。[rustc 实现](https://github.com/rust-lang/rust/blob/1.90.0/compiler/rustc_passes/src/upvars.rs) · [Swift 实现](https://github.com/swiftlang/swift/blob/swift-6.2-RELEASE/lib/Sema/TypeCheckCaptures.cpp) · [作者论文](https://doi.org/10.1145/3649853)
+
+macOS arm64 带断言、内置四个原生模块的完整 baseline 用时 381 秒。19 组共 **6,007 项通过，15 次预期失败，0 项意外失败**。按独立夹具计，仍有 **6 个发行阻断和 7 个兼容限制**。其中两个代码生成夹具各在两个优化级别计入 XFAIL。CLI 与 LSP 验收、`logq` 的 74 项应用检查和 VS Code 扩展的 42 项测试均通过。本机日志在 `build/capture-audit/regression.log`。

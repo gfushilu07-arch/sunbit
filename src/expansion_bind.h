@@ -1,13 +1,35 @@
-// Bind const-for uses before namespace type resolution. Binding identities
-// survive cloning; shadowing is decided at the definition, never at a call.
+// Bind const-for uses and record lexical declarations for the shrink check
+// before namespace type resolution. Both identities survive specialization.
 #pragma once
+#include "builtins.h"
 
 namespace goose {
 
-struct ExpansionBinder {
-    struct Binding { string_view name; int id; bool accessor; bool type; };
+struct SourceBinder {
+    Ast &ast;
+    explicit SourceBinder(Ast &a) : ast(a) {}
+    struct Binding {
+        string_view name;
+        int id;
+        bool accessor;
+        bool type;
+        const Node *variable = nullptr;
+        bool implicit = false;
+    };
     vector<Binding> bindings;
     int next = 0;
+    // Enclosing code sees declarations reached so far. A nested named body's
+    // lexical parents also supply later siblings (§7.5).
+    struct LocalFn { FnDecl *decl; bool reached; };
+    vector<LocalFn> functions;
+    size_t forward = 0;
+
+    const FnDecl *FunctionBinding(string_view name) const {
+        for (size_t i = functions.size(); i-- > 0;)
+            if ((functions[i].reached || i < forward) && functions[i].decl->sf->name == name)
+                return functions[i].decl;
+        return nullptr;
+    }
 
     Binding Find(string_view name, bool type = false) {
         for (auto i = bindings.rbegin(); i != bindings.rend(); ++i)
@@ -16,11 +38,13 @@ struct ExpansionBinder {
     }
     // Runtime variables/functions hide expression and accessor uses, but
     // do not hide type parameters in type positions (as for normal generics).
-    void Hide(string_view name, bool type = false) { bindings.push_back({ name, 0, false, type }); }
+    void Hide(string_view name, bool type = false, const Node *variable = nullptr, bool implicit = false) {
+        bindings.push_back({ name, 0, false, type, variable, implicit });
+    }
     struct Scope {
-        ExpansionBinder &b;
+        SourceBinder &b;
         size_t base;
-        Scope(ExpansionBinder &b) : b(b), base(b.bindings.size()) {}
+        Scope(SourceBinder &b) : b(b), base(b.bindings.size()) {}
         ~Scope() { b.bindings.resize(base); }
     };
 
@@ -61,20 +85,49 @@ struct ExpansionBinder {
             if (a.expansion) { Walk(a.expansion); continue; }
             for (auto &p : a.pat.items) { Walk(p.lo); Walk(p.hi); }
             Scope scope(*this);
-            Hide(a.pat.binder); Walk(a.body);
+            Hide(a.pat.binder, false, a.body); Walk(a.body);
         }
     }
     void Function(SFunction *sf) {
         Scope scope(*this);
-        Hide(sf->name);
-        for (auto &g : sf->generics) Hide(g.name, true);
+        auto previous = forward;
+        forward = functions.size();
+        Hide(sf->name, false, Find(sf->name).variable);
+        for (auto &g : sf->generics) Hide(g.name, true, sf->body);
         for (auto &g : sf->generics) Type(g.bound);
         // Parameters hide enclosing expansion bindings throughout the signature.
-        for (auto &p : sf->params) Hide(p.name);
+        for (auto &p : sf->params) Hide(p.name, false, sf->body);
         for (auto &p : sf->params) { Type(p.type); Walk(p.defaultval); }
         for (auto t : sf->rets) Type(t);
         Walk(sf->body);
+        forward = previous;
     }
+    // An implicit it may be a runtime argument or a function from outside
+    // a zero-argument block. Ordinary parameters cannot receive functions:
+    // only the leftover generics of a call can (§7.6).
+    bool MayTakeFunctionArgument(Call *c) {
+        auto id = Is<Ident>(c->callee);
+        if (!id || id->expansionbinding) return true;
+        auto builtin = LookupBuiltin(GlobalLeaf(id->name));
+        if (builtin && builtin->kind != B_PRINT && builtin->kind != B_STR && builtin->kind != B_ASSERT)
+            return true;
+        if (auto fd = Is<FnDecl>(id->lexicalbinding)) {
+            for (; fd; fd = fd->previousoverload)
+                if (!fd->sf->generics.empty()) return true;
+            return false;
+        }
+        if (id->lexicalbinding) return true;  // A generic callee.
+        auto &fns = ast.LookupFunctions(id->name, id->ns);
+        if (fns.empty()) return !builtin;
+        return any_of(fns.begin(), fns.end(), [](SFunction *sf) { return !sf->generics.empty(); });
+    }
+
+    Ident *AmbiguousIt(Node *n) {
+        auto id = Is<Ident>(n);
+        return id && id->name == "it" && Is<FnDecl>(id->lexicalbinding) && Find("it").implicit
+                   ? id : nullptr;
+    }
+
     void Walk(Node *n) {
         if (!n) return;
         if (auto cf = Is<ConstFor>(n)) {
@@ -114,19 +167,35 @@ struct ExpansionBinder {
         }
         if (auto b = Is<Block>(n)) {
             Scope scope(*this);
+            auto base = functions.size();
+            unordered_map<string_view, FnDecl *> lastoverload;
+            for (auto st : b->stmts) {
+                if (auto fd = Is<FnDecl>(st)) {
+                    auto &last = lastoverload[fd->sf->name];
+                    fd->previousoverload = last;
+                    last = fd;
+                    functions.push_back({ fd, false });
+                }
+            }
+            auto nextfn = base;
             for (auto st : b->stmts) {
                 Walk(st);
-                if (auto vd = Is<VarDecl>(st)) for (auto name : vd->names) Hide(name);
-                if (auto fd = Is<FnDecl>(st)) Hide(fd->sf->name);
+                if (auto vd = Is<VarDecl>(st)) for (auto name : vd->names) Hide(name, false, vd);
+                if (auto fd = Is<FnDecl>(st)) {
+                    functions[nextfn++].reached = true;
+                    Hide(fd->sf->name, false, Find(fd->sf->name).variable);
+                }
             }
             Walk(b->tail);
+            functions.resize(base);
             return;
         }
         if (auto fd = Is<FnDecl>(n)) { Function(fd->sf); return; }
         if (auto fv = Is<FunVal>(n)) {
             Scope scope(*this);
-            if (!fv->explicit_params) Hide("it");
-            for (auto &p : fv->params) Hide(p.name);
+            // A zero-argument invocation does not create an implicit it.
+            if (!fv->explicit_params) Hide("it", false, Find("it").variable, true);
+            for (auto &p : fv->params) Hide(p.name, false, fv);
             for (auto &p : fv->params) Type(p.type);
             Walk(fv->body);
             return;
@@ -134,7 +203,7 @@ struct ExpansionBinder {
         if (auto fl = Is<ForLoop>(n)) {
             Type(fl->vartype); Type(fl->idxtype); Walk(fl->iter);
             Scope scope(*this);
-            Hide(fl->var); Hide(fl->idxvar); Walk(fl->body);
+            Hide(fl->var, false, fl); Hide(fl->idxvar, false, fl); Walk(fl->body);
             return;
         }
         if (auto m = Is<MatchExpr>(n)) {
@@ -142,15 +211,41 @@ struct ExpansionBinder {
             Arms(m->arms);
             return;
         }
-        if (auto id = Is<Ident>(n)) n->expansionbinding = Find(id->name).id;
+        if (auto id = Is<Ident>(n)) {
+            auto binding = Find(id->name);
+            n->expansionbinding = binding.id;
+            id->lexicalbinding = binding.variable ? binding.variable : FunctionBinding(id->name);
+        }
         if (auto d = Is<Dot>(n)) {
             auto b = Find(d->name);
             if (b.accessor) n->expansionbinding = b.id;
             Type(d->enumtype);
         }
         if (auto sl = Is<StructLit>(n)) { Type(sl->type); Inits(sl->inits); return; }
-        if (auto vd = Is<VarDecl>(n)) Type(vd->type);
-        if (auto c = Is<Call>(n)) for (auto t : c->tyargs) Type(t);
+        if (auto vd = Is<VarDecl>(n)) {
+            Type(vd->type);
+            Scope scope(*this);
+            for (size_t i = 0; i < vd->inits.size(); ++i) {
+                Walk(vd->inits[i]);
+                // CheckVarDecl installs each ordinary binding after its
+                // initializer. Keep the existing const-for substitutions.
+                if (i + 1 < vd->inits.size() && i < vd->names.size()) {
+                    auto binding = Find(vd->names[i]);
+                    binding.variable = vd;
+                    bindings.push_back(binding);
+                }
+            }
+            return;
+        }
+        if (auto c = Is<Call>(n)) {
+            for (auto t : c->tyargs) Type(t);
+            c->Children([&](Node *child) { Walk(child); });
+            for (auto arg : c->args) {
+                if (auto id = AmbiguousIt(arg); id && !MayTakeFunctionArgument(c))
+                    id->lexicalbinding = nullptr;
+            }
+            return;
+        }
         if (auto c = Is<AsCast>(n)) Type(c->type);
         if (auto sd = Is<StructDecl>(n)) {
             for (auto &f : sd->st->fields) { Type(f.type); Walk(f.defaultval); }
@@ -160,12 +255,16 @@ struct ExpansionBinder {
                 for (auto &f : v.fields) { Type(f.type); Walk(f.defaultval); }
         }
         if (auto ad = Is<AliasDecl>(n)) Type(ad->al->type);
-        n->Children([&](Node *ch) { Walk(ch); });
+        n->Children([&](Node *ch) {
+            Walk(ch);
+            if (Is<Binary>(n) || Is<Unary>(n))
+                if (auto id = AmbiguousIt(ch)) id->lexicalbinding = nullptr;
+        });
     }
 };
 
-inline void BindExpansionNames(Ast &ast) {
-    ExpansionBinder binder;
+inline void BindSourceNames(Ast &ast) {
+    SourceBinder binder(ast);
     for (auto n : ast.topdecls) binder.Walk(n);
 }
 

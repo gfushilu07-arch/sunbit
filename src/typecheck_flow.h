@@ -2503,6 +2503,7 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
         if (global) return vd->defs[i];  // Pre-created by the driver.
         if (vd->defs.size() <= i) vd->defs.push_back(nullptr);
         auto d = vd->defs[i] = ResetLocal(vd->defs[i]);
+        d->declaration = vd->Origin();
         d->name = vd->names[i];
         d->line = vd->line;
         d->isvar = vd->isvar;

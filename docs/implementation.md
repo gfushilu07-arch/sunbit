@@ -2452,9 +2452,18 @@ where its name occurs:
   condition, a `match` scrutinee, and a `for` sequence; an else-if has its own
   path for this purpose.
 
-A `for` binding is always live. `MentionsName` follows calls of nested
-functions by name into their bodies. The body of a function value being
-checked (an `isfunval` frame's own block) counts as a whole for a variable
+A `for` binding is always live. For a source identifier, `BindSourceNames`
+records the local declaration it can denote before the checker needs to
+look ahead. `MentionsName` follows nested functions both in calls and as
+static function arguments. It visits the bodies of the possible overloads
+and compares ordinary local uses with their source declarations across
+specialization clones. A new binding takes effect after its initializer,
+and leaving a block restores the outer binding. In a trailing block without
+explicit parameters, a zero-argument invocation can still use an outer
+function named `it`. When a future call could take either data or a static
+function, lookahead conservatively includes that function's captures. An
+explicit block parameter resolves the ambiguity. The body of a function value
+being checked (an `isfunval` frame's own block) counts as a whole for a variable
 declared outside it, since the function running it may call it again. Only
 what is checked in the variable's own frame, or in a frame lexically nested
 in it, counts (`NamesFrame` over `lexframe`: a nested function's body, or a

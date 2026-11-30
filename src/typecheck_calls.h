@@ -132,6 +132,15 @@ inline Val TypeCheck::CheckNamedCall(Call *c, Ident *id, TypeExpr *expected) {
     return CheckBuiltin(c, *bd, c->args, nullptr);
 }
 
+inline bool TypeCheck::SameLocalParameters(SFunction *a, SFunction *b) {
+    if (a->params.size() != b->params.size()) return false;
+    for (size_t i = 0; i < a->params.size(); i++) {
+        auto x = a->params[i].type, y = b->params[i].type;
+        if (x && y ? !TypeEq(x, y) : x != y) return false;
+    }
+    return true;
+}
+
 // The nested functions a name reaches from the current point, with the
 // lexical environment of the frame that declares them: those of the name
 // declared so far in the innermost of this frame's scopes that declares one,
@@ -144,15 +153,8 @@ inline Val TypeCheck::CheckNamedCall(Call *c, Ident *id, TypeExpr *expected) {
 inline vector<SFunction *> TypeCheck::LookupLocalFns(string_view name, FnSpec *&env) {
     vector<OuterFn> found;
     auto add = [&](const OuterFn &o) {
-        for (auto &f : found) {
-            if (f.sf->params.size() != o.sf->params.size()) continue;
-            auto same = true;
-            for (size_t i = 0; i < f.sf->params.size() && same; i++) {
-                auto a = f.sf->params[i].type, b = o.sf->params[i].type;
-                same = a && b ? TypeEq(a, b) : !a && !b;
-            }
-            if (same) return;
-        }
+        for (auto &f : found)
+            if (SameLocalParameters(f.sf, o.sf)) return;
         found.push_back(o);
     };
     auto top = (int)frames.size() - 1;

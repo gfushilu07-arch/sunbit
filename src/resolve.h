@@ -20,7 +20,7 @@
 namespace goose {
 
 inline void ResolveTypeNames(Ast &ast) {
-    BindExpansionNames(ast);
+    BindSourceNames(ast);
     // Once per name as written, however many nodes share its detail (a
     // `const` copy, an alias's uses): `detail` is that detail. Reported in
     // the order of the source at the end, rather than of the steps below.

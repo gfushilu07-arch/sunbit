@@ -3274,30 +3274,48 @@ inline void TypeCheck::CheckStmts(Block *b) {
     blockpos.back().idx = b->stmts.size();
 }
 
-// Whether the code under n names `name`: a variable use, or a call of a
-// nested function whose body does. Syntactic, so a shadowing declaration
-// counts too, which only errs on the safe side.
-inline bool TypeCheck::MentionsName(Node *n, string_view name, set<SFunction *> &seen) {
+// A later expression can read v directly or through a named function it
+// calls or passes (§5.1, §7.6). Use source bindings even for an operand
+// whose specialization has not been checked yet.
+inline bool TypeCheck::MentionsName(Node *n, VarDef *v, set<SFunction *> &seen) {
     if (!n) return false;
-    if (auto id = Is<Ident>(n); id && id->name == name) return true;
-    if (auto fd = Is<FnDecl>(n)) {
-        if (fd->sf->body && seen.insert(fd->sf).second &&
-            MentionsName(fd->sf->body, name, seen))
+    auto body = [&](SFunction *sf) {
+        return sf->body && seen.insert(sf).second && MentionsName(sf->body, v, seen);
+    };
+    if (auto id = Is<Ident>(n)) {
+        if (id->name == v->name && (!v->declaration || !id->lexicalbinding ||
+                                    v->declaration == id->lexicalbinding))
             return true;
+        auto fd = Is<FnDecl>(id->lexicalbinding);
+        if (!fd) return false;
+        if (!fd->previousoverload) return body(fd->sf);
+        // Same signature: the latest preceding declaration wins, or the
+        // earliest forward sibling. Distinct overloads remain possible.
+        vector<SFunction *> overloads;
+        auto use = id->Origin()->line;
+        for (; fd; fd = fd->previousoverload) {
+            auto same = find_if(overloads.begin(), overloads.end(), [&](SFunction *sf) {
+                return SameLocalParameters(sf, fd->sf);
+            });
+            if (same == overloads.end()) overloads.push_back(fd->sf);
+            else if (tie(use.line, use.col) < tie((*same)->line.line, (*same)->line.col))
+                *same = fd->sf;
+        }
+        return any_of(overloads.begin(), overloads.end(), body);
     }
+    if (auto fd = Is<FnDecl>(n); fd && body(fd->sf)) return true;
     if (auto c = Is<Call>(n)) {
+        // Member calls and compiler-created callees have no source binding.
         string_view callee;
-        if (auto id = Is<Ident>(c->callee)) callee = id->name;
+        if (auto id = Is<Ident>(c->callee); id && !id->lexicalbinding) callee = id->name;
         else if (auto d = Is<Dot>(c->callee)) callee = d->name;
         if (!callee.empty()) {
             for (auto &[si, sf] : localfns)
-                if (sf->name == callee && sf->body && seen.insert(sf).second &&
-                    MentionsName(sf->body, name, seen))
-                    return true;
+                if (sf->name == callee && body(sf)) return true;
         }
     }
     auto hit = false;
-    n->Children([&](Node *ch) { hit = hit || MentionsName(ch, name, seen); });
+    n->Children([&](Node *ch) { hit = hit || MentionsName(ch, v, seen); });
     return hit;
 }
 
@@ -3346,14 +3364,14 @@ inline bool TypeCheck::ExposedLater(VarDef *v) {
     };
     function<bool(Node *)> exposes = [&](Node *n) -> bool {
         set<SFunction *> seen;
-        if (!n || !MentionsName(n, v->name, seen)) return false;
+        if (!n || !MentionsName(n, v, seen)) return false;
         if (auto ft = fieldtype(n)) return HoldsPlainRef(ft);
         if (Is<Ident>(n)) return true;
         // A mention by a nested function the node calls, not by its operands.
         auto inchild = false, any = false;
         n->Children([&](Node *ch) {
             set<SFunction *> s;
-            if (!MentionsName(ch, v->name, s)) return;
+            if (!MentionsName(ch, v, s)) return;
             inchild = true;
             any = any || exposes(ch);
         });
@@ -3388,7 +3406,7 @@ inline bool TypeCheck::UsedAfter(VarDef *v) {
     set<SFunction *> seen;
     auto vframe = FrameOfScope(Depth(v) - 1);
     auto mentions = [&](Node *n, int fi) {
-        return NamesFrame(fi, vframe) && MentionsName(n, v->name, seen);
+        return NamesFrame(fi, vframe) && MentionsName(n, v, seen);
     };
     auto later = false;
     LaterOperands([&](Node *n, int fi) { later = later || mentions(n, fi); });

@@ -362,7 +362,7 @@ struct TypeCheck {
     void ExpandInitializers(vector<FieldInit> &inits);
     void ExpandArms(vector<MatchArm> &arms);
     bool IsValuelessTail(const Node *n);
-    bool MentionsName(Node *n, string_view name, set<SFunction *> &seen);
+    bool MentionsName(Node *n, VarDef *v, set<SFunction *> &seen);
     bool EscapingContinue(Node *n);
     bool UsedAfter(VarDef *v);
 
@@ -2284,6 +2284,7 @@ struct TypeCheck {
                              MatchInfo &best, TypeExpr *expected, string_view name);
     Val CheckCall(Call *c, TypeExpr *expected);
     Val CheckNamedCall(Call *c, Ident *id, TypeExpr *expected);
+    bool SameLocalParameters(SFunction *a, SFunction *b);
     vector<SFunction *> LookupLocalFns(string_view name, FnSpec *&env);
     FnValBind LocalFnValue(const vector<SFunction *> &fns, FnSpec *env);
     Val CheckUfcsCall(Call *c, Dot *d, TypeExpr *expected);

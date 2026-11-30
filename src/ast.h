@@ -989,6 +989,8 @@ NODE_END
 
 NODE(Ident)
     string_view expansionerror;
+    // The source binding for syntactic liveness, before this use is typechecked.
+    const Node *lexicalbinding = nullptr;
     BCE_MARK
     string_view name;               // As written: `x`, `ns::x` or `::x`. A qualified
                                     // spelling is one interned string, so it can never
@@ -1365,7 +1367,7 @@ enum ExpansionSource { ES_FIELDS, ES_TYPES, ES_CONSTANTS, ES_VARIANTS };
 NODE(ConstFor)
     ExpansionSource source = ES_FIELDS;
     vector<string_view> names;
-    vector<int> bindings;           // Assigned by BindExpansionNames, stable across clones.
+    vector<int> bindings;           // Assigned by BindSourceNames, stable across clones.
     vector<TypeExpr *> types;
     vector<Node *> constants;
     Block *body = nullptr;          // Statement fragments, or null for initializer or arm fragments.
@@ -1670,6 +1672,8 @@ inline string_view NominalNs(const TypeExpr *t) {
 }
 
 NODE(FnDecl)
+    // Earlier same-name declarations in this block, for a static function value.
+    FnDecl *previousoverload = nullptr;
     SFunction *sf;
     FnDecl(Line l, SFunction *_sf) : Node(l, NKind), sf(_sf) {}
 NODE_END
@@ -1707,6 +1711,7 @@ enum SizeClass { SC_FIXED, SC_VARIABLE, SC_RESIZABLE, SC_ROOT };
 // types here. Also carries the transient flow state (assigned/narrowed) used
 // while its scope is being checked.
 struct VarDef {
+    const Node *declaration = nullptr;  // Source declaration of a let/var binding.
     string_view name;
     TypeExpr *type = nullptr;   // Concrete (post-substitution) declared type.
     Line line;
