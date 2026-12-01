@@ -1769,6 +1769,8 @@ struct VarDef {
     bool constflt = false;      // A float constant, of value constfval.
     double constfval = 0;
     VarDef *constfrom = nullptr;    // The initializer's Val::constfrom.
+    // Exact integer in read-only scalar storage, independent of literal adaptation.
+    optional<int64_t> fixedint;
     // A `let` initialized to exactly `X.len` (§5.2): the path X, as checked
     // there. Resizing the same X back to it is a balanced shrink.
     Node *markof = nullptr;

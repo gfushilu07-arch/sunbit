@@ -1664,6 +1664,7 @@ struct TypeCheck {
     TypeExpr *DeclType(TypeExpr *t, TypeExpr *s);
     static bool ImplicitInt(IntStorage from, IntStorage to);
     Val CheckIntAny(Node *n);
+    static optional<int64_t> FixedInteger(const Node *n);
     bool HasRelRefT(TypeExpr *t, bool inpool = false);
     enum RelRefUse { RRU_COPY, RRU_TEMP_READ };
     bool BuiltWhereReceived(Node *n, size_t result, RelRefUse use);

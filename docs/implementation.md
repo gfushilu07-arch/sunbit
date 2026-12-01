@@ -4045,6 +4045,16 @@ range test. `alloc_slice` and `realloc_slice` need an element type with a
 default value, and `realloc_slice` also needs one without self-relative
 references (`HasRelRefT`), since it may copy the slice.
 
+The type checker checks the explicit length once. For flow analysis, a fresh
+allocation starts at length zero. A slice with known endpoints, an empty
+default slice or a nested pool call with a known count can also supply the
+old length. `FixedInteger` uses integer literals, read-only scalar bindings
+and integer operations at their checked width. A known increase checks the
+element default on the current path. A possible increase joins that path
+with the state after evaluating the arguments. A known zero or non-growing
+count has no element construction, so its call has no `defaultinit` to emit.
+The generated operation still evaluates its arguments and checks the length.
+
 ### 3.15 Evaluation and observable storage
 
 Left-to-right evaluation in spec §2 includes taking a value, not merely

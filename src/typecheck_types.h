@@ -810,6 +810,33 @@ inline Val TypeCheck::CheckIntAny(Node *n) {
     return v;
 }
 
+// Value of a checked integer expression when it cannot change through a
+// writable alias. Use the operation's own width, even in a wider destination.
+inline optional<int64_t> TypeCheck::FixedInteger(const Node *n) {
+    if (!n || !n->exprtype || !IsIntT(n->exprtype)) return nullopt;
+    if (auto lit = Is<IntLit>(n)) return lit->val;
+    if (auto id = Is<Ident>(n)) return id->vdef ? id->vdef->fixedint : nullopt;
+    if (auto b = Is<Binary>(n)) {
+        auto l = FixedInteger(b->left), r = FixedInteger(b->right);
+        int64_t out;
+        if (l && r && FoldIntOp(b->op, *l, *r, b->left->exprtype->intstorage, out))
+            return out;
+    }
+    if (auto u = Is<Unary>(n)) {
+        auto v = FixedInteger(u->child);
+        if (!v) return nullopt;
+        auto s = u->child->exprtype->intstorage;
+        if (u->op == T_BITNOT) return WrapStorage(~*v, s);
+        int64_t out;
+        if (u->op == T_MINUS && FoldIntOp(T_MINUS, 0, *v, s, out)) return out;
+    }
+    if (auto cast = Is<AsCast>(n); cast && cast->totype && IsIntT(cast->totype)) {
+        if (auto v = FixedInteger(cast->child))
+            return WrapStorage(*v, cast->totype->intstorage);
+    }
+    return nullopt;
+}
+
 // Does this type embed self-relative references at the value level (not
 // behind plain references/slices)? Those are the offsets that depend on
 // where the value sits, so a copy would carry the wrong ones; an

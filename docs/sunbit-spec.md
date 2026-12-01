@@ -26,10 +26,10 @@
 | 已修复 · 控制流 | [dispatch_partial_assignment](../test/errors_tc/dispatch_partial_assignment.goose) | §4.4、§8.2 | 开发版要求所有能返回的分派路径都完成赋值，遗漏时在读取处报错。 |
 | 已修复 · 控制流 | [for_rebound_optional_sequence](../test/errors_tc/for_rebound_optional_sequence.goose) | §3.8、§6.5 | 重新绑定后仍会回到循环头的路径必须保证序列非空。开发版在循环头标出失去非空保证的变量。 |
 | 已修复 · 类型 | [nonreturning_call_destination](../test/errors_tc/nonreturning_call_destination.goose) | §7.3 | 上游漏报声明结果与目的类型不匹配。Sunbit 0.1.0-dev.1 在调用处检查声明结果，包括直接转发的多返回值。 |
-| 阻断 · 返回路径 | [pool_default_zero_count](../test/errors_tc/pool_default_zero_count.goose) | §5.4、§7.3 | 零个元素时默认值不求值，仍需报告缺少返回值的路径。 |
-| 阻断 · 返回路径 | [pool_default_runtime_count](../test/errors_tc/pool_default_runtime_count.goose) | §5.4、§7.3 | 数量由运行时决定时必须覆盖零个元素的路径。当前漏报。 |
-| 阻断 · 返回路径 | [pool_default_mutable_count](../test/errors_tc/pool_default_mutable_count.goose) | §5.4、§7.3 | 经可写别名改变的数量参与控制流分析。当前漏报缺少返回值。 |
-| 阻断 · 返回路径 | [pool_default_realloc_count](../test/errors_tc/pool_default_realloc_count.goose) | §5.4、§7.3 | 调整池中区间并保留原元素时，默认值可能不求值。当前漏报缺少返回值。 |
+| 已修复 · 返回路径 | [pool_default_zero_count](../test/errors_tc/pool_default_zero_count.goose) | §5.4、§7.3 | 分配零个元素时默认值不求值，开发版报告函数缺少返回值。 |
+| 已修复 · 返回路径 | [pool_default_runtime_count](../test/errors_tc/pool_default_runtime_count.goose) | §5.4、§7.3 | 数量由运行时决定时，开发版检查数量为零的返回路径。 |
+| 已修复 · 返回路径 | [pool_default_mutable_count](../test/errors_tc/pool_default_mutable_count.goose) | §5.4、§7.3 | 经可写别名改变的数量可能为零，开发版要求覆盖相应返回路径。 |
+| 已修复 · 返回路径 | [pool_default_realloc_count](../test/errors_tc/pool_default_realloc_count.goose) | §5.4、§7.3 | 重分配可能保留或缩短原切片，开发版要求覆盖未执行默认值的路径。 |
 | 已修复 · 错误输出 | [fixed_assignment_defer](../test/codegen/fixed_assignment_defer.goose) | §4.4、§6.6 | 上游在 -O1 和 -O2 输出 42。Sunbit 0.1.0-dev 已修复，调用方写回结果前，延迟动作仍观察到旧值 7。 |
 | 已修复 · 实参 | [conditional_argument_assignment](../test/codegen/conditional_argument_assignment.goose) | §2、§4.4 | 前一个实参已完成初始化时，后一个实参可以读取它或借用它。 |
 | 已修复 · 控制流 | [dispatch_argument_assignment](../test/codegen/dispatch_argument_assignment.goose) | §4.4、§8.2 | 实参依次求值一次，各分支可分别初始化同一个外层 `let`。 |
@@ -114,3 +114,13 @@ macOS arm64 的四模块 Debug baseline 共 19 组，**6,026 项通过，10 次�
 2026-12-01 的 macOS arm64 完整回归使用启用断言和四个原生模块的编译器，生成的 C 使用 Clang 22.1.4。19 组共 **6,032 项通过，9 次预期失败，0 项意外失败**，6 路并发用时 351 秒。剩余 7 个不同的已知失败程序，其中 4 个阻断发行，3 个为兼容限制。六个相关正例在 -O0、-O1、-O2 下分别比较旧版与本版生成的 C，结果逐字节一致，JIT 与原生程序的输出和退出码也符合预期。另用 ASan 与 UBSan 检查两个循环正例。CLI 与 LSP、`logq` 74 项、VS Code 扩展 42 项均通过。本机完整日志位于 `build/optional-loop-audit/regression.log`。
 
 复核发现下标表达式可以在返回下标之前重新绑定序列来源。首次索引已经按求值顺序取得基址，若循环体随即返回，第一个元素仍可读取。编译器现按所有能回到循环头的路径验证后续读取。新增的正例在下标函数清空引用后仍取得 7，原有两个负例继续在循环头报错。[下标副作用与提前退出](../test/codegen/for_optional_sequence_flow.goose)
+
+## 切片池默认值与函数返回路径
+
+`reusable[]` 池在每个新增元素上求值一次字段默认值。分配零个元素、保留原长或缩短切片，都可以继续执行调用后的语句。类型检查器先检查显式实参，再根据新增元素数量判断默认值是否执行。若默认值会 `return ... from make`，只有能证明至少新增一个元素时，这次调用才保证从 `make` 返回。实参数量表达式自身的副作用在两条路径上都生效。[池的继承契约 §5.4](goose_spec.md#54-reusable-arrays-safe-allocation-escape-hatch) · [正例](../test/codegen/pool_default_flow.goose)
+
+对依赖旧行为的程序，在池调用后为零增长路径补上返回值。对于确实固定的数量，可以使用整数常量和只读 `const` 运算。运行时传入的数量、可经引用修改的数量，以及无法静态确定原长的切片，都可能需要后备返回。元素类型在任何长度下都必须有默认值。[零长度返回路径](../test/errors_tc/pool_default_zero_count.goose) · [可写别名](../test/errors_tc/pool_default_mutable_count.goose) · [重分配](../test/errors_tc/pool_default_realloc_count.goose)
+
+调研对照了 Rust 1.90.0 标准库的 `Vec::resize_with` 和 LLVM libc++ 20.1.8 的 `vector::resize`。两者都只为超过旧长度的部分构造元素。Sunbit 已在 C 后端实现这条规则，本次沿用类型检查器的分支合并，并以带副作用的默认值核对执行次数。Chartreux 的 VSTTE 2026 预印本讨论了控制流分析如何影响程序能否通过类型检查，可对照其区分可达路径的做法。[Rust 源码](https://github.com/rust-lang/rust/blob/1.90.0/library/alloc/src/vec/mod.rs#L2965) · [libc++ 源码](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/libcxx/include/__vector/vector.h#L1352) · [Chartreux 预印本](https://fmcad.org/FMCAD26/vstte/preprints/paper-27.pdf)
+
+2026-12-01，macOS arm64 四模块 Debug 全量基线 19 组，**6,041 项通过，5 次预期失败，0 项意外失败**，用时 323 秒。按程序计，剩余 3 个兼容性夹具，已登记的发行阻断项剩 0 个。另测 48 组长度表达式与原切片长度的组合。池默认值正例通过 Debug 和 Release 编译器在 -O0、-O1、-O2 的 JIT 和原生执行，生成的 C 通过本机 ASan 和 UBSan。动态默认值可能清空可选引用时，编译器在后续读取处报错。CLI 与 LSP、`logq` 的 74 项检查和 VS Code 的 42 项测试均通过。本机全量日志位于 `build/pool-flow-audit/regression-final.log`。[动态默认值与可选引用](../test/errors_tc/pool_default_optional_rebind.goose)
