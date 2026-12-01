@@ -2175,12 +2175,12 @@ drops the narrowing from that point on. The body is checked again in the
 join of the loop's back edges with its entry (`CheckLoopPasses`, §3.7), so
 a use that relied on the narrowing errors there. A `while` condition runs
 before every iteration, and its own narrowings hold in the body each time.
-A `for` over an array or slice also has an implicit read at each reachable
-loop head. `CheckFor` follows the sequence's storage path (`LocationBase`,
-shared with `GenLoc`). If the path starts at an optional variable, that
-variable must still be narrowed. A `break` or `return` leaves the loop,
-while fallthrough and `continue` can reach the read again. Counts, index
-operands and expressions that produce a temporary are evaluated on entry.
+A `for` over an array or slice checks its initial storage path in evaluation
+order. An index can rebind the variable after the initial base is evaluated.
+`CheckFor` follows the path (`LocationBase`, shared with `GenLoc`) and
+requires an optional base to be narrowed on every back edge. A `break` or
+`return` leaves the loop, while fallthrough and `continue` can reach the
+read again. Counts, index operands and temporaries are evaluated on entry.
 A callee's rebinds of the caller's optionals reach the caller through
 `ApplyCalleeRebinds`. For a callee still being checked, they come from the
 record of its cycle's previous round (§3.11), and there are none in the

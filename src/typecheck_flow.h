@@ -2111,9 +2111,6 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
     auto seqprov = iterprov;
     auto head = SaveFlow();
     auto sc = CheckLoopPasses(x, head, [&] {
-        if (reachable && optionalbase && !optionalbase->vdef->narrowed)
-            Error(optionalbase, cat("optional value must be narrowed when the for loop reads ",
-                                    optionalbase->name, " for its next iteration (§3.8, §6.5)"));
         if (readback) {
             auto slotread = SlotReadable(elemtype);
             auto rb = ReadBackRoot(elemtype, seqprov, seqprov.byteview,
@@ -2148,6 +2145,15 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
         }
         CheckLoopBody(x->body);
     });
+    // The initial path is checked in evaluation order, before an index can
+    // rebind its base. Only fallthrough and continue require another read.
+    if (optionalbase && sc.backedges) {
+        RestoreFlow(sc.backedge);
+        if (!optionalbase->vdef->narrowed)
+            Error(optionalbase, cat("optional value must be narrowed when the for loop reads ",
+                                    optionalbase->name, " for its next iteration (§3.8, §6.5)"));
+        RestoreFlow(head);
+    }
     JoinBreakFlow(sc, true);
 }
 

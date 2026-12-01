@@ -17,6 +17,14 @@ fn exiting_index() -> i64 {
     return 0;
 }
 
+fn first_after_index() -> i64 {
+    var rows = [[7, 9]];
+    var seq: i64[2][1]? = rows;
+    fn index() -> i64 { seq .= null; return 0; }
+    if seq { for n in seq[index()] { return n; } }
+    return 0;
+}
+
 fn guarded(stop: bool) -> i64 {
     var row = [1, 2];
     var replacement = [4, 9];
@@ -37,7 +45,7 @@ fn guarded(stop: bool) -> i64 {
 
 fn main() {
     var other = [4, 9];
-    assert(first() == 7 && exiting_index() == 7);
+    assert(first() == 7 && exiting_index() == 7 && first_after_index() == 7);
     assert(guarded(true) == 1 && guarded(false) == 10);
 
     var seq: i64[2]? = other;
