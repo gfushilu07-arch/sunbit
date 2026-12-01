@@ -152,6 +152,8 @@ def main():
     parser.add_argument("--exe", required=True, type=Path)
     parser.add_argument("--project", type=Path, default=EXAMPLE, help="the logq source directory")
     parser.add_argument("--native", type=Path, help="also exercise a prebuilt logq from a release")
+    parser.add_argument("--macos-arch", choices=("x86_64", "arm64"),
+                        help="verify the CPU of the compiler and both versions of logq")
     parser.add_argument("--measure", action="store_true", help="measure native peak RSS on two input sizes")
     args = parser.parse_args()
     exe = args.exe.resolve()
@@ -164,6 +166,10 @@ def main():
         count = exercise([exe, "run", main_file, "--"], root, build_env)
         native = root / ("logq.exe" if os.name == "nt" else "logq")
         subprocess.run([exe, "build", "-O2", "-o", native, main_file], cwd=root, env=build_env, check=True, timeout=120)
+        if args.macos_arch:
+            for binary in [exe, native] + ([args.native] if args.native else []):
+                actual = subprocess.check_output(["/usr/bin/lipo", "-archs", binary], text=True).split()
+                assert actual == [args.macos_arch], f"{binary}: expected {args.macos_arch}, found {actual}"
         deployed = root / "deployed"
         deployed.mkdir()
         standalone = deployed / native.name

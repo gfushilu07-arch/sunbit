@@ -106,7 +106,7 @@ struct Builder {
     // (a package's includes and defines) after the usual ones.
     bool CompileObject(const string &src, const string &obj, const string &what,
                        const string &logfile, const vector<string> &extra = {}) const {
-        vector<string> argv = { tc.cc };
+        auto argv = tc.CompilerCommand();
         for (auto &f : CFlags()) argv.push_back(f);
         for (auto &f : extra) argv.push_back(f);
         if (tc.style == "msvc") {
@@ -128,7 +128,7 @@ struct Builder {
     // intermediates: a package's JIT library.
     bool LinkShared(const vector<string> &objects, const vector<string> &libs, const string &out,
                     const string &builddir, const string &logfile, const string &what) const {
-        vector<string> argv = { tc.cc };
+        auto argv = tc.CompilerCommand();
         if (tc.style == "msvc") {
             argv.push_back("/nologo");
             argv.push_back("/LD");
@@ -154,7 +154,7 @@ struct Builder {
     // position independent already (native.h).
     bool Link(const string &src, const vector<string> &objects, const vector<string> &rsps,
               const string &exe, const string &builddir, const string &logfile) const {
-        vector<string> argv = { tc.cc };
+        auto argv = tc.CompilerCommand();
         for (auto &f : CFlags()) argv.push_back(f);
         if (tc.style == "msvc") {
             if (opts.shared) argv.push_back("/LD");

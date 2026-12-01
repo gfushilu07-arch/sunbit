@@ -14,12 +14,21 @@ set(TCC_SRC "${CMAKE_CURRENT_SOURCE_DIR}/third_party/tinycc")
 set(TCC_BUILD "${CMAKE_BINARY_DIR}/tcc")
 set(TCC_STAGE "${CMAKE_BINARY_DIR}/tcclib")
 
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+set(tcc_cpu "${CMAKE_SYSTEM_PROCESSOR}")
+if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+    # Each toolchain ships a single libtcc1.a matching its in-process backend.
+    list(LENGTH CMAKE_OSX_ARCHITECTURES arch_count)
+    if(arch_count GREATER 1)
+        message(FATAL_ERROR "libtcc: build each macOS architecture in its own build directory")
+    endif()
+    set(tcc_cpu "${CMAKE_OSX_ARCHITECTURES}")
+endif()
+if(tcc_cpu MATCHES "^(x86_64|AMD64|amd64)$" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
     set(tcc_arch x86_64)
-elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+elseif(tcc_cpu MATCHES "^(aarch64|arm64|ARM64)$")
     set(tcc_arch arm64)
 else()
-    message(FATAL_ERROR "libtcc: no TinyCC backend for CPU '${CMAKE_SYSTEM_PROCESSOR}'; "
+    message(FATAL_ERROR "libtcc: no TinyCC backend for CPU '${tcc_cpu}'; "
                         "the compiler builds on x86-64 and arm64")
 endif()
 

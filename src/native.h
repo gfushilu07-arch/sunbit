@@ -350,6 +350,8 @@ inline bool BuildCMakePart(const Ast &ast, int pkg, const Builder &b, bool wantj
         WriteFileMakingDirs(cat(builddir, "/.cmake/api/v1/query/codemodel-v2"), "");
     }
     vector<string> argv = { cmake, "-S", wrapper, "-B", builddir, "-DCMAKE_BUILD_TYPE=Release" };
+    if (!b.tc.macos_arch.empty())
+        argv.push_back(cat("-DCMAKE_OSX_ARCHITECTURES=", b.tc.macos_arch));
     auto ninja = NinjaPath();
     if (!ninja.empty()) {
         argv.push_back("-G");

@@ -552,7 +552,12 @@ flag and which response file a package's build writes. This is the same
 split that `toolchain.py`'s `CC` class and `--gfx-link msvc|cc` make today.
 Each toolchain also has an *id*,
 `<name>-<version>-<8 hex of the driver's path and style>`, which names the
-cache directories. `cmake` and `git` are found on PATH, and on Windows
+cache directories. On macOS, a Clang toolchain appends the architecture of
+the running Sunbit compiler to the id. It passes that architecture to Clang
+when compiling or linking, and to CMake when configuring a native package.
+The Intel and Apple silicon compilers can therefore share one cache directory
+and still load runtime objects and JIT libraries built for their own ABI.
+`cmake` and `git` are found on PATH, and on Windows
 cmake is also looked for where Visual Studio installs it. `goose toolchain`
 prints all of this.
 

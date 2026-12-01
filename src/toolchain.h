@@ -44,6 +44,12 @@ struct Toolchain {
     string desc;      // For people: "MSVC 19.44.35207 (toolset 14.44.35207)".
     string id;        // For the cache: name-version-hash of the path and style.
     string how;       // Where it was found: on PATH, in Visual Studio, --cc, ...
+    string macos_arch; // Target for a Darwin Clang driver, including one named cc or gcc.
+
+    vector<string> CompilerCommand() const {
+        if (!macos_arch.empty()) return { cc, "-arch", macos_arch };
+        return { cc };
+    }
 };
 
 struct ToolInfo {
@@ -349,7 +355,20 @@ inline string CxxBeside(const string &kind, const string &cc) {
 
 inline Toolchain GccStyle(const string &cc, const string &how, const string &kind = "") {
     auto k = kind.empty() ? DriverKind(cc) : kind;
-    return DescribeToolchain(k, "cc", cc, CxxBeside(k, cc), how);
+    auto t = DescribeToolchain(k, "cc", cc, CxxBeside(k, cc), how);
+    #ifdef __APPLE__
+        // An x86_64 compiler running under Rosetta can launch an arm64 Clang.
+        // Its programs, runtime objects and JIT packages need the compiler's ABI.
+        if (k == "clang" || (kind == "gcc" && DriverKind(cc) == "clang")) {
+            #if defined(__x86_64__)
+                t.macos_arch = "x86_64";
+            #elif defined(__aarch64__)
+                t.macos_arch = "arm64";
+            #endif
+            t.id += "-" + t.macos_arch;
+        }
+    #endif
+    return t;
 }
 
 inline Toolchain MsvcStyle(const string &name, const string &cc, const string &how) {

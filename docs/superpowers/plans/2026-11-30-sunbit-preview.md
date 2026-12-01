@@ -120,3 +120,11 @@ macOS arm64 完整 baseline 从 5,995 项通过、24 次 XFAIL 变为 5,997 项�
 §3.8、§6.5 的可空序列已修复。循环体可能把来源重新绑定为 null 时，回到循环头的路径必须已重新判空。覆盖了自然继续、显式 `continue`、`break`、普通返回、下标求值期间提前返回，以及分派调用改变全局绑定。[规范、迁移与验证](../../sunbit-spec.md#可空序列的循环读取--dev1-之后)
 
 §5.4、§7.3 的四个池默认值阻断项已修复。回归覆盖零长度、运行时数量、可写别名和保留原长，正例核对新增元素的构造次数、旧元素内容和从默认值提前返回。已登记的发行阻断夹具全部通过。预览版接下来需要在 Linux x64、Windows x64 和 macOS x64 验收候选包，并由另一位开发者用包内的 `bit` 从源码构建和运行 `logq`。[池默认值规范与迁移](../../sunbit-spec.md#切片池默认值与函数返回路径)
+
+### macOS x64 候选包验收 · 2026-12-01
+
+在 Apple silicon 上使用 CMake 4.2.1 和 Apple Clang 21.0.0 构建 x86_64 Release，最低目标系统为 macOS 13.3，内置 audio、gfx、physics、ui。审计时发现两个选择目标架构的地方。指定 `-DCMAKE_OSX_ARCHITECTURES=x86_64` 后，CMake 的系统处理器仍为 arm64，原配置为 TinyCC 选择了 ARM 后端。修复这一点后，Intel 版 `bit` 在 Rosetta 下调用默认 Clang，生成的 `logq` 又是 arm64。现按 CMake 指定的架构构建 TinyCC，`bit` 按自身架构编译和链接原生代码。两个架构曾指向同一个运行时对象缓存，现在各有独立目录。[CMake 4.2 的目标架构设置](https://cmake.org/cmake/help/v4.2/variable/CMAKE_OSX_ARCHITECTURES.html) · [随包 SDL 的架构选择，fa2c02bb](https://github.com/libsdl-org/SDL/blob/fa2c02bb6e21974a89ea9824bc53c9932abe5f9c/cmake/sdlcpu.cmake) · [TinyCC 固定版本的本机 JIT 条件](https://github.com/TinyCC/tinycc/blob/0fb54300b56512754221d80adda85ddb9815bceb/tcc.h)
+
+本机在仓库外的含空格目录解包，并移走本次构建树。用 `lipo` 核对包内程序与重新构建的 `logq`，再在 Rosetta 下运行。CLI 与 LSP 通过，JIT、重建的可执行文件和随包程序共通过 111 项应用检查，CMake 原生包和 C 扩展也分别通过构建与即时运行。用修复前的 arm64 `logq` 作对照，新的发行检查按预期拒绝该产物。macOS arm64 另跑四模块完整基线，19 组 6,047 项通过、5 次预期失败、0 项意外失败。复跑应用检查可用 `python3 test/logq_cli.py --exe "$package/bit" --project "$package/examples/logq" --native "$package/logq" --macos-arch x86_64`。
+
+手动发行工作流会在四个平台通过后提供合并的 `SHA256SUMS`。标签发布时再次核对下载的文件。macOS Intel 实机、Linux x64、Windows x64 的本版候选包及独立开发者验收仍待完成。本地 macOS x64 归档、独立程序、校验和与日志在 `build/sunbit-preview/macos-x64/` 的对应提交子目录中。

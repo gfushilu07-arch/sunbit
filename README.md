@@ -18,6 +18,24 @@ Native builds use a system C compiler. Set `SUNBIT_HOME` to override the default
 cache in `~/.sunbit`. The `goose` compatibility command uses `GOOSE_HOME`.
 The [logq guide](examples/logq/README.md) includes file and pipeline examples.
 
+### Try a Sunbit candidate
+
+Download the `sunbit-…` archive for your operating system and CPU, along with
+the `SHA256SUMS` from the same build. Compare the archive's digest with its
+line in the manifest using `shasum -a 256` on macOS, `sha256sum` on Linux
+or `Get-FileHash` in PowerShell. Unpack the archive and open a terminal in
+its directory. With the Xcode Command Line Tools on macOS, GCC or Clang on
+Linux, or Visual Studio C++ or Clang on Windows, rebuild the included CLI:
+
+```sh
+./bit version
+./bit build -O2 examples/logq/main.goose -o rebuilt-logq
+./rebuilt-logq --help
+```
+
+On Windows use `.\bit.exe`, `-o rebuilt-logq.exe` and `.\rebuilt-logq.exe`.
+The rebuilt executable can be copied to another directory and run on its own.
+
 ## Upstream Goose documentation
 
 <picture>
