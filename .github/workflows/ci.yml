@@ -104,6 +104,7 @@ jobs:
         run: |
           compiler="build/${{ runner.os == 'Windows' && 'Debug/bit.exe' || 'bit' }}"
           python test/sunbit_cli.py --bin-dir "$(dirname "$compiler")"
+          python test/release_retries.py --exe "$compiler"
           python test/logq_cli.py --exe "$compiler" ${{ runner.os == 'Linux' && '--measure' || '' }}
 
       - name: Test

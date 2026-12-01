@@ -80,13 +80,13 @@ def copy_tracked(subdir, out, skip=()):
 
 
 def builtin_packages(build):
-    """(name, source directory) of each package compiled into the compiler,
+    """Name, source directory and native link requirement for each built-in,
     from the header cmake/package.cmake generated for it."""
     header = build / "generated" / "builtin_packages.h"
     if not header.exists():
         fail(f"{header} is missing: configure {build} first")
-    rows = re.findall(r'\{ "(\w+)", \w+, "([^"]*)",', header.read_text(encoding="utf-8"))
-    return [(name, Path(srcdir)) for name, srcdir in rows]
+    rows = re.findall(r'\{ "(\w+)", (\w+), "([^"]*)",', header.read_text(encoding="utf-8"))
+    return [(name, Path(srcdir), symbols != "nullptr") for name, symbols, srcdir in rows]
 
 
 def rsp_items(path):
@@ -180,9 +180,53 @@ def finish_release(out):
                 fail(f"{name} help --man failed:\n{man.stderr.decode(errors='replace')}")
             (temp / (name + ".1")).write_bytes(man.stdout)
         (out / "man").mkdir(exist_ok=True)
-        for name in ("bit.1", "goose.1"):
-            (temp / name).replace(out / "man" / name)
-        (temp / program).replace(out / program)
+        outputs = (Path("man/bit.1"), Path("man/goose.1"), Path(program))
+        backup = temp / "previous"
+        written = []
+        try:
+            for rel in outputs:
+                dest = out / rel
+                if dest.exists():
+                    copy_file(dest, backup / rel)
+                (temp / rel.name).replace(dest)
+                written.append(rel)
+        except OSError:
+            for rel in reversed(written):
+                if (backup / rel).exists():
+                    (backup / rel).replace(out / rel)
+                else:
+                    (out / rel).unlink()
+            raise
+
+
+def stage_release(build, config, exe, suffix, out):
+    for name in ("bit", "goose"):
+        copy_file(exe, out / (name + suffix))
+    tcclib = build / "tcclib"
+    if not (tcclib / "include" / "stddef.h").exists():
+        fail(f"{tcclib} is incomplete: build the compiler first")
+    shutil.copytree(tcclib, out / "tcclib")
+
+    packages = builtin_packages(build)
+    for name, srcdir, needs_link in packages:
+        pkgout = out / "pkg" / name
+        package_sources(name, srcdir, pkgout)
+        if needs_link:
+            rspdir = build / "pkg" / name / config
+            package_libraries(name, rspdir, build, pkgout)
+        collect_licenses(srcdir / "third_party", out / "licenses" / name)
+        print(f"package {name}: from {srcdir}")
+
+    copy_tracked("stdlib", out)
+    copy_tracked("docs", out)
+    copy_tracked("samples", out, skip=SAMPLES_HARNESS)
+    for rel in ("README.md", "LICENSE", "docs/sunbit-spec.md", "docs/design/sunbit-direction.md",
+                "vscode/goose-language.vsix", "vscode/README.md", "vscode/LICENSE"):
+        copy_file(REPO_ROOT / rel, out / rel)
+    example = Path("examples/logq")
+    for name in ("main.goose", "query.goose", "README.md"):
+        copy_file(REPO_ROOT / example / name, out / example / name)
+    collect_licenses(REPO_ROOT / "third_party", out / "licenses")
 
 
 def main():
@@ -208,41 +252,27 @@ def main():
     exe = next((p for p in (build / args.config / exe_name, build / exe_name) if p.exists()), None)
     if not exe:
         fail(f"no {exe_name} under {build} for {args.config}")
-    if out.exists():
-        shutil.rmtree(out)
-    out.mkdir(parents=True)
-
-    for name in ("bit", "goose"):
-        copy_file(exe, out / (name + suffix))
-    tcclib = build / "tcclib"
-    if not (tcclib / "include" / "stddef.h").exists():
-        fail(f"{tcclib} is incomplete: build the compiler first")
-    shutil.copytree(tcclib, out / "tcclib")
-
-    packages = builtin_packages(build)
-    for name, srcdir in packages:
-        pkgout = out / "pkg" / name
-        package_sources(name, srcdir, pkgout)
-        rspdir = build / "pkg" / name / args.config
-        if rspdir.is_dir():
-            package_libraries(name, rspdir, build, pkgout)
-        collect_licenses(srcdir / "third_party", out / "licenses" / name)
-        print(f"package {name}: from {srcdir}")
-
-    copy_tracked("stdlib", out)
-    copy_tracked("docs", out)
-    copy_tracked("samples", out, skip=SAMPLES_HARNESS)
-    for rel in ("README.md", "LICENSE", "docs/sunbit-spec.md", "docs/design/sunbit-direction.md",
-                "vscode/goose-language.vsix", "vscode/README.md", "vscode/LICENSE"):
-        copy_file(REPO_ROOT / rel, out / rel)
-    example = Path("examples/logq")
-    for name in ("main.goose", "query.goose", "README.md"):
-        copy_file(REPO_ROOT / example / name, out / example / name)
-    collect_licenses(REPO_ROOT / "third_party", out / "licenses")
+    if (out.exists() and not out.is_dir()) or under(build, out) or under(REPO_ROOT, out):
+        fail(f"cannot replace release output {out}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".sunbit-stage-", dir=out.parent) as work:
+        stage = Path(work) / "release"
+        stage.mkdir()
+        stage_release(build, args.config, exe, suffix, stage)
+        if not args.stage_windows:
+            finish_release(stage)
+        previous = Path(work) / "previous"
+        if out.exists():
+            out.rename(previous)
+        try:
+            stage.rename(out)
+        except OSError:
+            if previous.exists():
+                previous.rename(out)
+            raise
     if args.stage_windows:
         print(f"staged {out}; run --finish on Windows before archiving")
     else:
-        finish_release(out)
         print(f"wrote {out}")
 
 

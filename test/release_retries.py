@@ -1,0 +1,66 @@
+"""Exercise failed staging and finalization with the compiler from this build."""
+import argparse
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGER = ROOT / "scripts/package_release.py"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--exe", required=True, type=Path)
+    exe = parser.parse_args().exe.resolve()
+    suffix = exe.suffix
+    with TemporaryDirectory(prefix="sunbit release retry ") as work:
+        root = Path(work)
+        out = root / "release"
+        out.mkdir()
+        marker = out / "prior"
+        marker.write_bytes(b"prior release")
+        build = root / "build"
+        (build / "generated").mkdir(parents=True)
+        (build / "tcclib/include").mkdir(parents=True)
+        (build / "tcclib/include/stddef.h").touch()
+        # Staging reads the binary but never executes it.
+        (build / "bit.exe").touch()
+        pkg = root / "fixture"
+        pkg.mkdir()
+        (pkg / "fixture.goose").touch()
+        (build / "generated/builtin_packages.h").write_text(
+            f'{{ "fixture", goose_symbols_fixture, "{pkg.as_posix()}/", "rsp/" GOOSE_BUILD_CONFIG }},\n',
+            encoding="utf-8")
+        args = [sys.executable, PACKAGER, "--out", out]
+        failed = subprocess.run(args + ["--stage-windows", "--build", build], capture_output=True)
+        assert failed.returncode and b"link-msvc.rsp is missing" in failed.stderr, failed.stderr
+        assert list(out.iterdir()) == [marker] and marker.read_bytes() == b"prior release"
+
+        # Use the installed layout and an existing directory at the final
+        # destination to exercise a failed replacement on both Windows and POSIX.
+        for name in ("bit", "goose"):
+            shutil.copy2(exe, out / (name + suffix))
+        shutil.copytree(ROOT / "stdlib", out / "stdlib")
+        shutil.copytree(ROOT / "examples/logq", out / "examples/logq")
+        man = out / "man"
+        man.mkdir()
+        (man / "bit.1").write_bytes(b"previous manual")
+        program = out / ("logq" + suffix)
+        program.mkdir()
+        failed = subprocess.run(args + ["--finish"], capture_output=True)
+        assert failed.returncode, failed.stdout
+        assert (man / "bit.1").read_bytes() == b"previous manual"
+        assert not (man / "goose.1").exists()
+        program.rmdir()
+        subprocess.run(args + ["--finish"], check=True)
+        assert program.is_file()
+        assert (man / "bit.1").read_bytes().startswith(b".TH BIT 1")
+        assert (man / "goose.1").read_bytes().startswith(b".TH GOOSE 1")
+        assert not list(root.rglob(".sunbit-*"))
+    print("release retry checks passed")
+
+
+if __name__ == "__main__":
+    main()
