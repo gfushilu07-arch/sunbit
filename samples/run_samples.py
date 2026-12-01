@@ -54,6 +54,8 @@ def main():
     ap.add_argument("--exe", help="the goose compiler to test")
     ap.add_argument("--samples-dir", type=Path,
                     help="test an unpacked samples directory against this checkout's expected outputs")
+    ap.add_argument("--require-all-modules", action="store_true",
+                    help="fail if the compiler is missing any native module shipped in an official release")
     ap.add_argument("--bless", action="store_true",
                     help="rewrite expected/*.out from these runs")
     ap.add_argument("--nocgen", action="store_true",
@@ -116,6 +118,10 @@ def main():
     # using another is skipped, so that the suite never has the compiler
     # fetch and build a package.
     builtin = tc.builtin_modules(exe)
+    if args.require_all_modules:
+        missing = sorted(set(tc.NATIVE_MODULES) - set(builtin))
+        if missing:
+            ap.error("compiler is missing release modules: " + ", ".join(missing))
     native = {m: m in builtin for m in tc.NATIVE_MODULES}
     gpulock = threading.BoundedSemaphore(args.gpu_jobs) if args.gpu_jobs else None
 

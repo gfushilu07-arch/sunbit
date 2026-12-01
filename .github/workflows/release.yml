@@ -44,10 +44,8 @@ jobs:
             platform: linux-x64
           - os: macos-15
             platform: macos-arm64
-            macos_arch: arm64
           - os: macos-15-intel
             platform: macos-x64
-            macos_arch: x86_64
 
     env:
       # Floating-point std::to_chars, which the compiler prints numbers
@@ -131,12 +129,12 @@ jobs:
           fi
           package="$unpacked/$RELEASE_NAME"
           unset GOOSE_STDLIB GOOSE_TCCLIB
+          python test/logq_cli.py --exe "$package/bit$suffix" --project "$package/examples/logq" \
+            --native "$package/logq$suffix" --release-platform "${{ matrix.platform }}"
           python test/sunbit_cli.py --bin-dir "$package" --unpacked
-          logq_args=(--exe "$package/bit$suffix" --project "$package/examples/logq" --native "$package/logq$suffix")
-          if [ -n "${{ matrix.macos_arch }}" ]; then logq_args+=(--macos-arch "${{ matrix.macos_arch }}"); fi
-          python test/logq_cli.py "${logq_args[@]}"
           cp "$package/logq$suffix" "dist/logq-${RELEASE_NAME#sunbit-}$suffix"
-          python samples/run_samples.py --exe "$package/goose$suffix" --samples-dir "$package/samples" --cc native
+          python samples/run_samples.py --exe "$package/goose$suffix" --samples-dir "$package/samples" \
+            --cc native --require-all-modules
           if [ -e build/goose-home/pkg ]; then
             echo "the release fetched packages it has compiled in:"; ls -R build/goose-home/pkg | head -20; exit 1
           fi

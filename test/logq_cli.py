@@ -16,6 +16,34 @@ USAGE = b"usage: logq [--level VALUE] [--count] [FILE|-]\n"
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "logq"
 
 
+def check_release_target(binary, target):
+    """Check the on-disk format and CPU independently of the build host."""
+    if target.startswith("macos-"):
+        arch = "x86_64" if target == "macos-x64" else "arm64"
+        actual = subprocess.check_output(["/usr/bin/lipo", "-archs", binary], text=True).split()
+        if actual != [arch]:
+            raise SystemExit(f"{binary}: expected {arch}, found {' '.join(actual)}")
+        return
+    with binary.open("rb") as stream:
+        header = stream.read(64)
+        if target == "linux-x64":
+            # ELF identification: 64-bit, little endian, current version.
+            # Accept both a fixed-address executable and a PIE.
+            if (len(header) == 64 and header.startswith(b"\x7fELF\x02\x01\x01")
+                    and int.from_bytes(header[16:18], "little") in (2, 3)
+                    and int.from_bytes(header[18:20], "little") == 62):  # EM_X86_64
+                return
+        elif target == "windows-x64" and len(header) == 64 and header.startswith(b"MZ"):
+            # e_lfanew locates the PE signature, COFF header and optional header.
+            stream.seek(int.from_bytes(header[60:64], "little"))
+            pe = stream.read(26)
+            if (len(pe) == 26 and pe.startswith(b"PE\0\0")
+                    and int.from_bytes(pe[4:6], "little") == 0x8664  # IMAGE_FILE_MACHINE_AMD64
+                    and int.from_bytes(pe[24:26], "little") == 0x20b):  # PE32+
+                return
+    raise SystemExit(f"{binary}: expected a {target} executable")
+
+
 def exercise(command, cwd, env):
     def expect(args=(), data=b"", out=b"", code=0, error=b"", prefix=False, stdin=None):
         result = subprocess.run([*command, *args], cwd=cwd, env=env, input=data if stdin is None else None,
@@ -152,11 +180,18 @@ def main():
     parser.add_argument("--exe", required=True, type=Path)
     parser.add_argument("--project", type=Path, default=EXAMPLE, help="the logq source directory")
     parser.add_argument("--native", type=Path, help="also exercise a prebuilt logq from a release")
-    parser.add_argument("--macos-arch", choices=("x86_64", "arm64"),
-                        help="verify the CPU of the compiler and both versions of logq")
+    targets = parser.add_mutually_exclusive_group()
+    targets.add_argument("--release-platform", choices=("linux-x64", "windows-x64", "macos-x64", "macos-arm64"),
+                         help="verify the target of the compiler and both versions of logq")
+    targets.add_argument("--macos-arch", choices=("x86_64", "arm64"), help="macOS CPU to verify")
     parser.add_argument("--measure", action="store_true", help="measure native peak RSS on two input sizes")
     args = parser.parse_args()
     exe = args.exe.resolve()
+    target = args.release_platform or {"x86_64": "macos-x64", "arm64": "macos-arm64"}.get(args.macos_arch)
+    if target:
+        check_release_target(exe, target)
+        if args.native:
+            check_release_target(args.native, target)
     with TemporaryDirectory(prefix="sunbit logq ") as temp:
         root = Path(temp)
         project = root / "outside workspace"
@@ -166,10 +201,8 @@ def main():
         count = exercise([exe, "run", main_file, "--"], root, build_env)
         native = root / ("logq.exe" if os.name == "nt" else "logq")
         subprocess.run([exe, "build", "-O2", "-o", native, main_file], cwd=root, env=build_env, check=True, timeout=120)
-        if args.macos_arch:
-            for binary in [exe, native] + ([args.native] if args.native else []):
-                actual = subprocess.check_output(["/usr/bin/lipo", "-archs", binary], text=True).split()
-                assert actual == [args.macos_arch], f"{binary}: expected {args.macos_arch}, found {actual}"
+        if target:
+            check_release_target(native, target)
         deployed = root / "deployed"
         deployed.mkdir()
         standalone = deployed / native.name

@@ -534,7 +534,10 @@ template<typename F> void TypeCheck::HoldForSequence(ForLoop *fl, const Val &v, 
             hold(fl->iter, seq, false);
         }
     }
-    for (auto n = path; auto obj = LocationBase(n); n = obj) {
+    // GCC 11 can lose the condition variable in a for-loop increment (PR86769).
+    while (auto obj = LocationBase(path)) {
+        auto n = path;
+        path = obj;
         if (Is<Unary>(n)) continue;
         // The slot lies in what obj is, or leads to.
         auto ov = nodevals.find(obj);

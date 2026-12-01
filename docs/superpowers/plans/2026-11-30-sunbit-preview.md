@@ -132,3 +132,11 @@ macOS arm64 完整 baseline 从 5,995 项通过、24 次 XFAIL 变为 5,997 项�
 复核 `675c7722` 时，两个架构轮流使用同一缓存构建并运行四次，各自产生正确架构的运行时对象和 `logq`。对 Intel 归档复验了校验和、CLI、LSP 和 111 项应用检查。发行工作流原先读取检出目录的样例，现用 `--samples-dir "$package/samples" --cc native` 读取包内源码、头文件和输入，以仓库中的预期输出校验。补齐了第 32 个样例的两行预期输出。Intel 归档实测通过 32 个原生和 30 个 JIT 样例，两项线程样例属于已有的 JIT 跳过项。分别从解包副本移走源码和标准输入夹具，两次均提前报出缺失文件。
 
 手动运行可指定标签，发行工作流现同时检查事件和引用类型。用同一份工作流的命名脚本和发布条件验证了手动分支、手动标签和推送版本标签三种情况，前两种生成快照，推送版本标签才进入发布作业。[GitHub 工作流分派接口](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)
+
+### 四个平台的产物识别与 Linux x64 验收 · 2026-12-01
+
+发行矩阵把平台名传给 `test/logq_cli.py --release-platform`。验收先核对包内的 `bit` 和 `logq`，编译包内项目后再核对新生成的程序。macOS 沿用 `lipo`。Linux 和 Windows 分别从 ELF 和 PE 文件头读取格式、位宽和机器类型，随后才运行应用用例。对照了 PyPA packaging 25.0 读取 ELF 标识和 Go 1.25 读取 PE 签名及机器类型的做法，这几项检查可直接用 Python 标准库完成。实测 x64 ELF 和 PE 通过，对应格式的 ARM64 程序均被拒绝。[PyPA ELF 读取实现](https://github.com/pypa/packaging/blob/25.0/src/packaging/_elffile.py) · [Go PE 读取实现](https://github.com/golang/go/blob/go1.25.0/src/debug/pe/file.go) · [Microsoft PE 格式](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format)
+
+在 Apple silicon 上用 Lima 2.1.1 与 Rosetta for Linux 运行 Ubuntu 22.04 amd64 用户态，以 GCC 11.4、CMake 3.31.10 构建四模块 Release。第一次解包时 CLI 和应用用例均通过，`samples/16_records.goose` 却在类型检查阶段停住。原版在 Rosetta 和 QEMU 8.2.2 下都超时。GCC 对 `HoldForSequence` 报出了循环条件变量可能未初始化的警告。把访问路径向父节点的推进移到循环体内后，同一 GCC 构建在 `-O0` 和 `-O2` 均能检查并运行该样例。另有两个存活期正例的 JIT 与原生输出一致，18 个应拒绝的用例仍报出预期诊断。已有程序无需迁移。[GCC 对同类条件变量的修复 PR86769](https://github.com/gcc-mirror/gcc/commit/35d40b56eb6e7ac63c790a799d3b367742d58a5e) · [Lima 的跨架构执行方式](https://lima-vm.io/docs/config/multi-arch/)
+
+移走构建树后，从含空格的路径使用包内 `bit` 重建 `logq`。CLI、LSP、111 项应用检查、32 个原生样例和 30 个 JIT 样例通过，两个线程样例为已有的 JIT 跳过项。验收会检查全部四个内置模块，避免缺包导致对应样例被跳过。编译器引用的最高 glibc 符号版本为 2.35。本地归档、独立程序、校验和与验收日志按编译器提交保存在 `build/sunbit-preview/linux-x64/` 下。Linux x64 实机、Windows x64、macOS Intel 实机和独立开发者首次使用仍待验证。
