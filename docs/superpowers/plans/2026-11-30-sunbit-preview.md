@@ -142,3 +142,5 @@ macOS arm64 完整 baseline 从 5,995 项通过、24 次 XFAIL 变为 5,997 项�
 移走构建树后，从含空格的路径使用包内 `bit` 重建 `logq`。CLI、LSP、111 项应用检查、32 个原生样例和 30 个 JIT 样例通过，两个线程样例为已有的 JIT 跳过项。验收会检查全部四个内置模块，避免缺包导致对应样例被跳过。编译器引用的最高 glibc 符号版本为 2.35。本地归档、独立程序、校验和与验收日志按编译器提交保存在 `build/sunbit-preview/linux-x64/` 下。Linux x64 实机、Windows x64、macOS Intel 实机和独立开发者首次使用仍待验证。
 
 从提交 `a1427e9e` 重新构建后，最终归档通过了上述解包验收，复制到宿主机后再次通过 SHA-256 校验。另用 QEMU 10.0.0 启动 Ubuntu 的 x86_64 Linux 5.15.0-1113-kvm 内核，用归档内的编译器对第 16 个样例进行类型检查和 JIT 输出比对，并确认独立 `logq` 的筛选计数正确。单独尝试 QEMU 8.2.2 用户态翻译时，类型检查成功，执行 JIT 和原生 `logq` 时模拟器均报告内部 SIGSEGV，该执行方式仍有兼容限制。[QEMU 直接启动 Linux 内核](https://www.qemu.org/docs/master/system/linuxboot.html)
+
+复核时用 MinGW-w64 生成同架构的 EXE 与 DLL。原先两者都通过 Windows 产物检查，现在检查 PE 文件头中的可执行映像和 DLL 标志。样例齐备性也改为核对 Git 跟踪的随包文件，覆盖字体、WAD 和其他数据。拿掉 `data/freedoom1-e1m1.wad` 时，即使本机跳过图形样例也会报告具体文件。另复跑了 Linux 归档校验和与 x86_64 内核检查、Intel 包的 111 项应用检查，以及 macOS 上三个循环正例和 18 个拒绝用例。[Microsoft PE 文件头特征](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#characteristics)

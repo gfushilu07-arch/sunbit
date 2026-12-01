@@ -37,8 +37,11 @@ def check_release_target(binary, target):
             # e_lfanew locates the PE signature, COFF header and optional header.
             stream.seek(int.from_bytes(header[60:64], "little"))
             pe = stream.read(26)
+            characteristics = int.from_bytes(pe[22:24], "little")
             if (len(pe) == 26 and pe.startswith(b"PE\0\0")
                     and int.from_bytes(pe[4:6], "little") == 0x8664  # IMAGE_FILE_MACHINE_AMD64
+                    and characteristics & 0x0002 and not characteristics & 0x2000  # executable, not DLL
+                    and int.from_bytes(pe[20:22], "little") >= 2  # optional header contains its magic
                     and int.from_bytes(pe[24:26], "little") == 0x20b):  # PE32+
                 return
     raise SystemExit(f"{binary}: expected a {target} executable")

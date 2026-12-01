@@ -36,6 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import toolchain as tc
+from package_release import SAMPLES_HARNESS, tracked
 
 HERE = Path(__file__).resolve().parent
 
@@ -77,18 +78,19 @@ def main():
     if args.samples_dir:
         if args.bless:
             ap.error("--bless cannot be used with --samples-dir")
-        reference = {p.name for p in HERE.glob("*.goose")}
+        manifest = [p.relative_to("samples") for p in tracked("samples")]
+        reference = {p.name for p in manifest if p.parent == Path(".") and p.suffix == ".goose"}
         shipped = {p.name for p in files}
         if shipped != reference:
             ap.error(f"sample files differ: missing {sorted(reference - shipped)}, "
                      f"unexpected {sorted(shipped - reference)}")
+        for rel in manifest:
+            if rel.parts[0] not in SAMPLES_HARNESS and not (sample_dir / rel).is_file():
+                ap.error(f"missing shipped sample file: {rel}")
         for path in files:
             name = re.sub(r"^\d+_", "", path.stem)
             if not (HERE / "expected" / f"{name}.out").is_file():
                 ap.error(f"missing expected output for {path.name}")
-            for rel in (f"{name}.h", f"data/{name}.args", f"data/{name}.stdin"):
-                if (HERE / rel).is_file() and not (sample_dir / rel).is_file():
-                    ap.error(f"missing sample input: {rel}")
 
     if args.nocgen and (args.cc or args.profile != "baseline"):
         ap.error("--nocgen cannot be combined with a required toolchain or sanitizer profile")
