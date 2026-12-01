@@ -169,21 +169,34 @@ if(WIN32)
     list(APPEND tcc1_flags -I${TCC_STAGE}/include/winapi)
 endif()
 set(tcc1_objs "")
+# A cross build can assemble these target objects with a matching TinyCC
+# running on the build host. The libtcc linked into goose is always the target library.
+set(GOOSE_TCC_FOR_BUILD "" CACHE FILEPATH "Host-runnable TinyCC driver for the target ABI")
+if(GOOSE_TCC_FOR_BUILD)
+    set(tcc_command "${GOOSE_TCC_FOR_BUILD}")
+    set(tcc_dependency "${GOOSE_TCC_FOR_BUILD}")
+else()
+    set(tcc_command "$<TARGET_FILE:tcc_driver>")
+    set(tcc_dependency tcc_driver)
+    if(CMAKE_CROSSCOMPILING AND CMAKE_CROSSCOMPILING_EMULATOR)
+        list(PREPEND tcc_command ${CMAKE_CROSSCOMPILING_EMULATOR})
+    endif()
+endif()
 file(MAKE_DIRECTORY "${TCC_BUILD}/obj")   # tcc writes objects, it does not create paths.
 foreach(src IN LISTS tcc1_srcs)
     get_filename_component(obj "${src}" NAME_WE)
     set(obj "${TCC_BUILD}/obj/${obj}.o")
     add_custom_command(OUTPUT "${obj}"
-        COMMAND "${TCC_BUILD}/tcc${CMAKE_EXECUTABLE_SUFFIX}" ${tcc1_flags}
+        COMMAND ${tcc_command} ${tcc1_flags}
                 -c "${TCC_SRC}/${src}" -o "${obj}"
-        DEPENDS tcc_driver "${TCC_SRC}/${src}"
+        DEPENDS ${tcc_dependency} "${TCC_SRC}/${src}" "${TCC_BUILD}/config.h"
         COMMENT "tcc ${src}"
         VERBATIM)
     list(APPEND tcc1_objs "${obj}")
 endforeach()
 
 add_custom_command(OUTPUT "${tcc_libdir}/libtcc1.a"
-    COMMAND "${TCC_BUILD}/tcc${CMAKE_EXECUTABLE_SUFFIX}" -ar rcs
+    COMMAND ${tcc_command} -ar rcs
             "${tcc_libdir}/libtcc1.a" ${tcc1_objs}
     DEPENDS ${tcc1_objs}
     COMMENT "tcc -ar libtcc1.a"
@@ -192,9 +205,9 @@ add_custom_command(OUTPUT "${tcc_libdir}/libtcc1.a"
 # tcc_run() loads this one separately: it is what calls the program's main and
 # runs its constructors, so it is deliberately not inside the archive.
 add_custom_command(OUTPUT "${tcc_libdir}/runmain.o"
-    COMMAND "${TCC_BUILD}/tcc${CMAKE_EXECUTABLE_SUFFIX}" ${tcc1_flags}
+    COMMAND ${tcc_command} ${tcc1_flags}
             -c "${TCC_SRC}/lib/runmain.c" -o "${tcc_libdir}/runmain.o"
-    DEPENDS tcc_driver "${TCC_SRC}/lib/runmain.c"
+    DEPENDS ${tcc_dependency} "${TCC_SRC}/lib/runmain.c" "${TCC_BUILD}/config.h"
     COMMENT "tcc lib/runmain.c"
     VERBATIM)
 

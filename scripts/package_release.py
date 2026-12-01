@@ -30,6 +30,11 @@ left in samples/ or docs/ is shipped. If no packages are compiled in, the releas
 will omit the pkg/ directory.
 
   python scripts/package_release.py --build build --config Release --out dist/sunbit
+
+For a Windows cross build, add --stage-windows on the build host. Copy the
+staged directory and this script to Windows and run it with --finish --out DIR
+before archiving it. The finishing step uses the staged compiler to build
+logq and generate its man pages.
 """
 
 import argparse
@@ -159,16 +164,47 @@ def collect_licenses(third_party, out):
                 copy_file(f, out / dep.name / f.name)
 
 
+def finish_release(out):
+    exe = out / ("bit" + EXE_SUFFIX)
+    if not exe.is_file():
+        fail(f"missing {exe} for this platform")
+    # Publish the generated files only after all three commands succeed.
+    with TemporaryDirectory(prefix=".sunbit-release-", dir=out) as work:
+        temp = Path(work)
+        program = "logq" + EXE_SUFFIX
+        subprocess.run([exe, "build", "-O2", "-o", temp / program, out / "examples/logq/main.goose"],
+                       cwd=out, env={**os.environ, "SUNBIT_HOME": str(temp / "cache")}, check=True)
+        for name in ("bit", "goose"):
+            man = subprocess.run([out / (name + EXE_SUFFIX), "help", "--man"], capture_output=True)
+            if man.returncode or not man.stdout.startswith(f".TH {name.upper()} 1".encode()):
+                fail(f"{name} help --man failed:\n{man.stderr.decode(errors='replace')}")
+            (temp / (name + ".1")).write_bytes(man.stdout)
+        (out / "man").mkdir(exist_ok=True)
+        for name in ("bit.1", "goose.1"):
+            (temp / name).replace(out / "man" / name)
+        (temp / program).replace(out / program)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--build", default="build", help="the CMake build directory")
     ap.add_argument("--config", default="Release", help="the configuration that was built")
-    ap.add_argument("--out", required=True, help="the release directory to write (replaced)")
+    ap.add_argument("--out", required=True, help="release directory (replaced when staging a build)")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--stage-windows", action="store_true",
+                      help="stage Windows binaries and resources for --finish on the target")
+    mode.add_argument("--finish", action="store_true",
+                      help="use the staged compiler to complete the release on its target platform")
     args = ap.parse_args()
 
     build = Path(args.build).resolve()
     out = Path(args.out).resolve()
-    exe_name = "bit" + EXE_SUFFIX
+    if args.finish:
+        finish_release(out)
+        print(f"finished {out}")
+        return
+    suffix = ".exe" if args.stage_windows else EXE_SUFFIX
+    exe_name = "bit" + suffix
     exe = next((p for p in (build / args.config / exe_name, build / exe_name) if p.exists()), None)
     if not exe:
         fail(f"no {exe_name} under {build} for {args.config}")
@@ -177,7 +213,7 @@ def main():
     out.mkdir(parents=True)
 
     for name in ("bit", "goose"):
-        copy_file(exe, out / (name + EXE_SUFFIX))
+        copy_file(exe, out / (name + suffix))
     tcclib = build / "tcclib"
     if not (tcclib / "include" / "stddef.h").exists():
         fail(f"{tcclib} is incomplete: build the compiler first")
@@ -202,18 +238,12 @@ def main():
     example = Path("examples/logq")
     for name in ("main.goose", "query.goose", "README.md"):
         copy_file(REPO_ROOT / example / name, out / example / name)
-    with TemporaryDirectory(prefix="sunbit release ") as home:
-        subprocess.run([out / exe_name, "build", "-O2", "-o", out / ("logq" + EXE_SUFFIX),
-                        out / example / "main.goose"], cwd=out, env={**os.environ, "SUNBIT_HOME": home},
-                       check=True)
     collect_licenses(REPO_ROOT / "third_party", out / "licenses")
-    (out / "man").mkdir()
-    for name in ("bit", "goose"):
-        man = subprocess.run([str(out / (name + EXE_SUFFIX)), "help", "--man"], capture_output=True)
-        if man.returncode or not man.stdout.startswith(f".TH {name.upper()} 1".encode()):
-            fail(f"{name} help --man failed:\n{man.stderr.decode(errors='replace')}")
-        (out / "man" / (name + ".1")).write_bytes(man.stdout)
-    print(f"wrote {out}")
+    if args.stage_windows:
+        print(f"staged {out}; run --finish on Windows before archiving")
+    else:
+        finish_release(out)
+        print(f"wrote {out}")
 
 
 if __name__ == "__main__":

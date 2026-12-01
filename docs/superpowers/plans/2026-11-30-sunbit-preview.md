@@ -144,3 +144,19 @@ macOS arm64 完整 baseline 从 5,995 项通过、24 次 XFAIL 变为 5,997 项�
 从提交 `a1427e9e` 重新构建后，最终归档通过了上述解包验收，复制到宿主机后再次通过 SHA-256 校验。另用 QEMU 10.0.0 启动 Ubuntu 的 x86_64 Linux 5.15.0-1113-kvm 内核，用归档内的编译器对第 16 个样例进行类型检查和 JIT 输出比对，并确认独立 `logq` 的筛选计数正确。单独尝试 QEMU 8.2.2 用户态翻译时，类型检查成功，执行 JIT 和原生 `logq` 时模拟器均报告内部 SIGSEGV，该执行方式仍有兼容限制。[QEMU 直接启动 Linux 内核](https://www.qemu.org/docs/master/system/linuxboot.html)
 
 复核时用 MinGW-w64 生成同架构的 EXE 与 DLL。原先两者都通过 Windows 产物检查，现在检查 PE 文件头中的可执行映像和 DLL 标志。样例齐备性也改为核对 Git 跟踪的随包文件，覆盖字体、WAD 和其他数据。拿掉 `data/freedoom1-e1m1.wad` 时，即使本机跳过图形样例也会报告具体文件。另复跑了 Linux 归档校验和与 x86_64 内核检查、Intel 包的 111 项应用检查，以及 macOS 上三个循环正例和 18 个拒绝用例。[Microsoft PE 文件头特征](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format#characteristics)
+
+### Windows x64 交叉构建与验收 · 2026-12-01
+
+原构建在生成 `libtcc1.a` 时直接执行目标平台的 `tcc.exe`，macOS 无法运行它。TinyCC 的固定版本支持由宿主机执行、为 Windows x64 生成代码的驱动；LLVM 的交叉构建也区分运行生成工具的主机和产物的目标。Sunbit 现在可以通过 `GOOSE_TCC_FOR_BUILD` 指定同版本、同目标 ABI 的驱动，也支持 CMake 的交叉执行器。编译器内的 JIT 仍链接目标平台的 TinyCC。[TinyCC 固定版本的构建规则](https://github.com/TinyCC/tinycc/blob/0fb54300b56512754221d80adda85ddb9815bceb/Makefile) · [LLVM 20.1.8 的生成工具](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/llvm/cmake/modules/CrossCompile.cmake) · [CMake 4.2 交叉执行器](https://cmake.org/cmake/help/v4.2/variable/CMAKE_CROSSCOMPILING_EMULATOR.html)
+
+用面向 Windows x64 的 MinGW-w64 CMake 工具链配置构建树，令 `GOOSE_BUILTIN_LIBS=all`，并清空 `GOOSE_STDLIB_PATH` 与 `GOOSE_TCC_LIB_PATH`。初次配置生成 `build-win/tcc/config.h` 后，可从仓库根目录执行以下命令。宿主机上的 `cc` 编译生成工具，Windows 上的 C 编译器用于从随包源码构建 `logq.exe`。
+
+```sh
+cc -O2 -Ibuild-win/tcc -DTCC_TARGET_X86_64 -DTCC_TARGET_PE -DONE_SOURCE=1 \
+  third_party/tinycc/tcc.c -o build-win/host-tcc
+cmake -S . -B build-win -DGOOSE_TCC_FOR_BUILD="$PWD/build-win/host-tcc"
+cmake --build build-win --config Release
+python3 scripts/package_release.py --stage-windows --build build-win --out dist/sunbit
+```
+
+把暂存的目录和 `scripts/package_release.py` 复制到 Windows，使用匹配 MinGW ABI 的 C 工具链运行 `python package_release.py --finish --out dist/sunbit`，再归档。此命令用包内编译器生成应用和两份手册，支持重试。原生发行作业继续使用原有打包命令。预验收使用 Windows Server 2022 的 Windows PE（10.0.20348.587）、QEMU 10 全系统模拟和 LLVM-MinGW Clang 23.1.6。JIT、重建程序和随包程序合计通过 99 项 Windows 应用检查。[微软 Windows Server 2022 评估介质](https://www.microsoft.com/en-us/evalcenter/download-windows-server-2022) · [iPXE wimboot 2.9.0](https://github.com/ipxe/wimboot/releases/tag/v2.9.0) · [LLVM-MinGW 工具链](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261117)
