@@ -1045,8 +1045,9 @@ inline void TypeCheck::MustFit(Val &v, Node *n, TypeExpr *dt, bool reachable_at_
     fitfail.clear();
     fitnode = n;
     auto from = LoadType(v.type);
+    vector<Diagnostic::Related> notes;
     auto fits = [&] {
-        if (reachable) return FitsAt(v, dt);
+        if (reachable) return FitsAt(v, dt, &notes);
         // Validate the conversion without recording a store or adapting the
         // AST for a value that will never be delivered to this destination.
         DestScope ds(*this, Dest {});
@@ -1066,7 +1067,7 @@ inline void TypeCheck::MustFit(Val &v, Node *n, TypeExpr *dt, bool reachable_at_
         // the error reported at the name.
         if (!ast.unknowntypes.empty() && (MentionsUnknown(dt) || MentionsUnknown(v.type)))
             throw Abandoned {};
-        if (!fitfail.empty()) Error(n, fitfail);
+        if (!fitfail.empty()) Error(n, fitfail, std::move(notes));
         auto got = dt->kind == TY_REF ? StorageType(v) : v.type;
         string hint;
         if (v.type->kind == TY_INT && dt->kind == TY_INT)
@@ -1087,13 +1088,40 @@ inline void TypeCheck::MustFit(Val &v, Node *n, TypeExpr *dt, bool reachable_at_
     }
 }
 
+// Source locations for a rejected store (§9.2). Only written bindings with
+// a single known owner get a declaration note. A class root or a candidate
+// behind an inexact reference does not identify a particular declaration.
+inline void TypeCheck::StoreLifetimeNotes(vector<Diagnostic::Related> &notes, VarDef *source,
+                                          VarDef *dest) {
+    auto written = [](VarDef *r) {
+        return r && r->line.line > 0 && !r->resulttemp &&
+               (r->declaration || (r->isglobal && r->type && !r->componentowner));
+    };
+    auto note = [&](Line at, const string &message) {
+        notes.push_back({ LocOf(at), cat(message, " at ", Where(at), ":", at.col) });
+    };
+    if (written(source)) note(source->line, cat("borrowed storage '", source->name, "' declared"));
+    if (written(dest)) note(dest->line, cat("longer-lived destination '", dest->name, "' declared"));
+    if (!written(source)) return;
+    for (auto &pos : blockpos) {
+        auto b = pos.block;
+        if (pos.scopeidx + 1 != source->depth || !b->closebrace.line) continue;
+        for (auto stmt : b->stmts) {
+            if (stmt->Origin() == source->declaration) {
+                note(b->closebrace, cat("scope of '", source->name, "' ends"));
+                return;
+            }
+        }
+    }
+}
+
 // The implicit adaptations legal at construction/assignment sites (§6.3,
 // §3.1, §3.7, §3.10). On success v.type becomes dt. Also the enforcement
 // point of the store rule (§9.2): a reference/slice stored into storage
 // owned by curdst must be rooted at least as shallow (call-site argument
 // slots pass curdst null: parameters always die before their arguments'
 // roots).
-inline bool TypeCheck::FitsAt(Val &v, TypeExpr *dt) {
+inline bool TypeCheck::FitsAt(Val &v, TypeExpr *dt, vector<Diagnostic::Related> *notes) {
     auto t = v.type;
     // An lvalue at a reference destination is the reference to it (§4.1),
     // a `const T&` where the lvalue is read-only (§9.5).
@@ -1161,6 +1189,9 @@ inline bool TypeCheck::FitsAt(Val &v, TypeExpr *dt) {
                     Append(fitfail, ": it is reached through a reference that may point into ",
                            TargetStr(d));
                 Append(fitfail, " (§9.2)");
+                if (notes)
+                    StoreLifetimeNotes(*notes, roots.Exact() ? a.root : nullptr,
+                                       curdst.roots.Exact() ? d.root : nullptr);
                 return false;
             }
         }

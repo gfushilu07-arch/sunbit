@@ -87,9 +87,8 @@ struct Diagnostic {
     bool warning = false;
     DiagLoc where;
     string message;
-    // The lines after the message, innermost first: the instantiation chain
-    // and the const for expansions an error was reached through, each with
-    // the place it names where it names one.
+    // Source notes, followed by the const for expansions and instantiation
+    // chain an error was reached through, each with its location when known.
     struct Related { DiagLoc where; string message; };
     vector<Related> related;
     string text;                // As the terminal shows it.

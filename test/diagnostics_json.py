@@ -144,6 +144,27 @@ def check_diagnostics_json(exe, base):
                 related[1]["line"] == 3,
                 "the instantiation chain at its calls", json.dumps(diags))
 
+        tc.write_text(root / "slots.goose", 'var saved: const u8[:][1] = [""];\n')
+        diags, err = both("store.goose", 'import slots;\nfn main() {\n'
+                          '    var row: u8[..4] = "row";\n    saved[0] = row;\n}\n')
+        require(len(diags) == 1 and diags[0]["line"] == 4 and
+                [(Path(r["file"]).name, r["line"]) for r in diags[0]["related"][:3]] ==
+                [("store.goose", 3), ("slots.goose", 1), ("store.goose", 5)],
+                "a store into an imported global points to both files", err)
+
+        # A temporary has no variable declaration. A store through a merged
+        # reference cannot identify which of the possible destinations owns it.
+        fixtures = Path(__file__).resolve().parent / "errors_tc"
+        for name, labels in (
+                ("slice_field_temporary.goose", ["longer-lived destination 'h' declared"]),
+                ("store_inexact_call_result.goose", ["borrowed storage 'x' declared", "scope of 'x' ends"])):
+            diags, err = both(name, (fixtures / name).read_text(encoding="utf-8"))
+            require(len(diags) == 1 and "does not outlive" in diags[0]["message"],
+                    f"{name}: lifetime error", err)
+            notes = [r["message"].split(" at ", 1)[0] for r in diags[0]["related"]
+                     if r["message"].startswith(("borrowed storage ", "longer-lived destination ", "scope of "))]
+            require(notes == labels, f"{name}: locations of known storage", err)
+
         library = ("import slot_pool;\n"
                    "struct Node { next: Node&<u32>? }\n"
                    "fn main() {\n"

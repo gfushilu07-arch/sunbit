@@ -1248,6 +1248,7 @@ NODE(Block)
     BCE_WALK
     vector<Node *> stmts;
     Node *tail = nullptr;
+    Line closebrace;            // The written '}', when this is a lexical block.
     bool expansionboundary = false;
     // Where the parser lost a statement to an error it reported (-1 for
     // none): the statements before it are what the block had up to the

@@ -282,6 +282,10 @@ the place is known, it also has the `file` as the compiler names it, a
 1-based `line` and byte `col`, and `endLine` and `endCol` one past the last
 byte. `related` holds the lines that follow the message, in the same form,
 and `text` holds the whole message as the terminal would have shown it.
+For a rejected store of a borrowed view, entries in `related` can point to
+the borrowed storage declaration, the longer-lived destination declaration
+and the closing brace of the source's scope. The language server publishes
+these locations as `relatedInformation`.
 An error that is not about the program, such as a missing C compiler, has a
 message and text only.
 

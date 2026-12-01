@@ -600,7 +600,8 @@ struct TypeCheck {
     // The text echoes the offending source line, with a caret under the
     // node, and then the chain.
     [[noreturn]] void ErrorIn(DiagLoc where, const string &msg,
-                              vector<Diagnostic::Related> chain) {
+                              vector<Diagnostic::Related> chain,
+                              vector<Diagnostic::Related> notes = {}) {
         for (auto &w : cur.pendingwarnings) if (!w.cast) PrintWarning(w);
         cur.pendingwarnings.clear();
         Diagnostic d;
@@ -608,6 +609,8 @@ struct TypeCheck {
         d.message = msg;
         d.related = std::move(chain);
         LibraryCallLocation(d);
+        // Relocate using the call chain before adding declaration sites.
+        d.related.insert(d.related.begin(), notes.begin(), notes.end());
         d.text = ast.DiagnosticText(d);
         throw CompileError { d.text, { d } };
     }
@@ -746,9 +749,10 @@ struct TypeCheck {
         }
     }
 
-    [[noreturn]] void Error(const Node *n, const string &msg) {
+    [[noreturn]] void Error(const Node *n, const string &msg, vector<Diagnostic::Related> notes = {}) {
         ErrorIn(LocOf(n), msg,
-                Chain(n->expansiontrace.empty() ? ActiveExpansionTrace() : n->expansiontrace));
+                Chain(n->expansiontrace.empty() ? ActiveExpansionTrace() : n->expansiontrace),
+                std::move(notes));
     }
 
     // A warning, about node `at` as the source has it; or, where `cast` is
@@ -2045,7 +2049,8 @@ struct TypeCheck {
             (uint64_t)count >= (1ull << IntBits(ls)))
             Error(n, cat("array length ", count, " exceeds storage range of ", TypeStr(t)));
     }
-    bool FitsAt(Val &v, TypeExpr *dt);
+    void StoreLifetimeNotes(vector<Diagnostic::Related> &notes, VarDef *source, VarDef *dest);
+    bool FitsAt(Val &v, TypeExpr *dt, vector<Diagnostic::Related> *notes = nullptr);
     static string ConstStr(const Val &v);
     Val CheckCond(Node *n);
     TypeExpr *UnifyBranch(TypeExpr *a, TypeExpr *b, Node *at, bool wantvalue);

@@ -190,6 +190,7 @@ inline Node *RangeExpr::Clone1(Ast &ast) const {
 
 inline Node *Block::Clone1(Ast &ast) const {
     auto b = ast.New<Block>(line);
+    b->closebrace = closebrace;
     b->expansionboundary = expansionboundary;
     b->brokenat = brokenat;
     CloneNodes(ast, stmts, b->stmts);

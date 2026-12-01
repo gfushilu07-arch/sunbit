@@ -2106,6 +2106,13 @@ struct Parser {
         return Finish(b);
     }
 
+    bool CloseBlock(Block *b) {
+        if (lex.tok != T_RCURLY) return false;
+        b->closebrace = CurLine();
+        lex.Next();
+        return true;
+    }
+
     // The '{' has been consumed; consumes the closing '}'. A statement an
     // error is raised in is reported and lost, with any nested function it
     // declared, and the parse goes on at the next one or after the block's
@@ -2116,7 +2123,7 @@ struct Parser {
         for (;;) {
             stmt_level = false;
             stmt_ended = false;
-            if (IsNext(T_RCURLY)) break;
+            if (CloseBlock(b)) break;
             if (lex.tok == T_EOF && eoferror) return;
             auto nfunctions = ast.functions.size();
             auto startp = lex.attr.data();
@@ -2217,7 +2224,7 @@ struct Parser {
             b->stmts.push_back(e);
             return true;
         }
-        if (tailok && IsNext(T_RCURLY)) {
+        if (tailok && CloseBlock(b)) {
             b->tail = e;  // Trailing expression: the block's value.
             return false;
         }
@@ -2313,6 +2320,7 @@ struct Parser {
         }
         auto rest = New<Block>(line);
         ParseBlockBody(rest);  // Through the '}' that ends b.
+        b->closebrace = rest->closebrace;
         Finish(rest);
         auto ife = Finish(New<IfExpr>(line, cond, rest, elseb));
         if (rest->tail) b->tail = ife; else b->stmts.push_back(ife);

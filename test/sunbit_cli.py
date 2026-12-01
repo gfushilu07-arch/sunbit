@@ -13,6 +13,41 @@ from lsp_protocol import Client, uri_of
 from toolchain import EXE_SUFFIX
 
 
+def check_borrow_locations(bit, cwd, run, client):
+    source = (cwd / "borrow.goose").resolve()
+    body = """fn main() {
+    var line: u8[..4] = "old";
+    var parts: const u8[:][1] = [line];
+    {
+        /* 🦆 */ var line: u8[..4] = "new";
+        let view: const u8[:] = line;
+        guard view.len > 0 else { return; }
+        parts[0] = view;
+    /* 🦆 */ }
+}
+"""
+    source.write_text(body, encoding="utf-8")
+    cli, = json.loads(run([bit, "check", "--diagnostics", "json", source], status=1))
+    assert cli["line"] == 8 and "rooted at line" in cli["message"], cli
+    uri = uri_of(source)
+    client.send("textDocument/didOpen", {"textDocument": {
+        "uri": uri, "languageId": "goose", "version": 1, "text": body}}, request=False)
+    lsp, = client.diagnostics_for(uri, lambda ds: any(d["message"] == cli["message"] for d in ds))
+    expected = [("borrowed storage 'line' declared", 5, "var"),
+                ("longer-lived destination 'parts' declared", 3, "var"),
+                ("scope of 'line' ends", 9, "}")]
+    for i, (label, line, token) in enumerate(expected):
+        note = cli["related"][i]
+        prefix = body.splitlines()[line - 1].split(token, 1)[0]
+        assert note["message"].startswith(label) and note["message"] in cli["text"], note
+        assert Path(note["file"]).resolve() == source and note["line"] == line, note
+        assert note["col"] == len(prefix.encode()) + 1, note
+        related = lsp["relatedInformation"][i]
+        start = related["location"]["range"]["start"]
+        assert related["location"]["uri"] == uri and related["message"].startswith(label), related
+        assert start == {"line": line - 1, "character": len(prefix.encode("utf-16-le")) // 2}, related
+
+
 def check_diagnostic(bit, cwd, run):
     source = cwd / "diagnostic.goose"
     line = '\tlet text = "é🦆"; print(missing);'
@@ -32,6 +67,7 @@ def check_diagnostic(bit, cwd, run):
         reported = client.diagnostics_for(uri_of(source))
         lsp = next(item for item in reported if "missing" in item["message"])
         assert lsp["range"]["start"] == {"line": 1, "character": len(prefix.encode("utf-16-le")) // 2}, lsp
+        check_borrow_locations(bit, cwd, run, client)
         client.request("shutdown", None)
         client.send("exit", request=False)
         assert client.p.wait(timeout=30) == 0
