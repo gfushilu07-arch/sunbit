@@ -176,3 +176,18 @@ Windows 样例通过 27 个原生执行和 25 个 JIT 执行。两个线程样�
 在同一套 MSVC 归档上，通过 LunarG VulkanRT 1.4.328.1 和 Mesa lavapipe 26.3.1 重跑严格验收。WinPE 使用同一份 Server 2022 评估介质中的 DXGI 组件，虚拟机分配 3,600 MiB 内存。选择 SDL 的 offscreen、Vulkan 和 dummy 音频，使用一个 lavapipe 线程、128 位向量宽度。来自随包目录的全部 32 个样例通过原生执行，30 个通过 JIT，两个线程样例仍受已登记的 JIT 限制。5 个图形样例的两条执行路径全部通过，包括物理样例的 120 帧、3,000 个箱子和截图成功标志。期望来自仓库原有的 stdout 夹具。手动发行工作流选择 `require_windows_gpu` 时，会下载并校验同版本测试驱动。实际本地构建使用 Ninja，GitHub 托管的 VS 生成器作业和独立开发者签收仍待执行。[LunarG 发布文件与 SHA-256](https://vulkan.lunarg.com/sdk/files.json) · [Mesa Windows 26.3.1 发布归档](https://github.com/pal1000/mesa-dist-win/releases/tag/26.3.1)
 
 另行复核先前的 `ae69b4c2` MinGW 包。补齐 DXGI 后，5 个样例都能原生渲染首帧。在单独的较小 WinPE 虚拟机中，运行完整帧数时仍有差异。Mesa 路径的物理样例发生未处理的 `0xC0000005`，异常地址位于 `vulkan_lvp.dll`。Direct3D 12 路径的立方体、Minecraft 和 Doom 通过两种执行模式，物理和 UI 样例未达到原有预期。把同一份 MinGW 包移到通过 MSVC 验收的 3,600 MiB 环境，在相同的 Vulkan 加载器和驱动设置下复跑物理、UI 两个有差异的样例，两者的 JIT 和原生输出全部通过。内存和驱动配置都发生过变化，尚未确定其中哪个条件触发了早先的故障。对照日志为上一候选目录下的 `mingw-comparison.log`。
+
+### GitHub 托管候选包验收 · 2026-12-01
+
+Sunbit 仓库的首个手动候选版是 `snapshot-c234588`。审计时发现 JIT 比对会忽略输出末尾的空行，托管工作流也未设置本地严格验收使用的 GPU 并发数。提交 `c234588a` 让 JIT 保留行末差异，只归一化 CRLF，并让 Windows 严格模式一次运行一个图形程序。已有 Sudoku 和 Life 夹具的末尾空行在两种后端均保留。这次手动运行启用了 `require_windows_gpu`，四个构建作业和校验和作业全部成功，发布作业按条件跳过。[审计提交](https://github.com/gfushilu07-arch/sunbit/commit/c234588a3f4caa3c2a0fb9d72aa7236108ba64cc) · [运行日志与候选产物](https://github.com/gfushilu07-arch/sunbit/actions/runs/46621913846)
+
+| 托管平台 | logq 检查 | 原生样例通过 | JIT 样例通过 |
+| --- | ---: | ---: | ---: |
+| Windows Server 2022 x64，MSVC 19.44.35230 | 99 | 32 | 30 |
+| Ubuntu 22.04 x64 | 111 | 32 | 30 |
+| macOS 15 arm64 | 111 | 32 | 30 |
+| macOS 15 Intel | 111 | 27 | 25 |
+
+Windows 作业实际使用 Visual Studio 2022 x64 生成器，5 个图形样例均在原生和 JIT 下通过。Intel macOS runner 跳过了这 5 个图形样例。四个平台均保留已登记的两个线程样例 JIT 限制。[Windows 作业](https://github.com/gfushilu07-arch/sunbit/actions/runs/46621913846/job/142553614449) · [Intel macOS 作业](https://github.com/gfushilu07-arch/sunbit/actions/runs/46621913846/job/142553614305)
+
+下载四个工具链归档、四个独立程序和同次运行的清单后，8 项 SHA-256 全部匹配，各平台独立程序与归档内的程序逐字节一致。另在 Apple Silicon 上从下载的两个 macOS 归档各重建并复验 `logq`，Intel 版本通过 Rosetta 执行。两者各通过 111 项检查，对一条 info 和一条 error 输入执行 `--level error --count` 均输出 `1`。独立签收仍需另一位开发者记录运行链接、平台、归档摘要、`bit version` 和查询结果。[复验步骤](../../../README.md#try-a-sunbit-candidate)

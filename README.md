@@ -20,24 +20,40 @@ The [logq guide](examples/logq/README.md) includes file and pipeline examples.
 
 ### Try a Sunbit candidate
 
-Download the `sunbit-…` archive for your operating system and CPU, along with
-the `SHA256SUMS` from the same build. Compare the archive's digest with its
-line in the manifest using `shasum -a 256` on macOS, `sha256sum` on Linux
-or `Get-FileHash` in PowerShell. Unpack the archive and open a terminal in
-its directory. With the Xcode Command Line Tools on macOS, GCC or Clang on
-Linux, or Visual Studio C++ or Clang on Windows, rebuild the included CLI:
+Sign in to GitHub and open a successful manual run of the
+[Sunbit Release workflow](https://github.com/gfushilu07-arch/sunbit/actions/workflows/release.yml).
+From that run's **Artifacts**, download the toolchain for your operating system
+and CPU and the separate `SHA256SUMS` artifact. Extract both downloads. Compare
+the **inner** toolchain archive's digest with its entry in `SHA256SUMS` using
+`shasum -a 256` on macOS, `sha256sum` on Linux or `Get-FileHash` in PowerShell.
+Extract the verified archive and open a terminal in its directory.
+
+On macOS with Xcode Command Line Tools or Linux with GCC or Clang, rebuild
+the example and count errors in two log records.
 
 ```sh
 ./bit version
 ./bit build -O2 examples/logq/main.goose -o rebuilt-logq
-./rebuilt-logq --help
+printf '%s\n' '{"level":"info"}' '{"level":"error"}' | ./rebuilt-logq --level error --count
 ```
 
-On Windows use `.\bit.exe`, `-o rebuilt-logq.exe` and `.\rebuilt-logq.exe`.
+On Windows with Visual Studio C++ or Clang, run the same check in PowerShell.
 For a candidate labeled `windows-x64-mingw`, use an x86_64 LLVM-MinGW
 toolchain. If Visual Studio is also installed, set `$env:GOOSE_CC` in
 PowerShell to the full path of LLVM-MinGW's `clang.exe` before building.
+
+```powershell
+.\bit.exe version
+.\bit.exe build -O2 examples/logq/main.goose -o rebuilt-logq.exe
+'{"level":"info"}', '{"level":"error"}' | .\rebuilt-logq.exe --level error --count
+```
+
+The expected output of the pipeline is `1` with exit code zero. To record an
+independent acceptance, note the workflow run URL, platform, archive digest,
+`bit version` output and observed count.
 The rebuilt executable can be copied to another directory and run on its own.
+If you use the separately downloaded `logq-…` on macOS or Linux, give it
+execute permission with `chmod +x` after extracting the Actions artifact.
 
 ## Upstream Goose documentation
 
