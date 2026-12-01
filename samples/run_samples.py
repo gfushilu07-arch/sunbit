@@ -180,7 +180,7 @@ def main():
                 failures += 1
             else:
                 want = normalized(expfile)
-                if want is None or out.rstrip("\n") != want.rstrip("\n"):
+                if out != want:
                     say(f"FAIL sample-jit-expected {f.name}")
                     say(f"--- got:\n{out}\n--- want:\n{want}")
                     failures += 1

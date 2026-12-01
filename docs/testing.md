@@ -59,7 +59,7 @@ To repeat it from the matching checkout, set `$package` to the unpacked candidat
 and run the sample suite in PowerShell.
 
 ```powershell
-python samples/run_samples.py --exe "$package/bit.exe" --samples-dir "$package/samples" --cc msvc --require-all-modules --require-gpu
+python samples/run_samples.py --exe "$package/bit.exe" --samples-dir "$package/samples" --cc msvc --require-all-modules --require-gpu --gpu-jobs 1
 ```
 
 The log is divided into sections (parse, roundtrip and typecheck; generated
