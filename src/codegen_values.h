@@ -775,28 +775,19 @@ inline CodeGen::Loc CodeGen::GenLoc(Node *n) {
         assert(id->vdef);
         return VarLoc(id->vdef);
     }
-    // A payload-less variant constant or a property (.len, .cap) is a value,
-    // not a path: it is built on a temporary below like the other rvalues.
-    if (auto d = Is<Dot>(n); d && d->IsField()) {
-        auto lv = GenLoc(d->obj);
+    if (auto base = LocationBase(n)) {
+        auto lv = GenLoc(base);
+        // Addressing &path uses the same location (and cached data-stack top).
+        if (Is<Unary>(n)) return lv;
         if (lv.t->kind == TY_REF) DerefLoc(lv);
-        auto ml = MemberLoc(lv, d);
-        if (!fieldviews.empty()) UseFieldView(d, ml);
-        return ml;
-    }
-    if (auto ix = Is<Index>(n)) {
-        auto lv = GenLoc(ix->obj);
-        if (lv.t->kind == TY_REF) DerefLoc(lv);
+        if (auto d = Is<Dot>(n)) {
+            auto ml = MemberLoc(lv, d);
+            if (!fieldviews.empty()) UseFieldView(d, ml);
+            return ml;
+        }
+        auto ix = Is<Index>(n);
         return IndexLoc(lv, ix->idx, ix->line, ix->nobc);
     }
-    // `&path` addressed as a location is the path itself: going through a
-    // reference temporary would spell the value's stack a second way,
-    // behind the top the function may be keeping in a local (see the
-    // note on data-stack top caching).
-    if (auto u = Is<Unary>(n); u && u->op == T_BITAND &&
-        (Is<Ident>(u->child) || Is<Dot>(u->child) || Is<Index>(u->child)) &&
-        u->child->exprtype && u->child->exprtype->kind != TY_REF)
-        return GenLoc(u->child);
     // Any other expression: an addressed temporary (TC's LValueBase).
     Loc l;
     l.t = n->exprtype;

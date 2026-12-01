@@ -521,17 +521,9 @@ template<typename F> void TypeCheck::HoldForSequence(ForLoop *fl, const Val &v, 
             if (IsTemp(a.root)) a.exact = true;
         f(Held { .node = n, .v = std::move(hv), .loop = fl, .reread = reread });
     };
-    // `&` of a path is that path.
-    auto unwrap = [](Node *n) {
-        auto u = Is<Unary>(n);
-        if (u && u->op == T_BITAND && (Is<Ident>(u->child) || Is<Dot>(u->child) ||
-                                       Is<Index>(u->child)) &&
-            u->child->exprtype && u->child->exprtype->kind != TY_REF)
-            return u->child;
-        return n;
-    };
-    auto path = unwrap(fl->iter);
-    if (!Is<Ident>(path)) {
+    auto path = fl->iter;
+    auto base = Is<Unary>(path) ? LocationBase(path) : nullptr;
+    if (!Is<Ident>(base ? base : path)) {
         auto seq = v;
         if (IsPlainRef(seq.type) && seq.type->ref->sub->kind != TY_SLICE) seq = DecayRef(seq);
         auto st = seq.type;
@@ -542,11 +534,8 @@ template<typename F> void TypeCheck::HoldForSequence(ForLoop *fl, const Val &v, 
             hold(fl->iter, seq, false);
         }
     }
-    for (auto n = path;;) {
-        Node *obj;
-        if (auto d = Is<Dot>(n); d && !d->variantconst) obj = d->obj;
-        else if (auto ix = Is<Index>(n)) obj = ix->obj;
-        else break;
+    for (auto n = path; auto obj = LocationBase(n); n = obj) {
+        if (Is<Unary>(n)) continue;
         // The slot lies in what obj is, or leads to.
         auto ov = nodevals.find(obj);
         if (n->exprtype && IsRefOrSlice(n->exprtype) && ov) {
@@ -555,7 +544,6 @@ template<typename F> void TypeCheck::HoldForSequence(ForLoop *fl, const Val &v, 
             slot.type = ast.SliceOf(LoadType(n->exprtype), n->line);
             hold(n, slot, true);
         }
-        n = unwrap(obj);
     }
 }
 

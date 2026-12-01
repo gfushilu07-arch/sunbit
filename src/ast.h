@@ -1696,6 +1696,19 @@ NODE_END
 #undef NODE
 #undef NODE_END
 
+// The base whose storage GenLoc uses for this path. An index expression is
+// evaluated once. Taking the address of a slot holding a reference loads
+// that reference into a temporary (§3.8), ending the path here.
+inline Node *LocationBase(Node *n) {
+    if (auto d = Is<Dot>(n); d && d->IsField()) return d->obj;
+    if (auto ix = Is<Index>(n)) return ix->obj;
+    if (auto u = Is<Unary>(n); u && u->op == T_BITAND &&
+        (Is<Ident>(u->child) || Is<Dot>(u->child) || Is<Index>(u->child)) &&
+        u->child->exprtype && u->child->exprtype->kind != TY_REF)
+        return u->child;
+    return nullptr;
+}
+
 // ---------------------------------------------------------------------------
 // Typecheck data. Everything below is produced by typecheck.h; it lives here
 // because later phases (optimization/codegen) consume it alongside the AST.

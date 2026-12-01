@@ -24,7 +24,7 @@
 | 已修复 · 引用 | [relative_function_view_shadow_initializer](../test/errors_tc/relative_function_view_shadow_initializer.goose) | §5.1、§7.5–7.6 | 同名局部绑定的初始化表达式仍解析到外层函数。开发版按该绑定找到捕获的引用。 |
 | 已修复 · 引用 | [relative_unshadowed_function_view](../test/errors_tc/relative_unshadowed_function_view.goose) | §5.1、§7.5–7.6 | 内层遮蔽结束后，开发版恢复外层函数及其捕获信息。 |
 | 已修复 · 控制流 | [dispatch_partial_assignment](../test/errors_tc/dispatch_partial_assignment.goose) | §4.4、§8.2 | 开发版要求所有能返回的分派路径都完成赋值，遗漏时在读取处报错。 |
-| 阻断 · 控制流 | [for_rebound_optional_sequence](../test/errors_tc/for_rebound_optional_sequence.goose) | §3.8、§6.5 | 循环体改变可空序列绑定后，再次读取需要有效的非空判断。当前漏报。 |
+| 已修复 · 控制流 | [for_rebound_optional_sequence](../test/errors_tc/for_rebound_optional_sequence.goose) | §3.8、§6.5 | 重新绑定后仍会回到循环头的路径必须保证序列非空。开发版在循环头标出失去非空保证的变量。 |
 | 已修复 · 类型 | [nonreturning_call_destination](../test/errors_tc/nonreturning_call_destination.goose) | §7.3 | 上游漏报声明结果与目的类型不匹配。Sunbit 0.1.0-dev.1 在调用处检查声明结果，包括直接转发的多返回值。 |
 | 阻断 · 返回路径 | [pool_default_zero_count](../test/errors_tc/pool_default_zero_count.goose) | §5.4、§7.3 | 零个元素时默认值不求值，仍需报告缺少返回值的路径。 |
 | 阻断 · 返回路径 | [pool_default_runtime_count](../test/errors_tc/pool_default_runtime_count.goose) | §5.4、§7.3 | 数量由运行时决定时必须覆盖零个元素的路径。当前漏报。 |
@@ -100,3 +100,15 @@ macOS arm64 带断言、内置四个原生模块的完整 baseline 用时 381 �
 先检查实参也改变了一个同时违反两条规则的程序的首条诊断。入口调用直接把可变大小元素的数组字面量交给切片形参，现在首先命中 §4.2。原程序保留。新增的用例只触发 §7.8，字面量在合法的按值形参位置构造，其临时存储跨越同一语句中的递归调用。[原程序与切片诊断](../test/errors_tc/cycle_temporary_literal_argument.goose) · [递归临时存储诊断](../test/errors_tc/cycle_constructed_literal_argument.goose)
 
 macOS arm64 的四模块 Debug baseline 共 19 组，**6,026 项通过，10 次预期失败，0 项意外失败**，6 路并发用时 255 秒。五个已修复的夹具移除 XFAIL 后，剩余 8 个不同的已知失败程序，其中 5 个阻断发行，3 个为兼容限制。另测三分支在赋值、跳过和终止三种行为下的 54 种读取或写入组合，检查结果均符合上述规则。五个相关正例分别在 TinyCC 和原生的 -O0、-O1、-O2 运行通过。`bit` 的 CLI 与 LSP 验收、`logq` 的 74 项检查和 VS Code 扩展的 42 项测试通过。全量日志保存在本地 `build/capture-audit/dispatch/regression.log`。本轮完整回归平台为 macOS arm64。
+
+## 可空序列的循环读取 · dev.1 之后
+
+`for n in seq` 遍历数组或切片时，每次迭代都可以读取 `seq` 的当前绑定。依据 §3.8、§6.5，若 `seq` 是可空引用，第一次读取和每一条能回到循环头的路径都需要保证它非空。字段和元素同样适用，例如 `for n in current.rows[0]` 会重新读取 `current`。编译器在循环头的变量上报告诊断。循环体直接重新绑定变量，或调用函数改变它的绑定，均受此规则约束。[原始漏报](../test/errors_tc/for_rebound_optional_sequence.goose) · [经分派调用重新绑定并继续](../test/errors_tc/for_rebound_optional_sequence_path.goose)
+
+以前依赖漏报的程序，可以在重新绑定之后写 `if !seq { break; }`，也可以在原有非空分支里用 `let source .= seq;` 保存开始遍历时的引用，再遍历 `source`。前者会跟随下一次非空绑定，后者保留原数组。清空后立即 `break` 或 `return` 可以通过检查。循环次数、用于寻址的下标表达式，以及构造切片的表达式在进入循环时只求值一次。[返回、重新判空与单次求值用例](../test/codegen/for_optional_sequence_flow.goose)
+
+调研对照 Kotlin 2.2.0 的 FIR 数据流分析和 Dart 3.9.0 的共享前端。Kotlin 在可重复执行的条件入口结合循环内赋值信息更新流状态，Dart 在进入 `forEach` 循环体时结合已写入和被捕获的变量保守地合并类型信息。Sunbit 的 §6.5 要求原地遍历，现有循环分析已经区分循环出口和回到循环头的路径。本次让类型检查器与 C 后端共用存储路径的判定，在每个可达循环头验证根变量的非空状态。继续使用已有前端和运行时。[Kotlin FIR 实现](https://github.com/JetBrains/kotlin/blob/v2.2.0/compiler/fir/resolve/src/org/jetbrains/kotlin/fir/resolve/dfa/FirDataFlowAnalyzer.kt) · [Kotlin 循环规则](https://kotlinlang.org/spec/type-inference.html#loop-handling) · [Dart 流分析](https://github.com/dart-lang/sdk/blob/3.9.0/pkg/_fe_analyzer_shared/lib/src/flow_analysis/flow_analysis.dart) · [Dart 类型提升失败示例](https://dart.dev/tools/non-promotion-reasons)
+
+2025 年的 If-T 用小程序比较不同类型检查器在控制流路径上能保留的类型信息。本次也以成对用例核对分派与循环的交界。同一个分支将序列置空后若返回到循环体，检查器必须拒绝下一轮读取，若调用 `abort` 终止该分支，其余保持非空的分支仍可继续。[If-T 论文](https://programming-journal.org/2025/10/17/)
+
+2026-12-01 的 macOS arm64 完整回归使用启用断言和四个原生模块的编译器，生成的 C 使用 Clang 22.1.4。19 组共 **6,032 项通过，9 次预期失败，0 项意外失败**，6 路并发用时 351 秒。剩余 7 个不同的已知失败程序，其中 4 个阻断发行，3 个为兼容限制。六个相关正例在 -O0、-O1、-O2 下分别比较旧版与本版生成的 C，结果逐字节一致，JIT 与原生程序的输出和退出码也符合预期。另用 ASan 与 UBSan 检查两个循环正例。CLI 与 LSP、`logq` 74 项、VS Code 扩展 42 项均通过。本机完整日志位于 `build/optional-loop-audit/regression.log`。

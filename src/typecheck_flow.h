@@ -1948,6 +1948,7 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
     FlagScope rs(inreturn, false);   // No part of a value being returned.
     auto byref = x->byref;
     TypeExpr *bindtype = nullptr;
+    Ident *optionalbase = nullptr;   // Variable reloaded by an in-place sequence walk.
     TypeExpr *elemtype = nullptr;   // The array's element type, where it has one.
     Prov iterprov;   // What a reference binding points into.
     ReadBack contents;   // Where the elements point, when the array is a temporary.
@@ -2047,6 +2048,10 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
                 bindtype = vartype;
             }
         } else if (t->kind == TY_ARRAY || t->kind == TY_SLICE) {
+            auto path = x->iter;
+            while (auto base = LocationBase(path)) path = base;
+            if (auto id = Is<Ident>(path); id && id->vdef && IsOptional(id->vdef->type))
+                optionalbase = id;
             if (vartype)
                 Error(x, cat("an array's element binds at its element type; a type on a for "
                              "loop's binder is for an integer range or count"));
@@ -2106,6 +2111,9 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
     auto seqprov = iterprov;
     auto head = SaveFlow();
     auto sc = CheckLoopPasses(x, head, [&] {
+        if (reachable && optionalbase && !optionalbase->vdef->narrowed)
+            Error(optionalbase, cat("optional value must be narrowed when the for loop reads ",
+                                    optionalbase->name, " for its next iteration (§3.8, §6.5)"));
         if (readback) {
             auto slotread = SlotReadable(elemtype);
             auto rb = ReadBackRoot(elemtype, seqprov, seqprov.byteview,
