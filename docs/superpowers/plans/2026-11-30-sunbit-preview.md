@@ -53,8 +53,8 @@
 
 ## 任务四 · 从发行包完成第一次用户验收
 
-- [ ] 接入 `.github/workflows/ci.yml` 运行应用测试。在 `.github/workflows/release.yml` 和 `scripts/package_release.py` 延用四个目标：Linux x64、Windows x64、macOS arm64 和 macOS x64。产出工具链归档、相应平台的 `logq` 可执行文件和 SHA-256 校验和；包内文档列明 `build` 需要的系统 C 工具链。
-- [ ] 沿用发行流程现有的“移走构建树”测试。解包后把 `examples/logq/` 单独复制到仓库外，使用包内编译器和标准库构建。把生成的 `logq` 拷到另一个临时目录，移除 Sunbit 的 PATH 和缓存依赖，用同一份输入比对结果。覆盖 Windows 的 `.exe`、路径空格，以及系统找不到 C 编译器时 `build` 的诊断。
+- [x] 接入 `.github/workflows/ci.yml` 运行应用测试。在 `.github/workflows/release.yml` 和 `scripts/package_release.py` 延用四个目标：Linux x64、Windows x64、macOS arm64 和 macOS x64。产出工具链归档、相应平台的 `logq` 可执行文件和 SHA-256 校验和；包内文档列明 `build` 需要的系统 C 工具链。
+- [x] 沿用发行流程现有的“移走构建树”测试。解包后把 `examples/logq/` 单独复制到仓库外，使用包内编译器和标准库构建。把生成的 `logq` 拷到另一个临时目录，移除 Sunbit 的 PATH 和缓存依赖，用同一份输入比对结果。覆盖 Windows 的 `.exe`、路径空格，以及系统找不到 C 编译器时 `build` 的诊断。
 - [ ] 先用手动构建产生候选归档与测试结果。验收记录列出四个平台、两条运行路径、已知限制、RSS 原始数据及上游基线；将源码兼容和诊断差异记入项目规范。这个里程碑的完成证据是另一位开发者依据随包说明成功构建并运行首个应用。
 
 ## 工作量与关键路径
@@ -160,3 +160,7 @@ python3 scripts/package_release.py --stage-windows --build build-win --out dist/
 ```
 
 把暂存的目录和 `scripts/package_release.py` 复制到 Windows，使用匹配 MinGW ABI 的 C 工具链运行 `python package_release.py --finish --out dist/sunbit`，再归档。此命令用包内编译器生成应用和两份手册，支持重试。原生发行作业继续使用原有打包命令。预验收使用 Windows Server 2022 的 Windows PE（10.0.20348.587）、QEMU 10 全系统模拟和 LLVM-MinGW Clang 23.1.6。JIT、重建程序和随包程序合计通过 99 项 Windows 应用检查。[微软 Windows Server 2022 评估介质](https://www.microsoft.com/en-us/evalcenter/download-windows-server-2022) · [iPXE wimboot 2.9.0](https://github.com/ipxe/wimboot/releases/tag/v2.9.0) · [LLVM-MinGW 工具链](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261117)
+
+从干净提交 `ae69b4c2` 构建的 MinGW 候选包已在上述 Windows 环境中完成打包。在含空格的目录解压最终 ZIP 后，`bit run`、用 `bit build -O2` 重建的程序、独立部署的随包程序各通过 33 项检查。CLI 与 LSP 测试通过，清空 PATH 后从源码构建按预期返回退出码 1，并提示如何指定 C 编译器。ZIP 和单独发布的 EXE 通过 SHA-256 复核，ZIP 摘要为 `4317605288cbf3a76d9fd24384197ff8bfdccf9cfca542b52e8cedfbcd10772c`。产物、校验清单和测试日志位于本次构建的 `build/sunbit-preview/windows-x64/ae69b4c2/`。
+
+Windows 样例通过 27 个原生执行和 25 个 JIT 执行。两个线程样例仅在原生模式通过。另用 `audio_mixer`、`physics_world` 和 `ui_widgets` 验证三个模块，各自通过 JIT、原生编译和原生输出比对。WinPE 中 SDL 未找到可用 GPU，5 个图形样例跳过。使用 SwiftShader 补测时，单帧探针以 `0xC0000005` 退出，未取得渲染输出。Windows 图形验收仍需在有可用图形设备的环境复跑。发行工作流的 Windows Server 2022 / MSVC 构建，以及另一位开发者按随包说明独立重建应用的签收，均待完成。[SwiftShader 软件 Vulkan 实现](https://github.com/google/swiftshader)

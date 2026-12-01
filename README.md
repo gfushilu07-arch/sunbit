@@ -34,6 +34,9 @@ Linux, or Visual Studio C++ or Clang on Windows, rebuild the included CLI:
 ```
 
 On Windows use `.\bit.exe`, `-o rebuilt-logq.exe` and `.\rebuilt-logq.exe`.
+For a candidate labeled `windows-x64-mingw`, use an x86_64 LLVM-MinGW
+toolchain. If Visual Studio is also installed, set `$env:GOOSE_CC` in
+PowerShell to the full path of LLVM-MinGW's `clang.exe` before building.
 The rebuilt executable can be copied to another directory and run on its own.
 
 ## Upstream Goose documentation
