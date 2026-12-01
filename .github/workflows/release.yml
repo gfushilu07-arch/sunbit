@@ -23,6 +23,11 @@ on:
     tags:
       - "v[0-9]+.[0-9]+*"
   workflow_dispatch:
+    inputs:
+      require_windows_gpu:
+        description: Fail Windows acceptance if any graphics sample is skipped
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -83,11 +88,20 @@ jobs:
           fi
           echo "RELEASE_NAME=sunbit-$version-${{ matrix.platform }}" >> "$GITHUB_ENV"
           echo "GOOSE_VERSION=$version" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = Windows ]; then
+            echo "GOOSE_CC=msvc" >> "$GITHUB_ENV"
+          fi
 
       # The version the compiler reports: the tag, as the shallow checkout
       # may have no tags for git describe to find.
       - name: Configure
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DGOOSE_BUILTIN_LIBS=all -DGOOSE_STDLIB_PATH= -DGOOSE_TCC_LIB_PATH= "-DGOOSE_VERSION=${{ env.GOOSE_VERSION }}" "-DSUNBIT_VERSION=${{ env.GOOSE_VERSION }}"
+        shell: bash
+        run: |
+          generator=()
+          if [ "$RUNNER_OS" = Windows ]; then generator=(-G "Visual Studio 17 2022" -A x64); fi
+          cmake -B build "${generator[@]}" -DCMAKE_BUILD_TYPE=Release -DGOOSE_BUILTIN_LIBS=all \
+            -DGOOSE_STDLIB_PATH= -DGOOSE_TCC_LIB_PATH= "-DGOOSE_VERSION=$GOOSE_VERSION" \
+            "-DSUNBIT_VERSION=$GOOSE_VERSION"
 
       - name: Build
         run: cmake --build build --config Release --parallel
@@ -133,8 +147,12 @@ jobs:
             --native "$package/logq$suffix" --release-platform "${{ matrix.platform }}"
           python test/sunbit_cli.py --bin-dir "$package" --unpacked
           cp "$package/logq$suffix" "dist/logq-${RELEASE_NAME#sunbit-}$suffix"
+          sample_flags=(--cc "${GOOSE_CC:-native}" --require-all-modules)
+          if [ "$RUNNER_OS" = Windows ] && [ "${{ inputs.require_windows_gpu }}" = true ]; then
+            sample_flags+=(--require-gpu)
+          fi
           python samples/run_samples.py --exe "$package/goose$suffix" --samples-dir "$package/samples" \
-            --cc native --require-all-modules
+            "${sample_flags[@]}"
           if [ -e build/goose-home/pkg ]; then
             echo "the release fetched packages it has compiled in:"; ls -R build/goose-home/pkg | head -20; exit 1
           fi

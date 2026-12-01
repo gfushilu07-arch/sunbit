@@ -48,6 +48,18 @@ longest job, and the whole suite takes about as long as that chain.
 `--gpu-jobs N` limits concurrent gfx programs within each runner for GPU drivers
 that cannot handle many headless devices. There is no limit by default.
 
+For Windows release acceptance, `--cc msvc` runs native sample builds with
+the selected `cl.exe`. The runner also supports a prepared command prompt with
+`cl.exe` on PATH and its SDK include and library paths set. Add `--require-gpu`
+to fail if a graphics sample is skipped on an enabled backend. The manual
+Release workflow exposes this check as `require_windows_gpu`. To repeat it
+from the matching checkout, set `$package` to the unpacked candidate directory
+and run the sample suite in PowerShell.
+
+```powershell
+python samples/run_samples.py --exe "$package/bit.exe" --samples-dir "$package/samples" --cc msvc --require-all-modules --require-gpu
+```
+
 The log is divided into sections (parse, roundtrip and typecheck; generated
 C; JIT runs; `errors_tc/`; samples; ...). Each section ends with a line
 counting its checks, such as `== typecheck errors (...): 1668 ok`. Anything

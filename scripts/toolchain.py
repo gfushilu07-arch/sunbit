@@ -459,25 +459,30 @@ def find_ccs():
     are gcc and clang from PATH."""
     found = {}
     root = msvc_root()
-    if root:
+    path_cl = shutil.which("cl") if IS_WINDOWS else None
+    if root or path_cl:
         toolset = os.environ.get("VCToolsVersion", "?")
         name = _toolset_name(toolset)
         # Use the compiler imported by vcvars explicitly. A parent process can
         # retain a different PATH spelling on Windows; advertising a bare `cl`
         # that subprocess cannot resolve turns discovery into a later crash.
-        vc_tools = Path(os.environ.get("VCToolsInstallDir", root / "VC" / "Tools" / "MSVC" / toolset))
-        clpath = vc_tools / "bin" / "Hostx64" / "x64" / "cl.exe"
-        cl = str(clpath) if clpath.exists() else shutil.which("cl")
+        cl = path_cl
+        if root:
+            vc_tools = Path(os.environ.get("VCToolsInstallDir", root / "VC" / "Tools" / "MSVC" / toolset))
+            clpath = vc_tools / "bin" / "Hostx64" / "x64" / "cl.exe"
+            if clpath.exists():
+                cl = str(clpath)
         if cl:
             ver = _version_of(_first_line([cl], stderr_too=True))
             found[name] = CC(name, cl, cl, "msvc",
                              f"MSVC {ver} (toolset {toolset})")
-        clangcl = root / "VC" / "Tools" / "Llvm" / "x64" / "bin" / "clang-cl.exe"
-        if clangcl.exists():
-            ver = _version_of(_first_line([str(clangcl), "--version"]))
-            found["clang"] = CC("clang", str(clangcl), str(clangcl), "msvc",
-                                f"clang-cl {ver} (bundled with VS)")
-        return found
+        if root:
+            clangcl = root / "VC" / "Tools" / "Llvm" / "x64" / "bin" / "clang-cl.exe"
+            if clangcl.exists():
+                ver = _version_of(_first_line([str(clangcl), "--version"]))
+                found["clang"] = CC("clang", str(clangcl), str(clangcl), "msvc",
+                                    f"clang-cl {ver} (bundled with VS)")
+            return found
     for name, ccname, cxxname in (("gcc", "gcc", "g++"), ("clang", "clang", "clang++")):
         # The C++ driver is optional: only the benchmark suite's C++ rows need
         # it, and a machine with just cc can still build and run everything the

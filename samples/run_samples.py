@@ -57,6 +57,8 @@ def main():
                     help="test an unpacked samples directory against this checkout's expected outputs")
     ap.add_argument("--require-all-modules", action="store_true",
                     help="fail if the compiler is missing any native module shipped in an official release")
+    ap.add_argument("--require-gpu", action="store_true",
+                    help="fail if a gfx sample is skipped on any enabled backend")
     ap.add_argument("--bless", action="store_true",
                     help="rewrite expected/*.out from these runs")
     ap.add_argument("--nocgen", action="store_true",
@@ -92,8 +94,8 @@ def main():
             if not (HERE / "expected" / f"{name}.out").is_file():
                 ap.error(f"missing expected output for {path.name}")
 
-    if args.nocgen and (args.cc or args.profile != "baseline"):
-        ap.error("--nocgen cannot be combined with a required toolchain or sanitizer profile")
+    if args.nocgen and (args.cc or args.require_gpu or args.profile != "baseline"):
+        ap.error("--nocgen cannot be combined with a required toolchain, GPU or sanitizer profile")
     if args.profile == "sanitize" and (not sys.platform.startswith("linux") or
                                         args.cc not in (None, "clang")):
         ap.error("the sanitize profile requires Linux and Clang")
@@ -103,7 +105,11 @@ def main():
     # A windowed sample opens no window while it is being tested.
     os.environ["GOOSE_GFX_HEADLESS"] = "1"
     exe = tc.find_goose(args.exe)
-    cc = None if args.nocgen else tc.test_cc("clang" if args.profile == "sanitize" else args.cc)
+    required_cc = "clang" if args.profile == "sanitize" else args.cc
+    if args.require_gpu and not required_cc:
+        required_cc = "native"
+    cc = None if args.nocgen else tc.test_cc(required_cc)
+    build_cc = ["--cc", cc.cc] if args.cc in ("msvc", "clang", "gcc") else []
     extra = tc.SANITIZER_FLAGS if args.profile == "sanitize" else ()
     if args.profile == "sanitize":
         tc.use_sanitizer_suppressions()
@@ -125,6 +131,7 @@ def main():
         if missing:
             ap.error("compiler is missing release modules: " + ", ".join(missing))
     native = {m: m in builtin for m in tc.NATIVE_MODULES}
+    imports = {f.name: tc.native_imports(f.read_text(encoding="utf-8")) for f in files}
     gpulock = threading.BoundedSemaphore(args.gpu_jobs) if args.gpu_jobs else None
 
     def gpu(modules):
@@ -145,7 +152,7 @@ def main():
         argfile = sample_dir / "data" / f"{name}.args"
         progargs = argfile.read_text(encoding="utf-8").split() if argfile.exists() else []
         # The native modules the sample imports.
-        modules = tc.native_imports(f.read_text(encoding="utf-8"))
+        modules = imports[f.name]
         expfile = HERE / "expected" / f"{name}.out"
         gargs = ["-O2"]
         header = sample_dir / f"{name}.h"
@@ -194,7 +201,7 @@ def main():
         if args.profile == "baseline":
             # Built as a user builds: the compiler finds the C compiler, the
             # runtime object and the packages' link inputs itself.
-            code, out, err = tc.run_capture([exe, "build", "-O2", "-o", str(efile)] +
+            code, out, err = tc.run_capture([exe, "build", "-O2", *build_cc, "-o", str(efile)] +
                                             (["--include", str(header)] if header.exists() else []) +
                                             [str(f)])
             ok, log = code == 0, out + err
@@ -252,6 +259,11 @@ def main():
     if nativeskips:
         print("skip audio, gfx, physics or ui sample(s) (no layer for them, or no GPU device): " +
               ", ".join(sorted(set(nativeskips))))
+    if args.require_gpu:
+        skipped = sorted(name for name in set(jitskips + nativeskips) if "gfx" in imports[name])
+        if skipped:
+            print("FAIL required GPU sample(s) skipped: " + ", ".join(skipped))
+            failures += len(skipped)
     if failures:
         print(f"{failures} SAMPLE FAILURE(S)")
         return 1
