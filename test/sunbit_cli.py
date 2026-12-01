@@ -19,7 +19,8 @@ def check_borrow_locations(bit, cwd, run, client):
     var line: u8[..4] = "old";
     var parts: const u8[:][1] = [line];
     {
-        /* 🦆 */ var line: u8[..4] = "new";
+        var spare,
+            /* 🦆 */ line: u8[..4] = "a", "new";
         let view: const u8[:] = line;
         guard view.len > 0 else { return; }
         parts[0] = view;
@@ -28,14 +29,14 @@ def check_borrow_locations(bit, cwd, run, client):
 """
     source.write_text(body, encoding="utf-8")
     cli, = json.loads(run([bit, "check", "--diagnostics", "json", source], status=1))
-    assert cli["line"] == 8 and "rooted at line" in cli["message"], cli
+    assert cli["line"] == 9 and "rooted at line" in cli["message"], cli
     uri = uri_of(source)
     client.send("textDocument/didOpen", {"textDocument": {
         "uri": uri, "languageId": "goose", "version": 1, "text": body}}, request=False)
     lsp, = client.diagnostics_for(uri, lambda ds: any(d["message"] == cli["message"] for d in ds))
-    expected = [("borrowed storage 'line' declared", 5, "var"),
-                ("longer-lived destination 'parts' declared", 3, "var"),
-                ("scope of 'line' ends", 9, "}")]
+    expected = [("borrowed storage 'line' declared", 6, "line"),
+                ("longer-lived destination 'parts' declared", 3, "parts"),
+                ("scope of 'line' ends", 10, "}")]
     for i, (label, line, token) in enumerate(expected):
         note = cli["related"][i]
         prefix = body.splitlines()[line - 1].split(token, 1)[0]

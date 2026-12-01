@@ -530,7 +530,7 @@ inline Place PlaceOfLine(const Analysis &an, Line l, size_t len) {
 
 inline Place PlaceOfName(const Analysis &an, int fileidx, string_view name, Line fallback) {
     if (fileidx >= 0 && fileidx < (int)an.files.size()) {
-        auto off = an.OffsetOfView(fileidx, name);
+        auto off = an.ast->OffsetOfView(fileidx, name);
         if (off >= 0) return Place { fileidx, (size_t)off, name.size() };
     }
     return PlaceOfLine(an, fallback, 0);

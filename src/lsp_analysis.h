@@ -171,16 +171,9 @@ struct Analysis {
         return it == vardecls.end() ? nullptr : it->second;
     }
 
-    // The byte offset of a name the parser kept as a view into the file's
-    // text, -1 for one it interned.
-    int64_t OffsetOfView(int fileidx, string_view name) const {
-        auto &src = *ast->sources[(size_t)fileidx].second;
-        if (name.data() < src.data() || name.data() + name.size() > src.data() + src.size()) return -1;
-        return name.data() - src.data();
-    }
     Place PlaceOfView(int fileidx, string_view name) const {
         if (fileidx < 0 || fileidx >= (int)files.size() || name.empty()) return {};
-        auto off = OffsetOfView(fileidx, name);
+        auto off = ast->OffsetOfView(fileidx, name);
         return off < 0 ? Place {} : Place { fileidx, (size_t)off, name.size() };
     }
 
@@ -218,7 +211,7 @@ struct Analysis {
         auto view = [&](Occurrence o, int fileidx, string_view name) {
             o.name = name;
             o.len = name.size();
-            add(o, fileidx, infile(fileidx) ? OffsetOfView(fileidx, name) : -1);
+            add(o, fileidx, infile(fileidx) ? ast->OffsetOfView(fileidx, name) : -1);
         };
         auto at = [&](Occurrence o, Line l, string_view name) {
             if (l.line <= 0 || !infile(l.fileidx)) return;

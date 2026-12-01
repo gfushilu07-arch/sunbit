@@ -1093,16 +1093,32 @@ inline void TypeCheck::MustFit(Val &v, Node *n, TypeExpr *dt, bool reachable_at_
 // behind an inexact reference does not identify a particular declaration.
 inline void TypeCheck::StoreLifetimeNotes(vector<Diagnostic::Related> &notes, VarDef *source,
                                           VarDef *dest) {
-    auto written = [](VarDef *r) {
-        return r && r->line.line > 0 && !r->resulttemp &&
-               (r->declaration || (r->isglobal && r->type && !r->componentowner));
-    };
     auto note = [&](Line at, const string &message) {
         notes.push_back({ LocOf(at), cat(message, " at ", Where(at), ":", at.col) });
     };
-    if (written(source)) note(source->line, cat("borrowed storage '", source->name, "' declared"));
-    if (written(dest)) note(dest->line, cat("longer-lived destination '", dest->name, "' declared"));
-    if (!written(source)) return;
+    auto declaration = [&](VarDef *r, const char *role) {
+        if (!r || !r->line.line || r->resulttemp || r->componentowner ||
+            !(r->declaration || r->isparam || (r->isglobal && r->type))) return false;
+        auto file = r->line.fileidx;
+        auto offset = ast.OffsetOfView(file, r->name);
+        if (offset < 0) return false;
+        string_view prefix(*ast.sources[file].second);
+        prefix = prefix.substr(0, (size_t)offset);
+        auto start = prefix.rfind('\n');
+        auto col = prefix.size() - (start == string_view::npos ? 0 : start + 1) + 1;
+        Line at { 1 + (int)count(prefix.begin(), prefix.end(), '\n'), file, (int)col };
+        note(at, cat(role, " '", r->name, "' declared"));
+        return true;
+    };
+    auto knownsource = declaration(source, "borrowed storage");
+    declaration(dest, "longer-lived destination");
+    if (!knownsource) return;
+    if (source->isparam) {
+        auto body = source->ownerspec->sf->body;
+        if (body && body->closebrace.line)
+            note(body->closebrace, cat("scope of '", source->name, "' ends"));
+        return;
+    }
     for (auto &pos : blockpos) {
         auto b = pos.block;
         if (pos.scopeidx + 1 != source->depth || !b->closebrace.line) continue;

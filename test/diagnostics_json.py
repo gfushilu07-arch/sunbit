@@ -152,6 +152,13 @@ def check_diagnostics_json(exe, base):
                 [("store.goose", 3), ("slots.goose", 1), ("store.goose", 5)],
                 "a store into an imported global points to both files", err)
 
+        diags, err = both("param.goose", 'import slots;\nfn keep(row: u8[3]) {\n'
+                          '    saved[0] = row;\n}\nfn main() { keep([65 as u8, 66, 67]); }\n')
+        require(len(diags) == 1 and
+                [(Path(r["file"]).name, r["line"], r["col"]) for r in diags[0]["related"][:3]] ==
+                [("param.goose", 2, 9), ("slots.goose", 1, 5), ("param.goose", 4, 1)],
+                "a by-value parameter owns its storage until its function ends", err)
+
         # A temporary has no variable declaration. A store through a merged
         # reference cannot identify which of the possible destinations owns it.
         fixtures = Path(__file__).resolve().parent / "errors_tc"

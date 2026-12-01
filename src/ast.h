@@ -2551,6 +2551,16 @@ struct Ast {
     // contents are heap-boxed so vector growth never moves an SSO buffer.
     vector<pair<string, unique_ptr<string>>> sources;   // (filename, contents).
 
+    // Byte offset of a token kept as a view into this file, or -1 for an
+    // interned name or a name from another file.
+    int64_t OffsetOfView(int fileidx, string_view name) const {
+        if (fileidx < 0 || fileidx >= (int)sources.size() || name.empty()) return -1;
+        auto &src = *sources[(size_t)fileidx].second;
+        auto offset = (uintptr_t)name.data() - (uintptr_t)src.data();
+        if (offset > src.size() || name.size() > src.size() - offset) return -1;
+        return (int64_t)offset;
+    }
+
     // Where a warning, or an error the compile went on past, goes: stderr,
     // as its text, or the sink the driver sets to collect it as data
     // (--diagnostics json, the language server).
