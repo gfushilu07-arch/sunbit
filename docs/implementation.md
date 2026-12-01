@@ -4053,7 +4053,10 @@ and integer operations at their checked width. A known increase checks the
 element default on the current path. A possible increase joins that path
 with the state after evaluating the arguments. A known zero or non-growing
 count has no element construction, so its call has no `defaultinit` to emit.
+Two endpoints measured from the end have a known difference even when the
+receiver length is unknown. An omitted upper endpoint is the end itself.
 The generated operation still evaluates its arguments and checks the length.
+A known negative length terminates at that check before any default runs.
 
 ### 3.15 Evaluation and observable storage
 

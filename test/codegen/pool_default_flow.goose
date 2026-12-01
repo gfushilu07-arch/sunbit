@@ -14,6 +14,8 @@ fn make(mode: i64, n: i64) -> i64 {
     }
     if mode == 5 { pool.realloc_slice(pool.alloc_slice(0), 1); }
     else if mode == 6 { pool.realloc_slice(default<Item[:]>(), 1); }
+    else if mode == 7 { pool.realloc_slice(pool[^1..], 2); }
+    else if mode == 8 { pool.realloc_slice(pool[^1..^1], 1); }
     else if mode == 2 { pool.realloc_slice(pool[..1], 2); }
     else {
         const ONE: u8 = 1;
@@ -33,12 +35,14 @@ fn main() {
     assert(make(1, 0) == 8 && make(1, 1) == 8 && make(1, 2) == 42);
     assert(make(2, 0) == 42 && make(3, 0) == 42);
     assert(make(4, 0) == 9 && make(5, 0) == 42 && make(6, 0) == 42);
+    assert(make(7, 0) == 42 && make(8, 0) == 42);
 
     reusable[] var pool: Counted[>..] = [Counted { n: 17 }];
     if saved {
         const MAX: u8 = 255;
         pool.alloc_slice(MAX + 1);
         pool.realloc_slice(pool[..1], 1);
+        pool.realloc_slice(pool[^1..^0], 1);
         assert(saved + 1 == 18 && calls == 0);
     }
     var lengths = 0;

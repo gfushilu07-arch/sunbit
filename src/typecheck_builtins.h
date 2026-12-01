@@ -570,21 +570,10 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
             // Defaults execute once per added element. Capture the skip path
             // after checking all explicit arguments, including their effects.
             auto count = FixedInteger(args.back());
-            optional<int64_t> oldlen = 0;
-            if (d.kind == B_REALLOC_SLICE) {
-                oldlen.reset();
-                if (auto s = Is<SliceExpr>(args[1]); s && !s->lo_from_end && !s->hi_from_end) {
-                    auto lo = s->lo ? FixedInteger(s->lo) : optional<int64_t>(0);
-                    auto hi = FixedInteger(s->hi);
-                    if (lo && hi && *lo >= 0 && *hi >= *lo) oldlen = *hi - *lo;
-                } else if (auto old = Is<Call>(args[1])) {
-                    if (old->builtin == B_DEFAULT) oldlen = 0; // An empty default slice.
-                    if (old->builtin == B_ALLOC_SLICE || old->builtin == B_REALLOC_SLICE)
-                        oldlen = FixedInteger(old->ValueArgNodes().back());
-                }
-            }
+            auto oldlen = d.kind == B_REALLOC_SLICE ? FixedSliceLength(args[1]) : optional<int64_t>(0);
             if (count && (*count <= 0 || (oldlen && *count <= *oldlen))) {
                 c->defaultinit = nullptr;
+                if (*count < 0) reachable = false;   // SliceLen aborts before touching the pool.
             } else {
                 optional<FlowState> skip;
                 if (!count || !oldlen) skip = SaveFlow();

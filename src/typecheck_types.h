@@ -837,6 +837,24 @@ inline optional<int64_t> TypeCheck::FixedInteger(const Node *n) {
     return nullopt;
 }
 
+// Length on normal completion of a checked slice expression. End-relative
+// bounds use the same saved receiver length, which cancels in their difference.
+inline optional<int64_t> TypeCheck::FixedSliceLength(const Node *n) {
+    if (auto s = Is<SliceExpr>(n)) {
+        const bool hi_from_end = !s->hi || s->hi_from_end;
+        if (s->lo_from_end != hi_from_end) return nullopt;
+        auto lo = s->lo ? FixedInteger(s->lo) : optional<int64_t>(0);
+        auto hi = s->hi ? FixedInteger(s->hi) : optional<int64_t>(0);
+        if (hi_from_end) swap(lo, hi);
+        if (lo && hi && *lo >= 0 && *hi >= *lo) return *hi - *lo;
+    } else if (auto call = Is<Call>(n)) {
+        if (call->builtin == B_DEFAULT) return 0;
+        if (call->builtin == B_ALLOC_SLICE || call->builtin == B_REALLOC_SLICE)
+            return FixedInteger(call->ValueArgNodes().back());
+    }
+    return nullopt;
+}
+
 // Does this type embed self-relative references at the value level (not
 // behind plain references/slices)? Those are the offsets that depend on
 // where the value sits, so a copy would carry the wrong ones; an
