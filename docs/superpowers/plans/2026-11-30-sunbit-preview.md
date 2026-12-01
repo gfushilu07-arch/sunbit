@@ -164,3 +164,15 @@ python3 scripts/package_release.py --stage-windows --build build-win --out dist/
 从干净提交 `ae69b4c2` 构建的 MinGW 候选包已在上述 Windows 环境中完成打包。在含空格的目录解压最终 ZIP 后，`bit run`、用 `bit build -O2` 重建的程序、独立部署的随包程序各通过 33 项检查。CLI 与 LSP 测试通过，清空 PATH 后从源码构建按预期返回退出码 1，并提示如何指定 C 编译器。ZIP 和单独发布的 EXE 通过 SHA-256 复核，ZIP 摘要为 `4317605288cbf3a76d9fd24384197ff8bfdccf9cfca542b52e8cedfbcd10772c`。产物、校验清单和测试日志位于本次构建的 `build/sunbit-preview/windows-x64/ae69b4c2/`。
 
 Windows 样例通过 27 个原生执行和 25 个 JIT 执行。两个线程样例仅在原生模式通过。另用 `audio_mixer`、`physics_world` 和 `ui_widgets` 验证三个模块，各自通过 JIT、原生编译和原生输出比对。WinPE 中 SDL 未找到可用 GPU，5 个图形样例跳过。使用 SwiftShader 补测时，单帧探针以 `0xC0000005` 退出，未取得渲染输出。Windows 图形验收仍需在有可用图形设备的环境复跑。发行工作流的 Windows Server 2022 / MSVC 构建，以及另一位开发者按随包说明独立重建应用的签收，均待完成。[SwiftShader 软件 Vulkan 实现](https://github.com/google/swiftshader)
+
+### Windows x64 MSVC 候选包 · 2026-12-01
+
+审计发现，单配置生成器仍能在构建根目录找到编译器，即使请求的配置没有为原生模块生成链接响应文件。现在，打包器根据 CMake 生成的内建包表区分纯 Sunbit 包与需要链接的包，后者缺少响应文件时会指出缺失路径。提交 `fcab930a` 也修复了重试时部分替换手册的问题。回归先制造失败，核对上一次的输出，再移除故障重试。macOS 的 111 项应用检查和 Windows 的打包重试均通过。
+
+从 `fcab930a` 的干净检出在 Windows Server 2022 WinPE 10.0.20348.587 中构建，使用微软 x64 MSVC 19.44.35230、Windows SDK 10.0.22621.0、CMake 3.31.10 和 Ninja。编译器及四个内建模块均使用 Release 配置。构建树和内建包源码移走后，从最终 ZIP 解包，通过 CLI/LSP 和 99 项应用检查。随包 EXE、包内编译器重建的 EXE 以及 JIT 分别核对 33 项。无 GPU 环境通过 27 个原生样例和 25 个 JIT 样例。产物与原始日志在 `build/sunbit-preview/windows-x64/fcab930a-msvc/`，ZIP 的 SHA-256 为 `d14ce1673c6c5d2babd6f56b536bfbaf973be51b3c3444a5048bb20c6e890870`。[微软 C++ 命令行构建工具](https://learn.microsoft.com/en-us/cpp/build/building-on-the-command-line?view=msvc-170) · [msvc-wine 的工具链组件选择，5dd11504](https://github.com/mstorsjo/msvc-wine/blob/5dd115047b7ddcbb53cbc8b5b14163a20f4334fe/vsdownload.py)
+
+提交 `d3f0cb37` 让发行工作流显式选择 Visual Studio 2022 x64，让样例的原生编译使用验收指定的 C 编译器，并增加 `--require-gpu`。在 macOS arm64 上强制指定 Clang 时，5 个图形样例在 JIT 和原生模式均通过。在同一台机器上禁用可用的 SDL GPU 后端后，严格模式准确报告 5 个样例缺失并返回 1。[测试命令](../../testing.md) · [SDL 3.4.16 的 GPU 设备实现](https://github.com/libsdl-org/SDL/tree/release-3.4.16/src/gpu)
+
+在同一套 MSVC 归档上，通过 LunarG VulkanRT 1.4.328.1 和 Mesa lavapipe 26.3.1 重跑严格验收。WinPE 使用同一份 Server 2022 评估介质中的 DXGI 组件，虚拟机分配 3,600 MiB 内存。选择 SDL 的 offscreen、Vulkan 和 dummy 音频，使用一个 lavapipe 线程、128 位向量宽度。来自随包目录的全部 32 个样例通过原生执行，30 个通过 JIT，两个线程样例仍受已登记的 JIT 限制。5 个图形样例的两条执行路径全部通过，包括物理样例的 120 帧、3,000 个箱子和截图成功标志。期望来自仓库原有的 stdout 夹具。手动发行工作流选择 `require_windows_gpu` 时，会下载并校验同版本测试驱动。实际本地构建使用 Ninja，GitHub 托管的 VS 生成器作业和独立开发者签收仍待执行。[LunarG 发布文件与 SHA-256](https://vulkan.lunarg.com/sdk/files.json) · [Mesa Windows 26.3.1 发布归档](https://github.com/pal1000/mesa-dist-win/releases/tag/26.3.1)
+
+另行复核先前的 `ae69b4c2` MinGW 包。补齐 DXGI 后，5 个样例都能原生渲染首帧。在单独的较小 WinPE 虚拟机中，运行完整帧数时仍有差异。Mesa 路径的物理样例发生未处理的 `0xC0000005`，异常地址位于 `vulkan_lvp.dll`。Direct3D 12 路径的立方体、Minecraft 和 Doom 通过两种执行模式，物理和 UI 样例未达到原有预期。把同一份 MinGW 包移到通过 MSVC 验收的 3,600 MiB 环境，在相同的 Vulkan 加载器和驱动设置下复跑物理、UI 两个有差异的样例，两者的 JIT 和原生输出全部通过。内存和驱动配置都发生过变化，尚未确定其中哪个条件触发了早先的故障。对照日志为上一候选目录下的 `mingw-comparison.log`。

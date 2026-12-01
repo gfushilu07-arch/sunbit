@@ -126,6 +126,28 @@ jobs:
         shell: bash
         run: mv build build-moved
 
+      - name: Set up software Vulkan for strict Windows graphics checks
+        if: runner.os == 'Windows' && inputs.require_windows_gpu
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir sunbit-vulkan
+          cd sunbit-vulkan
+          curl --fail --location --retry 3 -o mesa.7z \
+            https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z
+          curl --fail --location --retry 3 -o runtime.zip \
+            https://sdk.lunarg.com/sdk/download/1.4.328.1/windows/VulkanRT-X64-1.4.328.1-Components.zip
+          printf '%s\n' \
+            '64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1  mesa.7z' \
+            '293efbb2c11e60429df7770f40e3c5c811a7fa42af81de0cc41e8718ddb2b373  runtime.zip' | sha256sum -c
+          7z e mesa.7z x64/lvp_icd.x86_64.json x64/vulkan_lvp.dll
+          7z e runtime.zip VulkanRT-X64-1.4.328.1-Components/x64/vulkan-1.dll
+          manifest=$(cygpath -aw lvp_icd.x86_64.json)
+          MSYS2_ARG_CONV_EXCL='*' reg.exe add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' /v "$manifest" /t REG_DWORD /d 0 /f
+          printf '%s\n' 'SDL_VIDEO_DRIVER=offscreen' 'SDL_GPU_DRIVER=vulkan' 'SDL_AUDIO_DRIVER=dummy' \
+            "SDL_VULKAN_LIBRARY=$(cygpath -aw vulkan-1.dll)" "VK_DRIVER_FILES=$manifest" \
+            'LP_NUM_THREADS=1' 'LP_NATIVE_VECTOR_WIDTH=128' >> "$GITHUB_ENV"
+
       # A compiler that cannot find a package it has compiled in fetches and
       # builds it into GOOSE_HOME instead (build/goose-home for the samples
       # runner), which passes the samples but is not a release that works

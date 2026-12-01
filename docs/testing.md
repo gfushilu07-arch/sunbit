@@ -52,8 +52,10 @@ For Windows release acceptance, `--cc msvc` runs native sample builds with
 the selected `cl.exe`. The runner also supports a prepared command prompt with
 `cl.exe` on PATH and its SDK include and library paths set. Add `--require-gpu`
 to fail if a graphics sample is skipped on an enabled backend. The manual
-Release workflow exposes this check as `require_windows_gpu`. To repeat it
-from the matching checkout, set `$package` to the unpacked candidate directory
+Release workflow exposes this check as `require_windows_gpu`. It installs the
+verified x64 Vulkan loader and Mesa lavapipe on the temporary runner and
+compares each graphics sample's stdout with its fixture on both execution paths.
+To repeat it from the matching checkout, set `$package` to the unpacked candidate directory
 and run the sample suite in PowerShell.
 
 ```powershell
