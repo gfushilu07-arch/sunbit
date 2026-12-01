@@ -52,6 +52,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--exe", help="the goose compiler to test")
+    ap.add_argument("--samples-dir", type=Path,
+                    help="test an unpacked samples directory against this checkout's expected outputs")
     ap.add_argument("--bless", action="store_true",
                     help="rewrite expected/*.out from these runs")
     ap.add_argument("--nocgen", action="store_true",
@@ -67,6 +69,24 @@ def main():
     ap.add_argument("--gpu-jobs", type=int, default=0,
                     help="how many gfx programs run at once (default: no limit beyond --jobs)")
     args = ap.parse_args()
+
+    sample_dir = args.samples_dir.resolve() if args.samples_dir else HERE
+    files = sorted(sample_dir.glob("*.goose"))
+    if args.samples_dir:
+        if args.bless:
+            ap.error("--bless cannot be used with --samples-dir")
+        reference = {p.name for p in HERE.glob("*.goose")}
+        shipped = {p.name for p in files}
+        if shipped != reference:
+            ap.error(f"sample files differ: missing {sorted(reference - shipped)}, "
+                     f"unexpected {sorted(shipped - reference)}")
+        for path in files:
+            name = re.sub(r"^\d+_", "", path.stem)
+            if not (HERE / "expected" / f"{name}.out").is_file():
+                ap.error(f"missing expected output for {path.name}")
+            for rel in (f"{name}.h", f"data/{name}.args", f"data/{name}.stdin"):
+                if (HERE / rel).is_file() and not (sample_dir / rel).is_file():
+                    ap.error(f"missing sample input: {rel}")
 
     if args.nocgen and (args.cc or args.profile != "baseline"):
         ap.error("--nocgen cannot be combined with a required toolchain or sanitizer profile")
@@ -113,14 +133,14 @@ def main():
         name = re.sub(r"^\d+_", "", f.stem)
         cfile = gendir / f"{name}.c"
         efile = gendir / (name + tc.EXE_SUFFIX)
-        infile = HERE / "data" / f"{name}.stdin"
-        argfile = HERE / "data" / f"{name}.args"
+        infile = sample_dir / "data" / f"{name}.stdin"
+        argfile = sample_dir / "data" / f"{name}.args"
         progargs = argfile.read_text(encoding="utf-8").split() if argfile.exists() else []
         # The native modules the sample imports.
         modules = tc.native_imports(f.read_text(encoding="utf-8"))
         expfile = HERE / "expected" / f"{name}.out"
         gargs = ["-O2"]
-        header = HERE / f"{name}.h"
+        header = sample_dir / f"{name}.h"
         if header.exists():
             gargs += ["--include", str(header)]
         # A sample using a native module runs only where its package is
@@ -133,7 +153,7 @@ def main():
             # compiler: the sample built and run inside the compiler process.
             with gpu(modules):
                 code, out, err = tc.run_capture([exe] + gargs + ["--jit", str(f), "--"] + progargs,
-                                                cwd=HERE,
+                                                cwd=sample_dir,
                                                 stdin_path=infile if infile.exists() else None)
             if code != 0 and tc.JIT_UNSUPPORTED in err:
                 jitskips.append(f.name)
@@ -145,7 +165,7 @@ def main():
                 failures += 1
             else:
                 want = normalized(expfile)
-                if want is not None and out.rstrip("\n") != want.rstrip("\n"):
+                if want is None or out.rstrip("\n") != want.rstrip("\n"):
                     say(f"FAIL sample-jit-expected {f.name}")
                     say(f"--- got:\n{out}\n--- want:\n{want}")
                     failures += 1
@@ -180,7 +200,7 @@ def main():
             return lines, failures + 1, jitskips, nativeskips
         outfile, errfile = gendir / f"{name}.out", gendir / f"{name}.err"
         with gpu(modules):
-            code, out, err = tc.run_capture([efile] + progargs, cwd=HERE,
+            code, out, err = tc.run_capture([efile] + progargs, cwd=sample_dir,
                                             stdin_path=infile if infile.exists() else None)
         tc.write_text(outfile, out)
         tc.write_text(errfile, err)
@@ -197,7 +217,7 @@ def main():
             say(f"ok   sample-blessed {f.name}")
             return lines, failures, jitskips, nativeskips
         want = normalized(expfile)
-        if want is not None and got != want:
+        if got != want:
             say(f"FAIL sample-expected {f.name}")
             say(f"--- got:\n{got}\n--- want:\n{want}")
             return lines, failures + 1, jitskips, nativeskips
@@ -206,7 +226,6 @@ def main():
 
     # Each sample's lines print as soon as it and the samples before it are
     # done, in the same order whatever the number of jobs.
-    files = sorted(HERE.glob("*.goose"))
     if args.jobs > 1:
         pool = concurrent.futures.ThreadPoolExecutor(args.jobs)
         results = pool.map(sample, files)

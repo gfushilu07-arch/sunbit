@@ -78,7 +78,11 @@ jobs:
       - name: Name the release
         shell: bash
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; else version="snapshot-${GITHUB_SHA::7}"; fi
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="$GITHUB_REF_NAME"
+          else
+            version="snapshot-${GITHUB_SHA::7}"
+          fi
           echo "RELEASE_NAME=sunbit-$version-${{ matrix.platform }}" >> "$GITHUB_ENV"
           echo "GOOSE_VERSION=$version" >> "$GITHUB_ENV"
 
@@ -132,7 +136,7 @@ jobs:
           if [ -n "${{ matrix.macos_arch }}" ]; then logq_args+=(--macos-arch "${{ matrix.macos_arch }}"); fi
           python test/logq_cli.py "${logq_args[@]}"
           cp "$package/logq$suffix" "dist/logq-${RELEASE_NAME#sunbit-}$suffix"
-          python samples/run_samples.py --exe "$package/goose$suffix"
+          python samples/run_samples.py --exe "$package/goose$suffix" --samples-dir "$package/samples" --cc native
           if [ -e build/goose-home/pkg ]; then
             echo "the release fetched packages it has compiled in:"; ls -R build/goose-home/pkg | head -20; exit 1
           fi
@@ -169,7 +173,7 @@ jobs:
 
   release:
     name: Publish
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: checksums
     runs-on: ubuntu-latest
     permissions:

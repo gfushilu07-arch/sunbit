@@ -128,3 +128,7 @@ macOS arm64 完整 baseline 从 5,995 项通过、24 次 XFAIL 变为 5,997 项�
 本机在仓库外的含空格目录解包，并移走本次构建树。用 `lipo` 核对包内程序与重新构建的 `logq`，再在 Rosetta 下运行。CLI 与 LSP 通过，JIT、重建的可执行文件和随包程序共通过 111 项应用检查，CMake 原生包和 C 扩展也分别通过构建与即时运行。用修复前的 arm64 `logq` 作对照，新的发行检查按预期拒绝该产物。macOS arm64 另跑四模块完整基线，19 组 6,047 项通过、5 次预期失败、0 项意外失败。复跑应用检查可用 `python3 test/logq_cli.py --exe "$package/bit" --project "$package/examples/logq" --native "$package/logq" --macos-arch x86_64`。
 
 手动发行工作流会在四个平台通过后提供合并的 `SHA256SUMS`。标签发布时再次核对下载的文件。macOS Intel 实机、Linux x64、Windows x64 的本版候选包及独立开发者验收仍待完成。本地 macOS x64 归档、独立程序、校验和与日志在 `build/sunbit-preview/macos-x64/` 的对应提交子目录中。
+
+复核 `675c7722` 时，两个架构轮流使用同一缓存构建并运行四次，各自产生正确架构的运行时对象和 `logq`。对 Intel 归档复验了校验和、CLI、LSP 和 111 项应用检查。发行工作流原先读取检出目录的样例，现用 `--samples-dir "$package/samples" --cc native` 读取包内源码、头文件和输入，以仓库中的预期输出校验。补齐了第 32 个样例的两行预期输出。Intel 归档实测通过 32 个原生和 30 个 JIT 样例，两项线程样例属于已有的 JIT 跳过项。分别从解包副本移走源码和标准输入夹具，两次均提前报出缺失文件。
+
+手动运行可指定标签，发行工作流现同时检查事件和引用类型。用同一份工作流的命名脚本和发布条件验证了手动分支、手动标签和推送版本标签三种情况，前两种生成快照，推送版本标签才进入发布作业。[GitHub 工作流分派接口](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)
