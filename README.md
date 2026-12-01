@@ -17,6 +17,8 @@ An unpacked toolchain has `bit` and the standard library in the same directory.
 Native builds use a system C compiler. Set `SUNBIT_HOME` to override the default
 cache in `~/.sunbit`. The `goose` compatibility command uses `GOOSE_HOME`.
 The [logq guide](examples/logq/README.md) includes file and pipeline examples.
+The source checkout also includes [packidx](examples/packidx/README.md), a second
+Sunbit project that uses a source package to look up object offsets in Git pack indexes.
 
 ### Try a Sunbit candidate
 

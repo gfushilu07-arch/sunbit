@@ -69,6 +69,12 @@ flowchart TD
 
 **工期口径。** 原估算的 11–18 个工作日覆盖一名熟悉 C++ 编译器的开发者完成 M1 的工具链接入、首个应用、测量和发行包验收。新增的基线梳理及阻断缺陷修复需在第 1 步后单独估算，四个目标的 runner 可用是排期前提。M2 之后按实测缺口排优先级。[M1 拆解与测试契约](../superpowers/plans/2026-11-30-sunbit-preview.md)
 
+### M3 实现记录 · 2026-12-01
+
+第二个工程选用 Git v2 包索引。文件格式公开，`git show-index` 可以给出每个对象的预期偏移，仓库本身也有可供交叉验证的真实索引。Git 2.49.0 的格式规定按首字节分桶，偏移使用网络字节序，高位表示转查 64 位表。go-git 5.16.0 在 `plumbing/format/idxfile` 中把索引读取与命令行分开，在桶内二分查找。Sunbit 入口负责参数和 I/O，独立的 `packindex` 源码包借用输入切片，用标准库 `binary` 读表。一次验证支持同一索引上的多个查询，只有测试借助 Git 生成期望值。应用的结构检查和 Git 对包内容的校验各有对应命令。[Git 2.49.0 格式](https://github.com/git/git/blob/v2.49.0/Documentation/gitformat-pack.adoc) · [go-git 5.16.0 查找实现](https://github.com/go-git/go-git/blob/v5.16.0/plumbing/format/idxfile/idxfile.go) · [Git 维护者对索引布局的说明](https://github.blog/open-source/git/gits-database-internals-i-packed-object-store/) · [packidx 用法和离线复验](../../examples/packidx/README.md)
+
+macOS arm64 上，原生程序查询本仓库索引中的 20,626 个对象，逐项与 Git 2.52.0 的偏移一致。另用 Git 生成 SHA-1 与 SHA-256 两种索引，在 JIT 和原生模式核对命中、缺失和顺序；用构造的合法表验证超过 4 GiB 的偏移值。集成测试使用临时 Git 来源的两个完整提交，验证首次获取、缓存隔离、升级、离线重建与传递依赖版本提示。
+
 ## 本轮请评审的三个决定
 
 | 决定 | 建议 | 影响 |

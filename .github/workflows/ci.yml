@@ -99,13 +99,14 @@ jobs:
           git diff --exit-code -- src/runtime_inline.h \
             || (echo "::error::src/runtime_inline.h drifted from src/runtime/. Run: goose --gen-runtime-header, then commit the header." && exit 1)
 
-      - name: Test the Sunbit driver and logq
+      - name: Test the Sunbit driver and example projects
         shell: bash
         run: |
           compiler="build/${{ runner.os == 'Windows' && 'Debug/bit.exe' || 'bit' }}"
           python test/sunbit_cli.py --bin-dir "$(dirname "$compiler")"
           python test/release_retries.py --exe "$compiler"
           python test/logq_cli.py --exe "$compiler" ${{ runner.os == 'Linux' && '--measure' || '' }}
+          python test/packidx_cli.py --exe "$compiler"
 
       - name: Test
         run: python test/run_tests.py --exe build/${{ runner.os == 'Windows' && 'Debug/goose.exe' || 'goose' }} --profile baseline --cc native --require-clang
