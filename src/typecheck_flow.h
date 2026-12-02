@@ -20,6 +20,24 @@ inline void TypeCheck::PushScope(int kind, Node *node) {
     scopes.push_back(s);
 }
 
+inline void TypeCheck::ResourceExit(int scope, int base, bool apply) {
+    if (!ast.hasresources || !reachable) return;
+    for (int i = 0; i < (int)vars.size(); ++i) {
+        auto v = vars[i];
+        if (!IsResource(v->type) || !v->assigned || v->moved) continue;
+        if (v->reserved) {
+            if (apply && v->cleanupscope >= scope) {
+                v->moved = v->reserved;
+                v->reserved = nullptr;
+                v->cleanupscope = -1;
+            }
+        } else if (i >= base && !(v->isparam && IsFileReader(v->type) && v->ownerspec &&
+                                     FileFunction(v->ownerspec->sf, "close"))) {
+            Error(v->line, cat("resource ", v->name, " leaves its scope without being consumed or closed"));
+        }
+    }
+}
+
 inline void TypeCheck::PopScope() {
     auto &s = scopes.back();
     // A `var x = []` that nothing ever pushed into has no type to give
@@ -29,6 +47,7 @@ inline void TypeCheck::PopScope() {
             Error(vars[i]->line, cat("the element type of ", vars[i]->name,
                                      " was never determined: nothing was pushed or "
                                      "appended into it, and no array was assigned to it"));
+    ResourceExit((int)scopes.size() - 1, s.varbase, true);
     vars.resize(s.varbase);
     localfns.resize(s.fnbase);
     scopes.pop_back();
@@ -943,7 +962,7 @@ inline TypeCheck::FlowState TypeCheck::SaveFlow() {
     FlowState f;
     EachNamedVar((int)frames.size() - 1, CurRealFrame().spec, [&](int i) {
         auto v = vars[i];
-        f.locals.push_back({ i, v, { v->assigned, v->maybeassigned, v->narrowed } });
+        f.locals.push_back({ i, v, { v->assigned, v->maybeassigned, v->narrowed, v->moved, v->reserved, v->cleanupscope } });
     });
     // Globals' narrowing participates too (assignment in branches).
     for (auto v : narrowedglobals)
@@ -959,6 +978,9 @@ inline void TypeCheck::RestoreFlow(const FlowState &f) {
         e.var->assigned = e.state.assigned;
         e.var->maybeassigned = e.state.maybeassigned;
         e.var->narrowed = e.state.narrowed;
+        e.var->moved = e.state.moved;
+        e.var->reserved = e.state.reserved;
+        e.var->cleanupscope = e.state.cleanupscope;
     }
     for (auto v : narrowedglobals) v->narrowed = nullptr;
     for (auto [v, narrowed] : f.globals) v->narrowed = narrowed;
@@ -986,6 +1008,15 @@ inline TypeCheck::FlowState TypeCheck::JoinFlow(const FlowState &a, const FlowSt
         e.state = { (!a.reachable || aa.assigned) && (!b.reachable || bb.assigned),
                     (a.reachable && aa.maybeassigned) || (b.reachable && bb.maybeassigned),
                     narrow(aa.narrowed, bb.narrowed) };
+        if (IsResource(e.var->type)) {
+            if (a.reachable && b.reachable &&
+                (bool(aa.moved) != bool(bb.moved) || aa.reserved != bb.reserved))
+                Error(e.var->line, cat("paths disagree about ownership of ", e.var->name));
+            auto &state = a.reachable ? aa : bb;
+            e.state.moved = state.moved;
+            e.state.reserved = state.reserved;
+            e.state.cleanupscope = state.cleanupscope;
+        }
     }
     // A global stays narrowed where every reachable side narrowed it.
     if (!a.reachable) joined.globals = b.globals;
@@ -1524,6 +1555,13 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
     } else if (st->kind == TY_ENUM) {
         enumtype = st;
     }
+    if (IsOpenResult(enumtype)) {
+        if (!Is<Take>(m->scrutinee) && !Is<Call>(m->scrutinee))
+            Error(m->scrutinee, "match take the file open result to consume it");
+        for (auto &arm : m->arms)
+            if (arm.pat.kind == P_WILDCARD || arm.pat.binder.empty() || arm.pat.byref)
+                Error(arm.body, "bind each file open result variant by value");
+    }
     // A bound variant retains its concrete ADT identity across modes and
     // cannot become a same-named constant in an integer match.
     for (auto &arm : m->arms) {
@@ -1624,7 +1662,11 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
                 binder->depth = CurDepth() + 1;
                 binder->ownerspec = frames.back().spec;
                 binder->assigned = binder->maybeassigned = true;
-                if (arm.pat.byref) {
+                if (IsOpenResult(enumtype)) {
+                    // Consuming this variant transfers its single field into the source binder.
+                    binder->type = inst->vftypes[en->VariantIndex(found)].front();
+                    binder->line = arm.pat.binderline;
+                } else if (arm.pat.byref) {
                     // `Variant &b`: only variable-mode payloads may be
                     // bound by reference — a fixed-mode value may be
                     // overwritten with another variant, so references
@@ -2267,6 +2309,7 @@ inline void TypeCheck::CheckBreak(Break *b) {
 inline void TypeCheck::NoteBreak(int si) {
     auto &sc = scopes[si];
     if (!reachable) return;
+    ResourceExit(si, sc.varbase, true);
     sc.hasbreak = true;
     sc.breakflow = sc.breakflows ? JoinFlow(sc.breakflow, SaveFlow()) : SaveFlow();
     sc.breakflows = true;
@@ -2291,6 +2334,7 @@ inline void TypeCheck::CheckContinue(Node *n) {
     if (si == -3) JumpLeavesDefer(n, "continue");
     if (si < 0) Error(n, "continue outside of a loop");
     auto &sc = scopes[si];
+    ResourceExit(si, sc.varbase, true);
     sc.backedge = sc.backedges ? JoinFlow(sc.backedge, SaveFlow()) : SaveFlow();
     sc.backedges = true;
     reachable = false;
@@ -2326,12 +2370,23 @@ inline void TypeCheck::CheckDefer(Defer *d) {
     for (auto g : ast.globals)
         for (auto v : g->defs)
             if (v->isvar) v->narrowed = nullptr;
+    auto call = d->body->stmts.size() == 1 && !d->body->tail ? Is<Call>(d->body->stmts.front())
+              : d->body->stmts.empty() ? Is<Call>(d->body->tail) : nullptr;
+    auto take = call && call->args.size() == 1 ? Is<Take>(call->args.front()) : nullptr;
+    Saved<Take *> candidate(deferredtake, take);
     PushScope(SK_DEFER, d);
     deferbodies++;
     CheckBlockVal(d->body, nullptr, false);
     deferbodies--;
     PopScope();
     RestoreFlow(saved);
+    if (take) {
+        if (!call->spec || !FileFunction(call->spec->sf, "close"))
+            Error(take, "deferred ownership transfer requires the standard resource close operation");
+        auto v = d->closebinding = take->source;
+        v->reserved = d;
+        v->cleanupscope = (int)scopes.size() - 1;
+    }
     d->exprtype = ast.voidtype;
 }
 
@@ -2468,8 +2523,12 @@ inline void TypeCheck::CheckDefers() {
                                    "is complete (§6.6)");
                     };
                     if (auto it = defermentions.find(d); it != defermentions.end())
-                        for (auto v : it->second)
+                        for (auto v : it->second) {
+                            if (IsResource(v->type) && d->closebinding != v)
+                                Error(d, cat("a defer can only capture resource ", v->name,
+                                             " for its registered close"));
                             if (isnamed(v)) Error(d, cat("defer body names ", why(v)));
+                        }
                     for (auto k : ks)
                         for (auto &r : k->envreads)
                             if (isnamed(r.var))
@@ -2540,6 +2599,8 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
         if (t->kind == TY_FN)
             Error(vd, "function values are compile-time only and cannot be stored (§7.6)");
         d->type = t;
+        if (IsResource(t) && (global || vd->byref || !init))
+            Error(vd, "a resource requires an initialized local value binding");
         if (global) CheckVarExtent(d, vd);
         if (v && IsRefOrSlice(t)) {
             BindRefProvenance(d, *v);
@@ -2890,6 +2951,8 @@ inline void TypeCheck::CheckAssign(Assign *a) {
     }
     // Plain value assignment.
     auto target = lv.var ? lv.var->type : lv.type;
+    if (IsResource(target) && reachable && (!lv.var || (lv.var->assigned && !lv.var->moved)))
+        Error(a, "cannot overwrite a live resource");
     if (lv.var && !lv.var->assigned) {
         // First assignment of an uninitialized local constructs it.
     } else {
@@ -2922,6 +2985,7 @@ inline void TypeCheck::CheckAssign(Assign *a) {
     NoteKill(a->lval, lv, target, v, killat);
     if (lv.var) {
         NoLetReassign(a, lv.var, "assign to", "assigned");
+        if (IsResource(target)) lv.var->moved = nullptr;
         // Slice variables carry their value's provenance (refs use .=).
         if (target->kind == TY_SLICE) {
             if (!lv.var->refrootknown || lv.var->ref.Unknown()) BindRefProvenance(lv.var, v);

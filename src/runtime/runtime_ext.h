@@ -328,6 +328,9 @@ static uint64_t gs_byte_swap64(uint64_t x) {
 }
 
 GS_API uint8_t gs_os_read_file(sl_u8 path, gs_rref out);
+GS_API uint64_t gs_file_reader_open(sl_u8 path, gs_i64 *error);
+GS_API int64_t gs_file_reader_read(uint64_t token, int64_t max, gs_rref out);
+GS_API int64_t gs_file_reader_close(uint64_t token);
 GS_API int64_t gs_os_read_file_range(sl_u8 path, int64_t offset, int64_t max, gs_rref out);
 GS_API uint8_t gs_os_write_file(sl_u8 path, sl_u8 data);
 GS_API uint8_t gs_os_write_file_atomic(sl_u8 path, sl_u8 data);

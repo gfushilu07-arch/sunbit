@@ -4419,6 +4419,9 @@ static uint64_t gs_byte_swap64(uint64_t x) {
 
 )GSRT"
 R"GSRT(GS_API uint8_t gs_os_read_file(sl_u8 path, gs_rref out);
+GS_API uint64_t gs_file_reader_open(sl_u8 path, gs_i64 *error);
+GS_API int64_t gs_file_reader_read(uint64_t token, int64_t max, gs_rref out);
+GS_API int64_t gs_file_reader_close(uint64_t token);
 GS_API int64_t gs_os_read_file_range(sl_u8 path, int64_t offset, int64_t max, gs_rref out);
 GS_API uint8_t gs_os_write_file(sl_u8 path, sl_u8 data);
 GS_API uint8_t gs_os_write_file_atomic(sl_u8 path, sl_u8 data);
@@ -4485,8 +4488,8 @@ R"GSRT(/* Goose runtime: the OS primitives behind stdlib/os.goose (spec §7.10),
 
 )GSRT"
 R"GSRT(#include <time.h>
-#ifndef _WIN32
 #include <errno.h>
+#ifndef _WIN32
 #include <fcntl.h>
 #include <dirent.h>
 #include <dlfcn.h>
@@ -4648,6 +4651,24 @@ static int64_t gs_os_read_stream(FILE *f, int64_t max, gs_rref out) {
         return -1;
     }
     return got;
+}
+
+)GSRT"
+R"GSRT(/* Token access belongs to the trusted file module. Each success transfers
+   one FILE to the caller and each close consumes it even on an I/O error. */
+GS_API uint64_t gs_file_reader_open(sl_u8 path, gs_i64 *error) {
+    gs_os_char p[GS_OS_PATH_MAX];
+    if (gs_os_native(path, p) < 0) { *error = EINVAL; return 0; }
+    FILE *f = gs_os_fopen(p, "rb");
+    *error = f ? 0 : errno;
+    return (uint64_t)(uintptr_t)f;
+}
+GS_API int64_t gs_file_reader_read(uint64_t token, int64_t max, gs_rref out) {
+    if (max < 0) return -1;
+    return gs_os_read_stream((FILE *)(uintptr_t)token, max, out);
+}
+GS_API int64_t gs_file_reader_close(uint64_t token) {
+    return fclose((FILE *)(uintptr_t)token) == 0 ? 0 : errno;
 }
 
 )GSRT"

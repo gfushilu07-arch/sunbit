@@ -90,7 +90,11 @@ inline void TypeExpr::Dump(string &s, size_t limit) const {
             break;
         case TY_FLT:  s += FltStorageName(fltstorage); break;
         case TY_BOOL: s += "bool"; break;
-        case TY_STRUCT: s += struc->st->qname; ArgsDump(struc->args); break;
+        case TY_STRUCT:
+            if (IsFileReader(this)) s += "own ";
+            s += struc->st->qname;
+            ArgsDump(struc->args);
+            break;
         case TY_ENUM:
             s += enu->en->qname;
             ArgsDump(enu->args);
@@ -98,6 +102,7 @@ inline void TypeExpr::Dump(string &s, size_t limit) const {
             break;
         case TY_GENERIC:
         case TY_UNRESOLVED:
+            if (named->owned) s += "own ";
             s += named->name;
             ArgsDump(named->args);
             if (named->varmode) s += "..";
@@ -577,6 +582,8 @@ inline void ForLoop::Dump(string &s, int ind) const {
     s += " ";
     body->Dump(s, ind);
 }
+
+inline void Take::Dump(string &s, int ind) const { s += "take "; binding->Dump(s, ind); }
 
 inline void Yield::Dump(string &s, int ind) const {
     s += "yield ";

@@ -61,6 +61,12 @@ inline void ResolveTypeNames(Ast &ast) {
         ast.coroiteration = DeclareCoroutineResult(ast, fn->line, false);
         break;
     }
+    for (auto st : ast.structs) {
+        st->filereader = st->qname == "file::Reader" && ast.IsFileModule(st->line.fileidx);
+        ast.hasresources |= st->filereader;
+    }
+    for (auto en : ast.enums)
+        en->openresult = en->qname == "file::OpenResult" && ast.IsFileModule(en->line.fileidx);
     BindSourceNames(ast);
     // Once per name as written, however many nodes share its detail (a
     // `const` copy, an alias's uses): `detail` is that detail. Reported in
@@ -101,9 +107,16 @@ inline void ResolveTypeNames(Ast &ast) {
     // may be shared with a `const` copy of its node (Ast::ConstOf), which is
     // classified on its own, so the arguments are copied out of it.
     for (auto t : ast.alltypes) {
+        if (t->kind == TY_GENERIC && t->named->owned)
+            ErrorAt(t, t->named, "own requires a standard library resource type");
         if (t->kind != TY_UNRESOLVED) continue;
         auto nm = t->named;
-        if (auto s = ast.LookupStruct(nm->name, nm->ns)) {
+        auto s = ast.LookupStruct(nm->name, nm->ns);
+        if (nm->owned && !(s && s->filereader) && !ast.LookupAlias(nm->name, nm->ns))
+            ErrorAt(t, nm, "own requires a standard library resource type");
+        if (s && s->filereader && !nm->owned && !ast.IsFileModule(t->line.fileidx))
+            ErrorAt(t, nm, "write own file::Reader for the file ownership type");
+        if (s) {
             if (nm->varmode)
                 ErrorAt(t, nm, cat("struct ", nm->name,
                                    " has no variable mode (.. applies to enums)"));
@@ -225,6 +238,8 @@ inline void ResolveTypeNames(Ast &ast) {
             assert(depth <= (int)ast.aliases.size());   // checkaliases ended every cycle.
             target = ast.LookupAlias(target->named->name, target->named->ns)->type;
         }
+        if (use->owned && !IsFileReader(target))
+            ErrorAt(t, use, "own requires a standard library resource type");
         auto varmode = use->varmode;
         if (varmode && target->kind == TY_ENUM && target->enu->varmode) {
             ErrorAt(t, use, "type is already variable-mode");

@@ -16,6 +16,33 @@ import tempfile
 
 import toolchain as tc
 
+
+def check_reader_closes(exe, base, cc, extra=()):
+    """Observe the C library calls independently of the language's ownership checks."""
+    fixture = tc.REPO_ROOT / "test" / "stdlib" / "file_reader.goose"
+    expected = (tc.REPO_ROOT / "test" / "expected" / "file_reader.out").read_text()
+    with tempfile.TemporaryDirectory(prefix="reader-closes-", dir=base) as tmp:
+        root = Path(tmp)
+        generated = root / "program.c"
+        wrapper = root / "traced.c"
+        trace = tc.REPO_ROOT / "bench" / "logq_reader" / "trace.h"
+        tc.write_text(wrapper, f'#include "{trace.as_posix()}"\n#include "program.c"\n')
+        report = root / "counts"
+        app = root / ("reader" + tc.EXE_SUFFIX)
+        for level in (0, 2):
+            code, out, err = tc.run_capture([exe, f"-O{level}", "--standalone", "-o", generated, fixture])
+            if code:
+                raise RuntimeError(f"generating reader fixture at -O{level}:\n{out}{err}")
+            ok, log = cc.compile(wrapper, app, opt=1 if extra else level, extra=extra)
+            if not ok:
+                raise RuntimeError(f"building reader fixture at -O{level}:\n{log}")
+            report.unlink(missing_ok=True)
+            code, out, err = tc.run_capture([app], cwd=root, env=dict(os.environ, BIT_READER_TRACE=str(report)))
+            counts = report.read_text().split() if report.exists() else []
+            # One successful writer, four successful readers, one missing file.
+            if code or err or out != expected or counts != ["6", "5", "5"]:
+                raise RuntimeError(f"reader close accounting at -O{level}: exit {code}, counts {counts}\n{out}{err}")
+
 PROGRAM = """\
 import std;
 import os;

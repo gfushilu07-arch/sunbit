@@ -200,11 +200,20 @@ inline void TypeCheck::BuildVariant(EnumInst *inst, size_t vi) {
     inst->vbuilt[vi] = 1;
     auto en = inst->en;
     auto &v = en->variants[vi];
+    if (en->openresult) {
+        auto opened = v.name == "Opened";
+        if (en->variants.size() != 2 || (!opened && v.name != "OpenError") ||
+            v.fields.size() != 1 || v.fields.front().ispad ||
+            v.fields.front().name != (opened ? "value" : "code") ||
+            (opened ? !IsFileReader(inst->vftypes[vi].front())
+                    : !TypeEq(inst->vftypes[vi].front(), ast.inttypes[IS_I64])))
+            Error(en->line, "file::OpenResult must have Opened { value: own Reader } and OpenError { code: i64 }");
+    }
     auto lastreal = LastRealField(v.fields);
     for (auto i = 0; i < (int)v.fields.size(); i++) {
         if (v.fields[i].ispad) continue;
         auto ft = inst->vftypes[vi][i];
-        ValidateType(ft, en->line, VT_FIELD);
+        ValidateType(ft, en->line, en->openresult && IsFileReader(ft) ? VT_LOCAL : VT_FIELD);
         if (auto zs = ZeroSizeKind(ft))
             Error(en->line, cat("field ", v.fields[i].name, " of variant ", en->name, ".", v.name,
                                 " cannot be ", zs, ": ", TypeStr(ft), " (§3.4)"));
@@ -362,6 +371,7 @@ inline SizeClass TypeCheck::ClassOf(TypeExpr *t) {
 
 // Flat (§1.1): no references, slices, or relative references at any depth.
 inline bool TypeCheck::IsFlat(TypeExpr *t) {
+    if (IsResource(t)) return false;  // No byte views, thread copies or unowned coroutine slots.
     switch (t->kind) {
         case TY_REF: case TY_SLICE: return false;
         case TY_STRUCT: return !t->struc->st->coroframe && GetStructInst(t)->flat;
@@ -494,6 +504,7 @@ inline bool TypeCheck::HoldsRelRef(TypeExpr *t) {
 // without a declared field default. default<T>() gives it for a fixed-size
 // T only; DefaultValue builds it for any.
 inline bool TypeCheck::HasDefault(TypeExpr *t, string &why) {
+    if (IsResource(t)) { why = "a resource has no default value"; return false; }
     if (IsCoroutineFrame(t)) {
         why = "a coroutine frame must be created by calling its coroutine";
         return false;
@@ -615,6 +626,11 @@ inline void TypeCheck::RequireComplete(TypeExpr *t, Line l) {
 }
 
 inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
+    if (IsOpenResult(t) && t->enu->varmode)
+        Error(l, "the file open result is a fixed ownership value");
+    if (IsResource(t) && (pos == VT_FIELD || pos == VT_ELEM || pos == VT_GLOBAL ||
+        (pos == VT_POINTEE && !ast.IsFileModule(l.fileidx))))
+        Error(l, "a resource cannot be stored in this location or borrowed by ordinary reference");
     switch (t->kind) {
         case TY_GENERIC:
             if (t->named->opaque) return;
@@ -670,6 +686,8 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
         case TY_VARIANT: {
             if (t->var->adt->kind != TY_ENUM)
                 Error(l, cat("variant type of non-ADT type ", TypeStr(t->var->adt)));
+            if (IsOpenResult(t->var->adt) && !ast.IsFileModule(l.fileidx))
+                Error(l, "consume the file open result with match instead of naming its payload type");
             auto inst = GetEnumInst(t->var->adt);
             if (!inst->validated) {
                 auto vi = (size_t)inst->en->VariantIndex(t->var->variant);

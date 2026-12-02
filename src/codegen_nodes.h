@@ -449,6 +449,9 @@ inline string InlineBlock::CgX(CodeGen &cg) { return cg.CtlValX(this); }
 // Statements and compile-time-only nodes have no value expression.
 inline string While::CgX(CodeGen &cg) { cg.Fail(line, "internal: While as value"); }
 inline string ForLoop::CgX(CodeGen &cg) { cg.Fail(line, "internal: ForLoop as value"); }
+inline string Take::CgX(CodeGen &cg) { return cg.GenX(binding); }
+inline void Take::CgAny(CodeGen &cg, const Dst &d) { cg.GenAny(binding, d); }
+inline void Take::CgStmt(CodeGen &cg) { cg.Fail(line, "internal: discarded resource move"); }
 inline string Yield::CgX(CodeGen &cg) { cg.Fail(line, "internal: yield outside a coroutine resume function"); }
 inline void Yield::CgAny(CodeGen &cg, const Dst &) { CgX(cg); }
 inline void Yield::CgStmt(CodeGen &cg) { CgX(cg); }
@@ -651,7 +654,10 @@ inline void MatchExpr::CgAny(CodeGen &cg, const Dst &d) {
                 : (isref ? cat("((uint8_t *)&((", cg.CT(enumtype), " *)", p, ")->u.v_",
                                cg.Sanitize(variant->name), ")")
                          : "");
-            if (arm.pat.byref) {
+            if (IsOpenResult(enumtype)) {
+                cg.FixedLocal(arm.binder->type, bn, cat(sv, ".u.v_", cg.Sanitize(variant->name),
+                              ".", cg.Sanitize(variant->fields.front().name)), true);
+            } else if (arm.pat.byref) {
                 // Variable-mode payloads only (§8.1).
                 if (cg.IsBytesT(vt)) cg.L("uint8_t *", bn, " = ", payload, ";");
                 else cg.L(cg.CT(vt), " *", bn, " = (", cg.CT(vt), " *)(", payload, ");");

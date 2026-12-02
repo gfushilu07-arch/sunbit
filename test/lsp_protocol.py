@@ -706,6 +706,9 @@ def check_lsp_protocol(exe, base):
     coroutine = fixtures / "coroutine.goose"
     coroutine_text = coroutine.read_text(encoding="utf-8")
     queries(coroutine, coroutine_text, open_fixture(coroutine, coroutine_text))
+    reader = fixtures / "file_reader.goose"
+    reader_text = reader.read_text(encoding="utf-8")
+    queries(reader, reader_text, open_fixture(reader, reader_text))
     # UFCS calls on a namespaced type, which resolve in its namespace before
     # the global one: signature help, and the hover and definition of a call
     # the check resolved and of one that matched no overload.

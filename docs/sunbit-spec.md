@@ -19,6 +19,8 @@ Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调
 
 当前帧保存固定大小且不含借用的值。驱动者可借用原帧，普通赋值不可复制它。新构造的帧可以替换冷态、暂停或完成的纯值帧，替换正在运行的帧会在赋值行报错。编译器为 C 宿主隐藏帧布局。普通函数体中的 `yield` 仍可用作标识符。工作区原型的表达式限制以及各后续阶段的语义与验收范围见[协程方案](design/sunbit-coroutines.md)。[交错恢复](../test/codegen/coroutine_resume.goose) · [冷全局初始化](../test/codegen/coroutine_cold_global.goose) · [重入诊断](../test/runtime/coroutine_reentrant.goose)
 
+工作区的同步文件接口可用 `import file;` 导入。`file::open_reader(path)` 返回 `file::OpenResult`，用 `match take result` 消费命名结果。成功分支绑定一个 `own file::Reader`，失败分支绑定宿主错误码。把 Reader 传给消费形参或从函数返回时写 `take r`。调用 `file::read_into(r, bytes, max)` 可以短借用它。每条可达出口都须移交 Reader 或执行一次关闭，`defer file::close(take r);` 可以在当前作用域登记关闭。跨暂停清理的验收属于 C2。[文件接口](../stdlib/file.goose) · [带非局部返回和循环的可执行示例](../test/stdlib/file_reader.goose) · [资源检查与限制](design/sunbit-linear-resources-and-coroutines.md#r1-同步文件原型)
+
 ## 已知失败与修复顺序
 
 按固定提交的夹具首行计数，共 **19** 个：11 个应拒绝却被接受，5 个合法程序在类型检查阶段遭拒，2 个合法程序在 C 生成阶段报错，1 个程序在特定优化级别产生错误输出。同一夹具可以在多个后端或优化级别各记录一次 XFAIL。表中条款是正确行为的依据，分级是 Sunbit 对候选包的处置建议。[上游测试判定规则](testing.md#known-fixture-failures)

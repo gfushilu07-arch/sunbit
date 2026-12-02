@@ -22,6 +22,7 @@
 #include "typecheck_builtins.h"
 #include "typecheck_nodes.h"
 #include "coroutine.h"
+#include "ownership.h"
 #include "optimize.h"
 #include "optimize_basecase.h"
 #include "optimize_tre.h"
@@ -319,6 +320,16 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
         auto fileidx = (int)ast.sources.size();
         ast.sources.emplace_back(path, std::move(contents));
         ast.filepkg.push_back(pkg);
+        if (PathStem(path) == "file") {
+            for (auto &dir : stdlibdirs) {
+                auto candidate = cat(dir, "file.goose");
+                if (!available(candidate)) continue;
+                std::error_code ec;
+                if (candidate == path || filesystem::equivalent(path, candidate, ec))
+                    ast.filemodule = fileidx;
+                break;
+            }
+        }
         fileof[path] = fileidx;
         importsof.emplace_back();
         auto &[filename, source] = ast.sources.back();

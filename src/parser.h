@@ -1232,7 +1232,10 @@ struct Parser {
         switch (lex.tok) {
             case T_IDENT: case T_COLONCOLON: {
                 string_view written;
+                auto owned = lex.tok == T_IDENT && lex.attr == "own" && lex.PeekTok() == T_IDENT;
+                if (owned) lex.Next();
                 auto t = NewUnresolvedType(ParseQualifiedName("type", &written), line);
+                t->named->owned = owned;
                 t->named->written = written;
                 if (lex.tok == T_LT) Role(R_ANGLE_OPEN);
                 if (IsNext(T_LT)) {
@@ -1529,6 +1532,7 @@ struct Parser {
                 // `Variant &b`: an explicit by-reference payload binding.
                 if (lex.tok == T_BITAND) Role(R_UNARY);
                 p.byref = IsNext(T_BITAND);
+                p.binderline = CurLine();
                 p.binder = ExpectIdent("match binding");
                 if (lex.tok == T_COMMA) Error(inlist);
                 return p;
@@ -1616,6 +1620,17 @@ struct Parser {
     }
 
     Node *ParseUnary() {
+        if (lex.tok == T_IDENT && lex.attr == "take" && lex.PeekTok() == T_IDENT) {
+            auto at = CurLine();
+            auto save = lex;
+            lex.Next();
+            if (!AtReturnFrom()) {
+                auto binding = CurLine();
+                auto id = Finish(New<Ident>(binding, ExpectIdent("resource binding"), curns));
+                return Finish(New<Take>(at, id));
+            }
+            lex = save;
+        }
         auto line = CurLine();
         switch (lex.tok) {
             case T_MINUS: case T_NOT: case T_BITNOT: case T_BITAND: {

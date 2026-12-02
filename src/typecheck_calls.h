@@ -481,6 +481,8 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
         denv = ParamDefaultEnv(best);
         AddParamDefaults(c, best, argnodes, argvals, prenode != nullptr, denv);
     }
+    if (best.sf->isextern && FileFunction(best.sf) && !ast.IsFileModule(c->line.fileidx))
+        Error(c, "the native file resource bridge is private");
     RecheckArgs(c, cands, best, denv, argnodes, argvals, entry);
     LoadSliceArgs(argvals, best.paramtypes);
     RefSliceArgs(argvals, best.paramtypes, c->line);
@@ -1976,6 +1978,7 @@ inline void TypeCheck::ReplayEnvExits(FnSpec *spec) {
 inline void TypeCheck::NoteExit(int tf, const OuterExit *added) {
     auto e = frames[tf].exits;
     if (!reachable || !e) return;
+    ResourceExit(frames[tf].scopebase, frames[tf].varbase, false);
     auto isassigned = [&](VarDef *v) {
         return v->assigned || (added && added->assigned.count(v));
     };
@@ -2665,6 +2668,7 @@ inline void TypeCheck::AddNeed(FnSpec *s, FnSpec *t) {
 // A fixed-size value C takes by value (§7.10): a scalar, bool, or a flat
 // fixed struct or array (packed, no references).
 inline bool TypeCheck::ExternValueOk(TypeExpr *t, string &why) {
+    if (IsResource(t)) { why = "resources cannot cross the external C ABI"; return false; }
     if (HoldsIndexT(t)) {
         why = "C code is not checked against the array an index type names (§3.11)";
         return false;
@@ -2742,6 +2746,8 @@ inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
     // pointer's a dynamic extern is called through, so it is a C
     // identifier: a leading underscore allowed, since the symbol is C's
     // own (_exit), and a keyword not, since the C would not compile.
+    if (sf->cname.starts_with("gs_file_reader_") && !FileFunction(sf))
+        Error(sf->line, "the native file resource bridge is private");
     auto ident = !sf->cname.empty() && !isdigit((unsigned char)sf->cname[0]);
     for (auto c : sf->cname)
         if (!(isalnum((unsigned char)c) || c == '_')) ident = false;

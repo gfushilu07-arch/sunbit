@@ -28,6 +28,8 @@
 (coroutine_declaration name: (scoped_identifier name: (identifier) @function))
 (coroutine_declaration ["coro" "yields" "receives"] @keyword.storage.modifier)
 (yield_expression "yield" @keyword.control.return)
+(owned_type "own" @keyword.storage.modifier)
+(take_expression "take" @keyword)
 (extern_member name: (identifier) @function)
 (extern_member name: (scoped_identifier name: (identifier) @function))
 (call_expression function: (identifier) @function)

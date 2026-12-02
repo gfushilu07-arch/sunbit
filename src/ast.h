@@ -241,6 +241,7 @@ struct TypeEnum : TypeDetail {       // TY_ENUM
 };
 
 struct TypeName : TypeDetail {       // TY_UNRESOLVED and TY_GENERIC
+    bool owned = false;              // Contextual own on this nominal type use.
     int expansionbinding = 0;       // Lexical const-for binding, never a name lookup.
     string_view expansionerror;     // Invalid substitution, diagnosed only when instantiated.
     string_view name;                // `Name`, `ns::Name` or `::Name`: as written, but
@@ -430,6 +431,7 @@ struct Pattern {
     PatKind kind = P_WILDCARD;
     vector<PatItem> items;      // P_LIST: any one of them matches.
     string_view binder;         // A lone variant's optional payload binding.
+    Line binderline;
     bool byref = false;         // `Variant &b`: bind the payload by reference (§8.1).
 };
 
@@ -840,6 +842,7 @@ enum NodeKind : uint8_t {
     NK_ConstFor,
     NK_ConstIf,
     NK_ConstQuery,
+    NK_Take,
     NK_Yield,
     NK_Return,
     NK_Break,
@@ -1413,6 +1416,12 @@ NODE(ConstIf)
     ConstIf(Line l) : Node(l, NKind) {}
 NODE_END
 
+NODE(Take)
+    Node *binding;
+    VarDef *source = nullptr;   // Resolved in this specialization.
+    Take(Line l, Node *id) : Node(l, NKind), binding(id) {}
+NODE_END
+
 NODE(Yield)
     Node *value;
     Yield(Line l, Node *v) : Node(l, NKind), value(v) {}
@@ -1448,6 +1457,7 @@ NODE_END
 NODE(Defer)
     BCE_WALK
     Block *body;
+    VarDef *closebinding = nullptr;  // Directly reserved by this defer.
     Defer(Line l, Block *_body) : Node(l, NKind), body(_body) {}
 NODE_END
 
@@ -1595,6 +1605,7 @@ struct SStruct {
     Line line;
     Line end;                   // As SFunction::end.
     string_view doc;            // As SFunction::doc.
+    bool filereader = false;  // The standard library file resource declaration.
     bool coroframe = false;     // Private activation storage; only the constructor produces a value.
     bool isroot = false;       // Explicit owning layout (docs/design/root_structs.md).
     vector<GenericParam> generics;
@@ -1630,6 +1641,7 @@ struct SVariant {
 };
 
 struct SEnum {
+    bool openresult = false;  // Contains the obligation returned by file::open_reader.
     string_view name;
     string_view ns;             // As SFunction::ns / qname.
     string_view qname;
@@ -1742,11 +1754,21 @@ inline Node *LocationBase(Node *n) {
 // Keep that distinction even for roots with no resizable fields.
 enum SizeClass { SC_FIXED, SC_VARIABLE, SC_RESIZABLE, SC_ROOT };
 
+inline bool IsFileReader(const TypeExpr *t) {
+    return t && t->kind == TY_STRUCT && t->struc->st->filereader;
+}
+inline bool IsOpenResult(const TypeExpr *t) {
+    return t && t->kind == TY_ENUM && t->enu->en->openresult;
+}
+inline bool IsResource(const TypeExpr *t) { return IsFileReader(t) || IsOpenResult(t); }
+
 // One checked variable: a global, local, parameter, or binding (for/match/
 // function value). Created per specialization, so generic code has concrete
-// types here. Also carries the transient flow state (assigned/narrowed) used
-// while its scope is being checked.
+// types here. Also carries the transient flow state used while its scope is checked.
 struct VarDef {
+    const Node *moved = nullptr;
+    Defer *reserved = nullptr;
+    int cleanupscope = -1;
     const Node *declaration = nullptr;  // Source declaration of a let/var binding.
     string_view name;
     TypeExpr *type = nullptr;   // Concrete (post-substitution) declared type.
@@ -2662,6 +2684,8 @@ struct Ast {
     }
     vector<Package> packages;
     vector<int> filepkg;                                // Per source, its package.
+    int filemodule = -1;       // The configured stdlib/file.goose, including when opened as the entry file.
+    bool IsFileModule(int fileidx) const { return fileidx >= 0 && fileidx == filemodule; }
     bool StdlibFile(int fileidx) const {
         if (fileidx < 0 || fileidx >= (int)filepkg.size()) return false;
         auto pkg = filepkg[fileidx];
@@ -2686,6 +2710,7 @@ struct Ast {
     vector<SFunction *> functions;
     vector<SStruct *> structs;
     vector<SEnum *> enums;
+    bool hasresources = false;
     SEnum *corostep = nullptr, *coroiteration = nullptr;
     vector<SAlias *> aliases;
     // The structs standing for the type names that name nothing

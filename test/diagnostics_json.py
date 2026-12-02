@@ -73,6 +73,13 @@ def check_diagnostics_json(exe, base):
                             jout)
             return diags, text
 
+        diags, err = both("moved.goose", "import file;\nfn done(r: own file::Reader) {\n"
+                          "    file::close(take r);\n    file::close(take r);\n}\nfn main() {}\n")
+        require(len(diags) == 1 and diags[0]["line"] == 4 and
+                "was already moved" in diags[0]["message"] and
+                {r["line"] for r in diags[0]["related"]} >= {2, 3},
+                "resource diagnostic locates the acquisition and first move", err)
+
         # A lexer error: at the caret's column, one byte wide.
         lexer = 'fn main() {\n    let s = "bad\\q";\n}\n'
         diags, err = both("lexer.goose", lexer)

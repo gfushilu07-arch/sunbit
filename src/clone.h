@@ -267,6 +267,7 @@ inline Node *ForLoop::Clone1(Ast &ast) const {
     return f;
 }
 
+inline Node *Take::Clone1(Ast &ast) const { return ast.New<Take>(line, CloneOrNull(ast, binding)); }
 inline Node *Yield::Clone1(Ast &ast) const { return ast.New<Yield>(line, value->Clone(ast)); }
 
 inline Node *Return::Clone1(Ast &ast) const {
@@ -583,6 +584,7 @@ inline void ForLoop::Children(const function<void(Node *)> &f) const {
     f(body);
 }
 
+inline void Take::Children(const function<void(Node *)> &f) const { f(binding); }
 inline void Yield::Children(const function<void(Node *)> &f) const { f(value); }
 inline void Return::Children(const function<void(Node *)> &f) const {
     for (auto v : vals) f(v);

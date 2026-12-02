@@ -94,7 +94,7 @@ function binaryExpressions(operand) {
 module.exports = grammar({
   name: 'goose',
 
-  word: $ => $.identifier,
+  word: $ => $._word,
 
   extras: $ => [/\s/, /﻿/, $.line_comment, $.block_comment],
 
@@ -311,6 +311,7 @@ module.exports = grammar({
     _postfix_type: $ => choice(
       $.primitive_type,
       $.named_type,
+      $.owned_type,
       $.function_type,
       $.parenthesized_type,
       $.array_type,
@@ -328,6 +329,9 @@ module.exports = grammar({
       field('name', $._qualified_name),
       optional(field('arguments', $.type_arguments)),
     )),
+
+    // At "own::T" the namespace is named own, as in the compiler.
+    owned_type: $ => prec(-1, seq('own', field('resource', $.named_type))),
 
     type_arguments: $ => seq('<', commaSep1($._type), '>'),
 
@@ -560,6 +564,7 @@ module.exports = grammar({
     _value_expression: $ => choice(
       $.binary_expression,
       $.unary_expression,
+      $.take_expression,
       $._postfix_expression,
     ),
 
@@ -597,6 +602,8 @@ module.exports = grammar({
       field('operator', choice('-', '!', '~', '&')),
       field('operand', $._value_expression),
     )),
+
+    take_expression: $ => seq('take', field('binding', $.identifier)),
 
     // `as!` converts unchecked.
     cast_expression: $ => prec(PREC.POSTFIX, seq(
@@ -836,7 +843,8 @@ module.exports = grammar({
 
     // --- Terminals ---
 
-    identifier: _ => /[A-Za-z_][A-Za-z0-9_]*/,
+    identifier: $ => choice($._word, 'take', 'own'),
+    _word: _ => /[A-Za-z_][A-Za-z0-9_]*/,
 
     int_literal: _ => token(choice(
       /[0-9]+(_[0-9]+)*/,

@@ -1,0 +1,26 @@
+// File resources. The compiler recognizes these declarations by their standard
+// library identity. The native token only crosses the module's private bridge.
+namespace file;
+
+struct Reader { token: u64 }
+enum OpenResult { Opened { value: own Reader }, OpenError { code: i64 } }
+
+extern fn native_open(path: const u8[:], error: i64&) -> u64 = "gs_file_reader_open";
+extern fn native_read(token: u64, max: i64, out: u8[>..]&) -> i64 = "gs_file_reader_read";
+extern fn native_close(token: u64) -> i64 = "gs_file_reader_close";
+
+// Opens a binary file for reading. Match the result to receive the reader or the host error code.
+fn open_reader(path: const u8[:]) -> OpenResult {
+    var error: i64 = 0;
+    let token = native_open(path, error);
+    if token == 0 { return OpenResult.OpenError { code: error }; }
+    return OpenResult.Opened { value: Reader { token: token } };
+}
+
+// Appends at most max bytes. Returns the count, zero at EOF, or -1 on failure.
+fn read_into(reader: const own Reader&, out: u8[>..]&, max: i64 = 65536) -> i64 {
+    return native_read(reader.token, max, out);
+}
+
+// Consumes the reader even if closing fails. Returns zero on success or a host error code.
+fn close(reader: own Reader) -> i64 { return native_close(reader.token); }

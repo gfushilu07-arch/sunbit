@@ -255,6 +255,9 @@ struct TypeCheck {
         bool assigned = false;
         bool maybeassigned = false;
         TypeExpr *narrowed = nullptr;
+        const Node *moved = nullptr;
+        Defer *reserved = nullptr;
+        int cleanupscope = -1;
         bool operator==(const VarFlow &) const = default;
     };
     struct FlowEntry {
@@ -2491,6 +2494,13 @@ struct TypeCheck {
     bool InDeferBody();
     void NoteDeferMention(VarDef *v);
     void CheckDefers();
+    Take *deferredtake = nullptr;
+    bool FileFunction(SFunction *sf, string_view name = {}) const {
+        return sf && sf->ns == "file" && ast.IsFileModule(sf->line.fileidx) &&
+               (name.empty() || sf->name == name);
+    }
+    void ResourceExit(int scope, int base, bool apply);
+    void CheckResourceUses();
     void CheckVarDecl(VarDecl *vd, bool global);
     void CheckBindingRoot(VarDef *d, const Val &v, Node *at);
     void CheckCycleInit(VarDef *d, int fi, int calls);
@@ -3210,6 +3220,7 @@ struct TypeCheck {
         CheckRoot([&] { ReportRedundantCasts(); });
         CheckRoot([&] { ReportUnsentQueues(); });
         CheckRoot([&] { CheckDefers(); });
+        if (ast.hasresources) CheckResourceUses();
         if (ast.exemplars) CheckExemplars();
     }
 

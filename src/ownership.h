@@ -1,0 +1,109 @@
+// Validate resource use sites after overload selection and argument adjustment.
+// The ordinary flow checker owns moves, reservations, joins and scope exits.
+#pragma once
+
+namespace goose {
+
+inline void TypeCheck::CheckResourceUses() {
+    enum Use { Ordinary, Consume, Borrow, Destination };
+    vector<VarDef *> borrowed;
+    const Node *pending = nullptr;
+    function<void(Node *, Use)> visit = [&](Node *n, Use use) {
+        if (!n || Is<FunVal>(n) || Is<FnDecl>(n)) return;
+        if (pending && (Is<Return>(n) || Is<Break>(n) || Is<Continue>(n)))
+            Error(n, "evaluate the control-flow argument before transferring the resource",
+                  {{LocOf(pending), "ownership would be in transit here"}});
+        auto t = n->exprtype;
+        if (auto take = Is<Take>(n)) {
+            if (use != Consume) Error(n, "a resource move needs a consuming destination");
+            if (find(borrowed.begin(), borrowed.end(), take->source) != borrowed.end())
+                Error(n, "cannot move a reader while the same call borrows it");
+            return;
+        }
+        if (auto id = Is<Ident>(n); id && id->vdef && IsResource(id->vdef->type)) {
+            if (use != Borrow && use != Destination)
+                Error(id, cat("use take ", id->name, " to transfer ownership"));
+            return;
+        }
+        if (IsResource(t) && use != Consume && use != Destination)
+            Error(n, "an owned result must be consumed");
+        if (auto c = Is<Call>(n)) {
+            if (pending && c->spec && !c->spec->needs.empty())
+                Error(c, "evaluate this possibly nonlocal call before transferring the resource",
+                      {{LocOf(pending), "ownership would be in transit here"}});
+            if (IsResource(t) && (!c->spec || c->builtin >= 0))
+                Error(c, "this operation cannot produce an owned resource");
+            auto an = c->ArgNodes();
+            const bool read = c->spec && FileFunction(c->spec->sf, "read_into");
+            auto outerpending = pending;
+            Saved<const Node *> arguments(pending, outerpending);
+            for (size_t i = 0; i < an.size(); ++i) {
+                auto pt = c->spec && i < c->spec->argtypes.size() ? c->spec->argtypes[i] : nullptr;
+                auto arg = an[i];
+                if (i == 0 && read) {
+                    if (auto ref = Is<Unary>(arg); ref && ref->synth) arg = ref->child;
+                    auto id = Is<Ident>(arg);
+                    if (!id) Error(arg, "a file read requires a short borrow of its binding");
+                    visit(arg, Borrow);
+                    borrowed.push_back(id->vdef);
+                } else visit(arg, IsResource(pt) ? Consume : Ordinary);
+                if (IsResource(pt)) pending = arg;
+            }
+            pending = outerpending;   // The call now owns its evaluated arguments.
+            if (c->fvbody) visit(c->fvbody, use);
+            if (c->defaultinit) visit(c->defaultinit, use);
+            if (read) borrowed.pop_back();
+            return;
+        }
+        if (auto vd = Is<VarDecl>(n)) {
+            for (size_t i = 0; i < vd->inits.size(); ++i)
+                visit(vd->inits[i], i < vd->defs.size() && IsResource(vd->defs[i]->type) ? Consume : Ordinary);
+            return;
+        }
+        if (auto a = Is<Assign>(n)) {
+            visit(a->lval, Destination);
+            visit(a->rhs, IsResource(a->lval->exprtype) ? Consume : Ordinary);
+            return;
+        }
+        if (auto r = Is<Return>(n)) {
+            for (auto v : r->vals) visit(v, Consume);
+            return;
+        }
+        if (auto b = Is<Block>(n)) {
+            for (auto s : b->stmts) visit(s, Ordinary);
+            visit(b->tail, use);
+            return;
+        }
+        if (auto branch = Is<IfExpr>(n)) {
+            visit(branch->cond, Ordinary);
+            visit(branch->thenb, use);
+            visit(branch->elseb, use);
+            return;
+        }
+        if (auto m = Is<MatchExpr>(n)) {
+            visit(m->scrutinee, IsOpenResult(m->scrutinee->exprtype) ? Consume : Ordinary);
+            for (auto &arm : m->arms) visit(arm.body, use);
+            return;
+        }
+        if (IsResource(t))
+            Error(n, "a resource must come from its constructor or an explicit transfer");
+        n->Children([&](Node *child) { visit(child, Ordinary); });
+    };
+    for (auto g : ast.globals) {
+        if (g->defs.empty() || failedglobals.count(g->defs.front())) continue;
+        borrowed.clear();
+        CheckItem([&] { visit(g, Ordinary); });
+    }
+    for (auto sp : ast.fnspecs) {
+        if (sp->failed || !sp->body || FileFunction(sp->sf) || sp->sf->isextern) continue;
+        borrowed.clear();
+        CheckItem([&] {
+            if (sp->rets.size() > 1 && any_of(sp->rets.begin(), sp->rets.end(), IsResource))
+                Error(sp->sf->line, "a resource must be the only function result");
+            if (sp->sf->isthread && any_of(sp->argtypes.begin(), sp->argtypes.end(), IsResource))
+                Error(sp->sf->line, "a resource cannot cross a thread boundary");
+            visit(sp->body, sp->rets.size() == 1 && IsResource(sp->rets[0]) ? Consume : Ordinary);
+        });
+    }
+}
+} // namespace goose

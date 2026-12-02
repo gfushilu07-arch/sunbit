@@ -87,6 +87,15 @@ inline Val Ident::Check(TypeCheck &tc, TypeExpr *) {
         vdef = vd;
         if (tc.deferbodies) tc.NoteDeferMention(vd);
         tc.RequireAssigned(vd, this);
+        if (IsResource(vd->type)) {
+            const auto &frame = tc.frames.back();
+            if (vd->ownerspec != frame.spec || vd->depth <= frame.scopebase)
+                tc.Error(this, "an owned resource cannot be captured");
+            if (tc.reachable && vd->moved)
+                tc.Error(this, cat("resource ", name, " was already moved"),
+                         {{LocOf(vd->moved), cat("previous move at ", tc.Where(vd->moved->line))},
+                          {LocOf(vd->line), cat("resource acquired at ", tc.Where(vd->line))}});
+        }
         Val v;
         auto t = vd->narrowed ? vd->narrowed : vd->type;
         v.type = tc.LoadType(t);
@@ -310,6 +319,8 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
     variant = nullptr;
     if (!implicit) tc.ConstNamesIn(type);
     auto t = tc.Subst(type);
+    if ((IsResource(t) || (t->kind == TY_VARIANT && IsOpenResult(t->var->adt))) &&
+        !tc.ast.IsFileModule(line.fileidx)) tc.Error(this, "file resources can only be constructed by file::open_reader");
     if (IsCoroutineFrame(t) && (tc.frames.empty() || !tc.frames.back().sf || !tc.frames.back().sf->corosource))
         tc.Error(this, "a coroutine frame must be created by calling its coroutine");
     if (t->kind == TY_VARIANT) {
@@ -639,6 +650,22 @@ inline Val LoopExpr::Check(TypeCheck &tc, TypeExpr *expected) {
 inline Val ForLoop::Check(TypeCheck &tc, TypeExpr *) {
     tc.CheckFor(this);
     return tc.VoidVal();
+}
+
+inline Val Take::Check(TypeCheck &tc, TypeExpr *) {
+    auto value = tc.CheckV(binding, nullptr);
+    binding->exprtype = value.type;
+    auto id = Is<Ident>(binding);
+    auto v = source = id ? id->vdef : nullptr;
+    if (!v || !IsResource(value.type)) tc.Error(this, "take requires an owned resource binding");
+    if (tc.reachable && v->reserved)
+        tc.Error(this, cat(v->name, " is reserved for closing"), {{LocOf(v->reserved), "cleanup registered here"}});
+    if (tc.InDeferBody() && this != tc.deferredtake)
+        tc.Error(this, "a deferred resource move must directly close the resource");
+    if (tc.reachable) v->moved = this;
+    Val result;
+    result.type = value.type;
+    return result;
 }
 
 inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {

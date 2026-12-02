@@ -2981,9 +2981,11 @@ def main():
         r.show_task(native_cache)
 
     def runtime_io():
-        from runtime_io import check_runtime_io
+        from runtime_io import check_reader_closes, check_runtime_io
         try:
             check_runtime_io(exe, gendir, jit=jit)
+            check_reader_closes(exe, gendir, cc, extra)
+            r.ok("file reader: each acquired handle closed once at -O0 and -O2")
             r.ok("runtime io: stdin's bytes as they came, read_line into a builder holding a "
                  "carriage return, a NUL byte and a 70,000-byte line, write_file_atomic "
                  "keeping a file's permissions")

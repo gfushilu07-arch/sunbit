@@ -367,3 +367,75 @@ fn caller() -> i64 { return yield(7); }
             (identifier)
             (argument_list
               (int_literal))))))))
+
+========================================
+Ownership types and moves keep ordinary calls and namespace names
+========================================
+
+fn pass(r: own file::Reader) -> own file::Reader { return take r; }
+fn take(n: i64) -> i64 { return n; }
+fn own() -> i64 { return take(3); }
+fn named(r: own::Reader) { take<i64>(4); }
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (owned_type
+          (named_type
+            (scoped_identifier
+              (identifier)
+              (identifier))))))
+    (owned_type
+      (named_type
+        (scoped_identifier
+          (identifier)
+          (identifier))))
+    (block
+      (expression_statement
+        (return_expression
+          (take_expression
+            (identifier))))))
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (primitive_type)
+    (block
+      (expression_statement
+        (return_expression
+          (identifier)))))
+  (function_declaration
+    (identifier)
+    (parameters)
+    (primitive_type)
+    (block
+      (expression_statement
+        (return_expression
+          (call_expression
+            (identifier)
+            (argument_list
+              (int_literal)))))))
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (named_type
+          (scoped_identifier
+            (identifier)
+            (identifier)))))
+    (block
+      (expression_statement
+        (call_expression
+          (identifier)
+          (type_arguments
+            (primitive_type))
+          (argument_list
+            (int_literal)))))))
