@@ -30,8 +30,6 @@ fn open(data: const u8[:], width: i64) -> Index, bool {
     let index = Index { fanout, data[names_at..crc_at], data[offsets_at..wide_at], data[wide_at..trailer], width };
 
     // Verify the search order, bucket counts and wide-offset references once per file.
-    var seen: bool[>..] = [];
-    seen.resize(slots, false);
     var wide_count = 0;
     var row = 0;
     for bucket in 256 {
@@ -44,8 +42,8 @@ fn open(data: const u8[:], width: i64) -> Index, bool {
             let offset = binary::u32be(index.offsets, row * 4);
             if offset >= 0x80000000 {
                 let slot = (offset & 0x7fffffff) as i64;
-                if slot >= slots || seen[slot] { return empty, false; }
-                seen[slot] = true;
+                // Git writes one wide entry per reference, in object-name order.
+                if slot != wide_count || slot >= slots { return empty, false; }
                 wide_count += 1;
             }
             row += 1;

@@ -71,6 +71,14 @@ def exercises(root, env, programs, indexes):
     raw = idx.read_bytes()
     first = 8 + 256 * 4
     invalid.append(raw[:first] + raw[first + 20:first + 40] + raw[first:first + 20] + raw[first + 40:])
+    # Two names in the same bucket. Wide references must enumerate their
+    # slots in name order, even when all slots are in range and accounted for.
+    pair = header + struct.pack(">256I", *([2] * 256)) + bytes(39) + b"\x01" + bytes(8)
+    trailer = struct.pack(">QQ", 0x8000000000000000, 0xffffffffffffffff) + bytes(40)
+    sample.write_bytes(pair + struct.pack(">II", 0x80000000, 0x80000001) + trailer)
+    expect([sample, "0" * 40, "0" * 39 + "1"], 0, b"9223372036854775808\n18446744073709551615\n")
+    for a, b in ((1, 0), (0, 0)):
+        invalid.append(pair + struct.pack(">II", 0x80000000 | a, 0x80000000 | b) + trailer)
     for content in invalid:
         sample.write_bytes(content)
         expect([sample, "0" * 40], 2, b"", b"packidx: invalid v2 pack index for this object ID width\n")
@@ -85,8 +93,8 @@ def check(exe, tmp):
     src = APP / "main.goose"
     run([exe, "check", "--offline", src], cwd=root, env=env)
 
-    # Publish the exact source package to a temporary local Git origin. The
-    # project copy changes only its dependency declaration to the full commit.
+    # Publish the unmodified reader plus a test-only module that identifies
+    # each revision at runtime. The project pins the full commit.
     origin = root / "package source"
     shutil.copytree(APP / "packindex", origin)
 
@@ -95,7 +103,9 @@ def check(exe, tmp):
                     *args], cwd=origin, env=env).stdout.decode().strip()
 
     git("init", "-q", "--object-format=sha1")
-    git("add", "packindex.goose")
+    marker = origin / "revision.goose"
+    marker.write_text("namespace packindex;\nfn revision() -> i64 { 1 }\n", encoding="utf-8")
+    git("add", "packindex.goose", "revision.goose")
     git("commit", "-qm", "Pack index reader")
     rev = git("rev-parse", "HEAD")
     uri = origin.as_uri()
@@ -108,11 +118,11 @@ def check(exe, tmp):
     assert b"is not fetched" in cold.stderr, cold.stderr
     run([exe, "fetch", pinned], cwd=root, env=env)
 
-    # Upgrade the test package by adding a source module. Fetching the first
+    # Upgrade the test package's revision module. Fetching the first
     # revision must not satisfy an offline request for the second revision.
-    (origin / "revision.goose").write_text("namespace packindex;\nfn revision() -> i64 { 2 }\n", encoding="utf-8")
+    marker.write_text("namespace packindex;\nfn revision() -> i64 { 2 }\n", encoding="utf-8")
     git("add", "revision.goose")
-    git("commit", "-qm", "Add a revision module")
+    git("commit", "-qm", "Update the revision module")
     rev2 = git("rev-parse", "HEAD")
     upgraded = root / "upgraded.goose"
     upgraded.write_text(source.replace(local_import, f'import packindex from "{uri}@{rev2}";\n'
@@ -135,11 +145,16 @@ def check(exe, tmp):
     p = run([logq, "--level", "error", "--count"], cwd=root, env=env, data=b'{"level":"error"}\n')
     assert p.stdout == b"1\n" and not p.stderr, p
 
-    # A transitive module requiring another ref should identify both revisions.
-    (root / "consumer.goose").write_text(f'import packindex from "{uri}@{rev2}";\n', encoding="utf-8")
-    pinned.write_text(pinned.read_text(encoding="utf-8") + "\nimport consumer;\n", encoding="utf-8")
-    conflict = run([exe, "check", "--offline", pinned], cwd=root, env=env)
-    assert rev2.encode() in conflict.stderr and f"declares at {rev}".encode() in conflict.stderr, conflict.stderr
+    # A transitive request for a different ref must warn and run the root's
+    # chosen revision in either direction, with the origin still unavailable.
+    for chosen, other, expected in ((rev, rev2, b"1\n"), (rev2, rev, b"2\n")):
+        (root / "consumer.goose").write_text(f'import packindex from "{uri}@{other}";\n', encoding="utf-8")
+        probe = root / "probe.goose"
+        probe.write_text(f'import packindex from "{uri}@{chosen}";\nimport packindex.revision;\n'
+                         'import consumer;\nfn main() { print(packindex::revision()); }\n', encoding="utf-8")
+        conflict = run([exe, "run", "--offline", probe], cwd=root, env=env)
+        assert conflict.stdout == expected, conflict
+        assert other.encode() in conflict.stderr and f"declares at {chosen}".encode() in conflict.stderr, conflict
 
 
 if __name__ == "__main__":
