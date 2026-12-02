@@ -72,7 +72,7 @@ async coro fn block_sizes() yields i64 -> i64 {
     match take opened {
         OpenError code => task::fail(code),
         Opened r => {
-            defer close(take r);
+            defer file::close(take r);
             var offset: i64 = 0;
             loop {
                 let part = await io::read_at(r, offset, 4096);

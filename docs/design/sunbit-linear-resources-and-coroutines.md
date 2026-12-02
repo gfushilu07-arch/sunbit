@@ -15,9 +15,13 @@
 
 ## 1. own 的首个契约
 
-建议选取**打开的只读文件**作为首个真实资源。`logq` 的文件路径按 65,536 字节分块调用带偏移的 `read_file`，运行时每次调用都会打开文件、定位并在读完后关闭，包括最后一次探测 EOF。复用一个句柄可以省下这些操作，但对实际耗时的影响仍待测量。可以用同一输入比较现状、限定回调作用域的 `with_reader`、可从函数返回的 owner，判断哪种接口解决了实际问题。[logq 文件读取循环](../../examples/logq/input.goose) · [运行时分段读取](../../src/runtime/runtime_os.h)
+建议选取**打开的只读文件**作为首个真实资源。`logq` 的文件路径按 65,536 字节分块调用带偏移的 `read_file`，运行时每次调用都会打开文件、定位并在读完后关闭，包括最后一次探测 EOF。R0 已比较这条路径与限定回调作用域的 reader，实测见文末。可从函数返回并在暂停时持有的 owner 留给 R1 和 C2 验证。[logq 文件读取循环](../../examples/logq/input.goose) · [运行时分段读取](../../src/runtime/runtime_os.h)
 
 **能力边界。** `own Reader` 是不透明的固定大小名义句柄，创建权、借用操作和消费操作由工具链已知的标准库接口声明，后端私有实现可调用宿主文件 API。普通用户代码可以接收、移动、返回和显式关闭它。首版不允许从整数、引用、字节或公开构造器制造 owner；禁止普通复制、比较其表示、按位序列化、穿越外部 C ABI、跨线程、闭包捕获、放入普通字段或容器。普通数据和普通引用继续走现有类型规则。
+
+**类型与名字。** 拟议文件模块的公开全名为 `own file::Reader`。下文的 `Reader`、`open_reader`、`read_into` 和 `close` 按文件模块内的写法展示。外部代码可写 `file::open_reader(path)` 与 `defer file::close(take r)`。异步的 `io::open_reader` 也交付同一文件资源类型。现有 `binary::Reader` 和 `json::Reader` 是借用内存的解析器，它们不持有文件。检查器按解析后的标准库声明身份识别资源和关闭操作，类型别名保留该身份，用户自己声明同名类型或同名函数无法获得创建或消费权限。[二进制解析器](../../stdlib/binary.goose) · [JSON 解析器](../../stdlib/json.goose)
+
+`own` 只在类型位置接类型名时作限定词，`take r` 消费当前作用域中解析到的资源绑定。`take(x)`、`take<T>()` 和 `own()` 仍按普通函数调用解析。验收时要同时运行旧的普通函数、新资源与局部同名函数，检查普通 `defer close(...)` 不会因拼写相同而被计为消费。[既有 take 调用](../../test/lifetimes/slice_ref_slots.goose) · [既有泛型 take](../../test/threads/queue_unsent_warning.goose) · [既有 own 函数](../../test/lifetimes/construct_grow_ok.goose)
 
 以下为拟议语法。沿用 Sunbit 调用引用形参时传变量的写法。`match take` 消费一个不透明的打开结果，成功分支直接绑定 owner，失败分支只绑定错误码。这是一种受限的结果类型，避免为打开失败引入空句柄或通用的字段移出。
 
