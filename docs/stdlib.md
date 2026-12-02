@@ -1154,6 +1154,7 @@ fn delete_dir(path: const u8[:]) -> bool                   // an empty one
 fn list_dir(path: const u8[:], out: u8[>..]&) -> bool      // appends each name and '\n', sorted
 fn read_line(out: u8[>..]&) -> bool                  // stdin, newline stripped; false at end
 fn read_line_status(out: u8[>..]&) -> i64            // 1 line, 0 clean EOF, -1 read error
+fn read_line_status(out: u8[>..]&, max: i64) -> i64  // also returns -2 for an overlong line
 fn read_stdin(out: u8[>..]&)                         // everything until end of input
 fn read_stdin(out: u8[>..]&, max: i64) -> bool       // up to max bytes; false at end
 fn write_stdout(s: const u8[:])   fn write_stderr(s: const u8[:])   fn flush_stdout()
@@ -1221,7 +1222,16 @@ unchanged, on Windows too, where the C library's text mode would turn each
 line's newline, along with the newline. `read_line_status` uses the same line
 format, including a final line without a newline. On clean EOF or a read
 error it preserves the builder's length and previous contents. An incomplete
-line is discarded on error. `read_stdin(out, max)` appends up to `max`
+line is discarded on error.
+
+`read_line_status(out, max)` limits the new payload to `max` bytes. Existing
+builder contents and the LF or CRLF terminator are excluded from that count.
+A final CR at EOF counts as data. Negative limits act like zero, which
+accepts empty lines. If a line exceeds the limit, the reader consumes it
+through LF or EOF, restores the builder, and returns `-2`. The next call
+starts at the next line. An I/O error while discarding returns `-1`.
+
+`read_stdin(out, max)` appends up to `max`
 bytes and waits until it has them or input ends, so a large pipe
 can be read in pieces. It returns false, having appended nothing, when no
 bytes were left or `max` is 0 or less. Interactive input in lines stays with

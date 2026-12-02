@@ -6,6 +6,7 @@ import shutil
 import struct
 import subprocess
 from tempfile import TemporaryDirectory
+from threading import Timer
 
 from release_target import RELEASE_TARGETS, check_release_target
 
@@ -40,17 +41,45 @@ def make_index(root, algorithm, env):
 
 
 def exercises(root, env, programs, indexes):
-    def expect(args, code, output, error=b""):
+    def expect(args, code, output, error=b"", *, data=b""):
         for command in programs:
-            p = run([*command, *args], cwd=root, env=env, code=code)
+            p = run([*command, *args], cwd=root, env=env, code=code, data=data)
             assert p.stdout == output and p.stderr == error, (command, args, p.stdout, p.stderr)
 
     for idx, entries in indexes:
         ids = list(reversed(entries))
         expect([idx, *(oid.upper() for oid in ids)], 0, b"".join(entries[oid] + b"\n" for oid in ids))
         expect([idx, "0" * len(ids[0]), ids[0]], 1, b"-\n" + entries[ids[0]] + b"\n")
+        batch = [idx, "--stdin", "sha1" if len(ids[0]) == 40 else "sha256"]
+        oid = ids[0].upper().encode()
+        hit = entries[ids[0]] + b"\n"
+        expect(batch, 0, b"")
+        expect(batch, 0, hit * 2, data=oid + b"\r\n" + oid)
+        expect(batch, 1, b"-\n" + hit, data=b"0" * len(oid) + b"\n" + oid)
+        expect(batch, 2, hit, b"packidx: stdin:2: wrong object ID length\n", data=oid + b"\n\n")
+        expect(batch, 2, b"", b"packidx: stdin:1: wrong object ID length\n", data=oid + b"x" * 100000 + b"\n")
+        expect(batch, 2, b"", b"packidx: stdin:1: invalid hexadecimal object ID\n", data=b"z" * len(oid))
     idx, entries = indexes[0]
     oid = next(iter(entries))
+    # A client can submit the next query after receiving the first answer,
+    # with stdin still open. Bound the wait if a future reader waits for EOF.
+    for command in programs:
+        with subprocess.Popen([*command, idx, "--stdin", "sha1"], cwd=root, env=env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            timeout = Timer(60, proc.kill)
+            timeout.start()
+            try:
+                proc.stdin.write(oid.encode() + b"\n")
+                proc.stdin.flush()
+                assert proc.stdout.readline() == entries[oid] + b"\n"
+                out, err = proc.communicate(b"0" * 40 + b"\n")
+                assert (proc.returncode, out, err) == (1, b"-\n", b""), (command, proc.returncode, out, err)
+            finally:
+                timeout.cancel()
+    usage = b"usage: packidx INDEX OBJECT_ID [OBJECT_ID ...]\n       packidx INDEX --stdin sha1|sha256\n"
+    for args in ([idx, "--stdin"], [idx, "--stdin", "sha512"], [idx, "--stdin", "sha1", oid]):
+        expect(args, 2, b"", usage)
+    expect([idx, "--stdin", "sha256"], 2, b"", b"packidx: invalid v2 pack index for this object ID width\n")
     expect([idx, oid, "z" * 40], 2, b"", b"packidx: invalid hexadecimal object ID\n")
     expect([idx, oid, "0" * 64], 2, b"", b"packidx: object IDs must have the same length\n")
     expect(["absent.idx", oid], 2, b"", b"packidx: cannot read absent.idx\n")

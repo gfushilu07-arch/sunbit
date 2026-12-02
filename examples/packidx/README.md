@@ -16,6 +16,13 @@ EOF
 printf 'Git: %s\n' "$expected"
 ```
 
+批量输入使用 `packidx INDEX --stdin sha1` 或 `packidx INDEX --stdin sha256`。每行一个完整对象名。程序验证一次索引，每读完一行就输出并刷新该行结果，管道保持打开时也能读到回复。LF、CRLF 和没有终止换行的末行均可使用。空输入会校验索引并返回 0。空行、长度错误或非十六进制字符会报告行号并返回 2，已写出的结果保留。未命中的行输出 `-` 并继续，正常读完后返回 1。
+
+```sh
+format=$(git -C "$repo" rev-parse --show-object-format)
+git -C "$repo" show-index < "$idx" | awk '{print $2}' | ./rebuilt-packidx "$idx" --stdin "$format"
+```
+
 全部命中返回 0。某个对象未命中时，该行输出 `-`，其余对象照常查询，最终返回 1。参数、索引或 I/O 错误返回 2，原因写入 stderr。程序把索引读入内存，先检查文件头、表长、对象名顺序、分桶计数和 64 位偏移表引用，再对每个对象做二分查找。它读取索引记录的偏移。需要核验索引尾部摘要和对应包内容时可运行 `git verify-pack`。[Git 索引格式](https://git-scm.com/docs/gitformat-pack) · [Git 完整性校验](https://git-scm.com/docs/git-verify-pack)
 
 命令行入口在 `main.goose`。源码包 `packindex/packindex.goose` 的 `open` 验证结构并返回借用原始字节的视图，`find_offset` 接受已验证的视图和二进制对象名。仓库内的路径依赖随 Sunbit 提交一起固定。包单独存入 Git 时，可将入口中的 `"./packindex"` 替换为带完整提交号的 Git URL，先执行 `bit fetch main.goose`，之后可用 `bit build --offline main.goose` 重建。[源码包约定](../../docs/packages.md)

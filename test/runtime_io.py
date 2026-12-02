@@ -37,6 +37,11 @@ fn main() {
         got.append("x");
         print(read_line_status(got));
         print(read_line_status(got));
+    } else if argv[1] == "bounded" {
+        let max, _ = parse_int(argv[2]);
+        got.append("x");
+        print(read_line_status(got, max));
+        print(read_line_status(got, max));
     } else if argv[1] == "pieces" {
         let max, _ = parse_int(argv[2]);
         while read_stdin(got, max) { print(got.len); }
@@ -73,6 +78,13 @@ def check_runtime_io(exe, base, *, jit):
         cases = [("status", b"", [0, 0, 1, 120]),
                  ("status", b"z", [1, 0, 2, 120, 122]),
                  ("status", b"\r\n", [1, 0, 1, 120]),
+                 ("bounded 0", b"\r\n\n", [1, 1, 1, 120]),
+                 ("bounded -1", b"z\n", [-2, 0, 1, 120]),
+                 ("bounded 3", b"a\0b\r\n\r", [1, 1, 5, 120, 97, 0, 98, 13]),
+                 ("bounded 3", b"xy\r\r\nxyz", [1, 1, 7, 120, 120, 121, 13, 120, 121, 122]),
+                 ("bounded 3", b"xyz\r", [-2, 0, 1, 120]),
+                 ("bounded 3", b"ok\n" + b"z" * 1000000, [1, -2, 3, 120, 111, 107]),
+                 ("bounded 3", b"z" * 1000000 + b"\r\nok", [-2, 1, 3, 120, 111, 107]),
                  ("all", b"a\r\nb\x1ac", [6, 97, 13, 10, 98, 26, 99]),
                  ("lines", b"\nab\r\n", [6, 120, 13, 124, 97, 98, 124]),
                  ("lines", b"ab\r", [6, 120, 13, 97, 98, 13, 124]),
@@ -96,17 +108,18 @@ def check_runtime_io(exe, base, *, jit):
         if tc.IS_WINDOWS:
             return
         for how, argv in runners:
-            rd, wr = os.pipe()
-            try:
-                os.set_blocking(rd, False)
-                os.write(wr, b"partial")
-                r = subprocess.run([*argv, "status"], cwd=root, env=env, stdin=rd,
-                                   capture_output=True, timeout=300)
-                if r.returncode or tc.decode(r.stdout) != "-1\n-1\n1\n120\n" or r.stderr:
-                    raise RuntimeError(f"runtime io: {how} failed to preserve the builder on read error: {r}")
-            finally:
-                os.close(rd)
-                os.close(wr)
+            for flags in (["status"], ["bounded", "3"]):
+                rd, wr = os.pipe()
+                try:
+                    os.set_blocking(rd, False)
+                    os.write(wr, b"partial")
+                    r = subprocess.run([*argv, *flags], cwd=root, env=env, stdin=rd,
+                                       capture_output=True, timeout=300)
+                    if r.returncode or tc.decode(r.stdout) != "-1\n-1\n1\n120\n" or r.stderr:
+                        raise RuntimeError(f"runtime io: {how} failed to preserve the builder on read error: {r}")
+                finally:
+                    os.close(rd)
+                    os.close(wr)
         for mode in (0o600, 0o755):
             target = root / f"kept_{mode:o}.txt"
             target.write_text("old")

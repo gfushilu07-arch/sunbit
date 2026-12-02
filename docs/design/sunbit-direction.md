@@ -85,6 +85,25 @@ macOS arm64 上，原生程序查询本仓库索引中的 20,626 个对象，逐
 
 本地 macOS arm64 的四模块 Release 构建清空了编译时标准库和 TinyCC 路径。移走构建目录后，从解包目录运行 CLI 隔离检查、两个应用的 JIT 与原生测试，以及 62 项样例检查，全部通过。两个线程样例按既有 TinyCC 限制仅运行原生路径。反向验证升级时，将 M3 提交 `998593e0` 的两个工程及其原始测试交给新工具链，两者均通过。发行脚本的失败重试测试覆盖第二个应用编译失败和最后一个可执行文件替换失败，确认原有产物可继续使用。[重试测试](../../test/release_retries.py) · [应用归档验收](../../test/packidx_cli.py)
 
+### M4 · 管道查询与内存边界
+
+在参数模式下，一次提交多少个对象名受操作系统的命令行长度限制。Git 2.52.0 的 `cat-file --batch-check` 从标准输入接收对象并逐个应答。`packidx INDEX --stdin sha1|sha256` 采用同样的输入方式。Git v2 索引没有哈希算法字段，显式指定算法使空输入也能先核验文件结构。索引只读取和校验一次，随后逐行查询。参数模式仍会先验证全部对象名，管道模式则保留坏行之前已经输出的结果。[Git 批量接口](https://github.com/git/git/blob/v2.52.0/Documentation/git-cat-file.adoc) · [Git 索引格式](https://github.com/git/git/blob/v2.52.0/Documentation/gitformat-pack.adoc)
+
+合法的对象名只有 40 或 64 字节。原有 `read_line_status` 会先把整行追加到缓冲区，应用才能检查长度。Go 1.25 的 `bufio.Reader.ReadLine` 处理了 CRLF 恰好跨越缓冲区的情况，Rust 1.90 的 `BufRead::skip_until` 可在丢弃输入时推进至分隔符。Sunbit 在已有的标准输入锁与 C 标准库上实现有上限的重载，超过上限后继续读到行尾，返回独立的状态码。复用公开 API 的应用无需引入包依赖。[Go 行读取实现](https://github.com/golang/go/blob/go1.25.0/src/bufio/bufio.go) · [Rust 缓冲读取](https://github.com/rust-lang/rust/blob/1.90.0/library/std/src/io/mod.rs) · [Sunbit API 契约](../stdlib.md)
+
+在 Apple M1、macOS arm64 上，用 Apple Clang 21.0.0 和 `bit build -O2` 构建原生程序。在 578,600 字节的 SHA-1 索引上，全部 20,626 个对象的结果与 Git 2.52.0 一致。另固定同一个索引和第一个对象名，分别输入 1 万和 100 万行，将 stdout 写入文件并核对全部输出。每种规模预热一次，再用项目的 `run_measured` 启动三个独立进程。峰值 RSS 的中位数均为 **2,473,984 字节**。这组数据衡量固定索引上查询数量的影响，索引本身仍整份驻留内存。复验可按示例指南选定 `idx` 和 `oid`，用下列命令测量。[应用指南](../../examples/packidx/README.md) · [进程测量实现](../../scripts/toolchain.py)
+
+```sh
+for count in 10000 1000000; do
+    awk -v n="$count" -v id="$oid" 'BEGIN { for (i=0; i<n; i++) print id }' > queries.txt
+    ./rebuilt-packidx "$idx" --stdin sha1 < queries.txt > /dev/null
+    for trial in 1 2 3; do
+        /usr/bin/time -l ./rebuilt-packidx "$idx" --stdin sha1 < queries.txt > offsets.txt
+        awk -v n="$count" -v offset="$expected" '$0 != offset { bad=1 } END { exit (bad || NR != n) }' offsets.txt || exit 1
+    done
+done
+```
+
 ## 本轮请评审的三个决定
 
 | 决定 | 建议 | 影响 |

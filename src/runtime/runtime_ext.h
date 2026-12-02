@@ -345,6 +345,7 @@ GS_API void gs_os_flush_stdout(void);
 GS_API uint8_t gs_os_flush_stdout_checked(void);
 GS_API uint8_t gs_os_read_line(gs_rref out);
 GS_API int64_t gs_os_read_line_status(gs_rref out);
+GS_API int64_t gs_os_read_line_status_max(gs_rref out, int64_t max);
 GS_API void gs_os_read_stdin(gs_rref out);
 GS_API uint8_t gs_os_read_stdin_max(gs_rref out, int64_t max);
 GS_API int64_t gs_os_arg_count(void);

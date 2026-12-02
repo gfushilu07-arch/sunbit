@@ -4436,6 +4436,7 @@ GS_API void gs_os_flush_stdout(void);
 GS_API uint8_t gs_os_flush_stdout_checked(void);
 GS_API uint8_t gs_os_read_line(gs_rref out);
 GS_API int64_t gs_os_read_line_status(gs_rref out);
+GS_API int64_t gs_os_read_line_status_max(gs_rref out, int64_t max);
 GS_API void gs_os_read_stdin(gs_rref out);
 GS_API uint8_t gs_os_read_stdin_max(gs_rref out, int64_t max);
 GS_API int64_t gs_os_arg_count(void);
@@ -4974,22 +4975,33 @@ R"GSRT(/* fgetc takes the stream's lock for every byte; read_line takes it once
 )GSRT"
 R"GSRT(/* One line of stdin, without its newline or a carriage return before it;
    false at end of input. */
-static int64_t gs_os_read_line_impl(gs_rref out, int checked) {
+static int64_t gs_os_read_line_impl(gs_rref out, int checked, int64_t max) {
     gs_os_lock_stdin();
     int c = gs_os_getc_stdin();
     int got = c != EOF;
     int64_t start = out.hdr->len;
-    while (c != EOF && c != '\n') {
+    while (c != EOF && c != '\n' && out.hdr->len - start < max) {
         uint8_t b = (uint8_t)c;
         gs_bld_append(out, &b, 1);
         c = gs_os_getc_stdin();
     }
+    int too_long = c != EOF && c != '\n';
+    if (too_long) {
+        int extra = c;
+        c = gs_os_getc_stdin();
+        /* The first byte beyond max may be the start of the line ending. */
+        if (extra == '\r' && c == '\n') {
+            gs_os_unlock_stdin();
+            return 1;
+        }
+        while (c != EOF && c != '\n') c = gs_os_getc_stdin();
+    }
     int failed = checked && c == EOF && ferror(stdin);
     gs_os_unlock_stdin();
-    if (failed) {
+    if (failed || too_long) {
         out.stk->top -= out.hdr->len - start;
         out.hdr->len = start;
-        return -1;
+        return failed ? -1 : -2;
     }
     if (c == '\n' && out.hdr->len > start && out.hdr->base[out.hdr->len - 1] == '\r') {
         out.hdr->len--;
@@ -5000,12 +5012,17 @@ static int64_t gs_os_read_line_impl(gs_rref out, int checked) {
 
 )GSRT"
 R"GSRT(GS_API uint8_t gs_os_read_line(gs_rref out) {
-    return (uint8_t)gs_os_read_line_impl(out, 0);
+    return (uint8_t)gs_os_read_line_impl(out, 0, INT64_MAX);
 }
 
 )GSRT"
 R"GSRT(GS_API int64_t gs_os_read_line_status(gs_rref out) {
-    return gs_os_read_line_impl(out, 1);
+    return gs_os_read_line_impl(out, 1, INT64_MAX);
+}
+
+)GSRT"
+R"GSRT(GS_API int64_t gs_os_read_line_status_max(gs_rref out, int64_t max) {
+    return gs_os_read_line_impl(out, 1, max < 0 ? 0 : max);
 }
 
 )GSRT"
