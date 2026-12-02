@@ -191,3 +191,17 @@ Sunbit 仓库的首个手动候选版是 `snapshot-c234588`。审计时发现 JI
 Windows 作业实际使用 Visual Studio 2022 x64 生成器，5 个图形样例均在原生和 JIT 下通过。Intel macOS runner 跳过了这 5 个图形样例。四个平台均保留已登记的两个线程样例 JIT 限制。[Windows 作业](https://github.com/gfushilu07-arch/sunbit/actions/runs/46621913846/job/142553614449) · [Intel macOS 作业](https://github.com/gfushilu07-arch/sunbit/actions/runs/46621913846/job/142553614305)
 
 下载四个工具链归档、四个独立程序和同次运行的清单后，8 项 SHA-256 全部匹配，各平台独立程序与归档内的程序逐字节一致。另在 Apple Silicon 上从下载的两个 macOS 归档各重建并复验 `logq`，Intel 版本通过 Rosetta 执行。两者各通过 111 项检查，对一条 info 和一条 error 输入执行 `--level error --count` 均输出 `1`。独立签收仍需另一位开发者记录运行链接、平台、归档摘要、`bit version` 和查询结果。[复验步骤](../../../README.md#try-a-sunbit-candidate)
+
+### M1 用户签收 · 2026-12-02
+
+项目负责人确认签收候选版 **`snapshot-ce39be6`**，对应提交 `ce39be6907bef26225758f4288119698fbe0abe9`。实机复验由 Codex 按用户指定，通过 Electerm 在另一台 Windows x64 电脑执行。该机运行 Windows build 26200，配备 NVIDIA GeForce RTX 3060，默认检测到中文版 MSVC 19.44.35224。前一候选版在这台电脑上误读编译器版本，原生构建退出码为 3。签收版本修复了这一问题。[版本识别修复](https://github.com/gfushilu07-arch/sunbit/commit/ce39be6907bef26225758f4288119698fbe0abe9)
+
+| 实机操作 | 观测结果 |
+| --- | --- |
+| 核验归档 `sunbit-snapshot-ce39be6-windows-x64.zip` | SHA-256 为 `458e81c65558dd877184c62ee65b87657dc6d62068bbfb8ed8610b644be99619`，与同次工作流的清单一致 |
+| 在解包目录运行 `bit version` | `Sunbit snapshot-ce39be6 (Goose baseline f31704ffd3770f1d68c7359ff1f3b7c52c88f32b, build snapshot-ce39be6, runtime 0420b39890f8)` |
+| 在仓库外分别用 `bit build --offline -O2` 构建随包源码，再将两个 exe 复制到独立目录 | 两次构建成功，使用新的工具链缓存。独立目录中只有 `logq.exe` 和 `packidx.exe` |
+| 将一条 info 和一条 error 的 JSON 记录交给 `logq --level error --count` | 输出 `1`，退出码 0 |
+| 让 Git 生成单对象包索引，用 `packidx INDEX --stdin sha1` 查询其对象 | `packidx` 和 `git show-index` 的偏移均为 `12`，查询退出码 0 |
+
+同一提交的 Windows x64、Linux x64、macOS arm64 和 macOS x64 均通过托管解包验收，四份工具链归档和四个单独分发的 `logq` 文件共八项 SHA-256 全部吻合。Windows 启用严格 GPU 模式。Intel macOS 跳过五个需要 GPU 的样例，各平台沿用两个线程样例的 JIT 限制。候选包由手动工作流生成。[候选包与四平台验收](https://github.com/gfushilu07-arch/sunbit/actions/runs/46817540351) · [源码 CI](https://github.com/gfushilu07-arch/sunbit/actions/runs/46817538657)
