@@ -2,14 +2,18 @@
 
 `packidx INDEX OBJECT_ID [OBJECT_ID ...]` 在一个 Git v2 单包索引（`.idx`）中查找对象，按参数顺序输出对象在对应 `.pack` 文件中的十进制字节偏移。适用于完整的 SHA-1 或 SHA-256 对象名，同次查询的对象名须等长，十六进制大小写均可。
 
-在 Sunbit 源码树的根目录构建。下例使用 POSIX shell，从一个已有 pack 的仓库选出一个真实对象。Windows 原生程序的文件名为 `packidx.exe`。
+下例在解包后的工具链根目录使用 POSIX shell，`repo` 指向一个已有 pack 的 Git 仓库。在 Sunbit 源码树的根目录复验时，将 `./bit` 换成本次构建的 `build/bit`。Windows 原生程序的文件名为 `packidx.exe`。
 
 ```sh
-bit build --offline -O2 examples/packidx/main.goose -o packidx
-set -- "$(git rev-parse --git-path objects/pack)"/pack-*.idx
+./bit build --offline -O2 examples/packidx/main.goose -o rebuilt-packidx
+repo=/path/to/packed/repository
+set -- "$(git -C "$repo" rev-parse --path-format=absolute --git-path objects/pack)"/pack-*.idx
 idx="$1"
-oid=$(git show-index < "$idx" | awk 'NR == 1 { print $2 }')
-./packidx "$idx" "$oid"
+read -r expected oid <<EOF
+$(git -C "$repo" show-index < "$idx" | awk 'NR == 1 { print $1, $2 }')
+EOF
+./rebuilt-packidx "$idx" "$oid"
+printf 'Git: %s\n' "$expected"
 ```
 
 全部命中返回 0。某个对象未命中时，该行输出 `-`，其余对象照常查询，最终返回 1。参数、索引或 I/O 错误返回 2，原因写入 stderr。程序把索引读入内存，先检查文件头、表长、对象名顺序、分桶计数和 64 位偏移表引用，再对每个对象做二分查找。它读取索引记录的偏移。需要核验索引尾部摘要和对应包内容时可运行 `git verify-pack`。[Git 索引格式](https://git-scm.com/docs/gitformat-pack) · [Git 完整性校验](https://git-scm.com/docs/git-verify-pack)

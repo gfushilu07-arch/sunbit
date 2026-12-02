@@ -167,6 +167,7 @@ jobs:
           unset GOOSE_STDLIB GOOSE_TCCLIB
           python test/logq_cli.py --exe "$package/bit$suffix" --project "$package/examples/logq" \
             --native "$package/logq$suffix" --release-platform "${{ matrix.platform }}"
+          python test/packidx_cli.py --release "$package" --release-platform "${{ matrix.platform }}"
           python test/sunbit_cli.py --bin-dir "$package" --unpacked
           cp "$package/logq$suffix" "dist/logq-${RELEASE_NAME#sunbit-}$suffix"
           sample_flags=(--cc "${GOOSE_CC:-native}" --require-all-modules)
@@ -244,7 +245,7 @@ jobs:
             dist/logq-*
             dist/SHA256SUMS
           body: |
-            Sunbit toolchains with gfx, audio, ui and physics included. See “Try a Sunbit candidate” in README.md to check the download and rebuild the included logq CLI.
+            Sunbit toolchains with gfx, audio, ui and physics included. See “Try a Sunbit candidate” in README.md to verify the download and rebuild the included logq and packidx tools.
 
       - name: Publish the pre-release
         if: contains(github.ref_name, '-')

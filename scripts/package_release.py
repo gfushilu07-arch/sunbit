@@ -17,6 +17,7 @@ directory:
                        program using it links, and link-msvc.rsp and
                        link-cc.rsp naming them relative to themselves
   examples/logq/, logq[.exe]  the JSON Lines tool and its Sunbit sources
+  examples/packidx/, packidx[.exe]  the Git index reader and its Sunbit package
   docs/, samples/      as in this tree (less the samples' test harness)
   vscode/              the prebuilt VS Code extension
   man/bit.1, man/goose.1  the help for each entry point
@@ -34,7 +35,7 @@ will omit the pkg/ directory.
 For a Windows cross build, add --stage-windows on the build host. Copy the
 staged directory and this script to Windows and run it with --finish --out DIR
 before archiving it. The finishing step uses the staged compiler to build
-logq and generate its man pages.
+both example programs and generate the compiler man pages.
 """
 
 import argparse
@@ -48,6 +49,7 @@ from tempfile import TemporaryDirectory
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXE_SUFFIX = ".exe" if os.name == "nt" else ""
+EXAMPLE_PROGRAMS = ("logq", "packidx")
 
 # What the samples directory holds for the test suite rather than for people.
 SAMPLES_HARNESS = {"run_samples.py", "expected"}
@@ -168,19 +170,23 @@ def finish_release(out):
     exe = out / ("bit" + EXE_SUFFIX)
     if not exe.is_file():
         fail(f"missing {exe} for this platform")
-    # Publish the generated files only after all three commands succeed.
+    # Publish the generated files only after both builds and manuals succeed.
     with TemporaryDirectory(prefix=".sunbit-release-", dir=out) as work:
         temp = Path(work)
-        program = "logq" + EXE_SUFFIX
-        subprocess.run([exe, "build", "-O2", "-o", temp / program, out / "examples/logq/main.goose"],
-                       cwd=out, env={**os.environ, "SUNBIT_HOME": str(temp / "cache")}, check=True)
+        env = {**os.environ, "SUNBIT_HOME": str(temp / "cache")}
+        env.pop("GOOSE_STDLIB", None)
+        outputs = [Path("man/bit.1"), Path("man/goose.1")]
+        for name in EXAMPLE_PROGRAMS:
+            program = Path(name + EXE_SUFFIX)
+            subprocess.run([exe, "build", "--offline", "-O2", "-o", temp / program,
+                            out / "examples" / name / "main.goose"], cwd=out, env=env, check=True)
+            outputs.append(program)
         for name in ("bit", "goose"):
             man = subprocess.run([out / (name + EXE_SUFFIX), "help", "--man"], capture_output=True)
             if man.returncode or not man.stdout.startswith(f".TH {name.upper()} 1".encode()):
                 fail(f"{name} help --man failed:\n{man.stderr.decode(errors='replace')}")
             (temp / (name + ".1")).write_bytes(man.stdout)
         (out / "man").mkdir(exist_ok=True)
-        outputs = (Path("man/bit.1"), Path("man/goose.1"), Path(program))
         backup = temp / "previous"
         written = []
         try:
@@ -223,9 +229,8 @@ def stage_release(build, config, exe, suffix, out):
     for rel in ("README.md", "LICENSE", "docs/sunbit-spec.md", "docs/design/sunbit-direction.md",
                 "vscode/goose-language.vsix", "vscode/README.md", "vscode/LICENSE"):
         copy_file(REPO_ROOT / rel, out / rel)
-    example = Path("examples/logq")
-    for name in ("main.goose", "query.goose", "README.md"):
-        copy_file(REPO_ROOT / example / name, out / example / name)
+    for name in EXAMPLE_PROGRAMS:
+        copy_tracked(f"examples/{name}", out)
     collect_licenses(REPO_ROOT / "third_party", out / "licenses")
 
 

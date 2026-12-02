@@ -7,8 +7,11 @@ import struct
 import subprocess
 from tempfile import TemporaryDirectory
 
+from release_target import RELEASE_TARGETS, check_release_target
+
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 APP = EXAMPLES / "packidx"
+EXE_SUFFIX = ".exe" if os.name == "nt" else ""
 
 
 def run(cmd, *, cwd, env, data=b"", code=0):
@@ -84,12 +87,7 @@ def exercises(root, env, programs, indexes):
         expect([sample, "0" * 40], 2, b"", b"packidx: invalid v2 pack index for this object ID width\n")
 
 
-def check(exe, tmp):
-    root = Path(tmp).resolve()
-    env = {**os.environ, "SUNBIT_HOME": str(root / "cache"), "GIT_ALLOW_PROTOCOL": "file",
-           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-    suffix = ".exe" if os.name == "nt" else ""
-    indexes = [make_index(root, algorithm, env) for algorithm in ("sha1", "sha256")]
+def check(exe, root, env, indexes):
     src = APP / "main.goose"
     run([exe, "check", "--offline", src], cwd=root, env=env)
 
@@ -135,12 +133,12 @@ def check(exe, tmp):
     oid = next(iter(entries))
     updated = run([exe, "run", "--offline", upgraded, "--", idx, oid], cwd=root, env=env)
     assert updated.stdout == entries[oid] + b"\n" and not updated.stderr, updated
-    native = root / ("packidx" + suffix)
+    native = root / ("packidx" + EXE_SUFFIX)
     run([exe, "build", "--offline", "-o", native, pinned], cwd=root, env=env)
     exercises(root, env, [[exe, "run", "--offline", pinned, "--"], [native]], indexes)
 
     # The companion project's toolchain and stdlib also suffice offline.
-    logq = root / ("logq" + suffix)
+    logq = root / ("logq" + EXE_SUFFIX)
     run([exe, "build", "--offline", "-o", logq, EXAMPLES / "logq" / "main.goose"], cwd=root, env=env)
     p = run([logq, "--level", "error", "--count"], cwd=root, env=env, data=b'{"level":"error"}\n')
     assert p.stdout == b"1\n" and not p.stderr, p
@@ -157,10 +155,52 @@ def check(exe, tmp):
         assert other.encode() in conflict.stderr and f"declares at {chosen}".encode() in conflict.stderr, conflict
 
 
-if __name__ == "__main__":
+def check_release(package, target, root, env, indexes):
+    exe = package / ("bit" + EXE_SUFFIX)
+    check_release_target(exe, target)
+    # Rebuild using the path dependency exactly as it ships, outside both
+    # the checkout and the unpacked toolchain, with a fresh offline cache.
+    project = root / "copied sources"
+    shutil.copytree(package / "examples" / "packidx", project)
+    src = project / "main.goose"
+    run([exe, "check", "--offline", src], cwd=root, env=env)
+    exercises(root, env, [[exe, "run", "--offline", src, "--"]], indexes)
+    rebuilt = project / ("rebuilt-packidx" + EXE_SUFFIX)
+    run([exe, "build", "--offline", "-O2", "-o", rebuilt, src], cwd=root, env=env)
+    deployed = root / "standalone"
+    deployed.mkdir()
+    runtime_env = {k: v for k, v in os.environ.items() if not k.startswith(("GOOSE_", "SUNBIT_"))}
+    runtime_env["PATH"] = ""
+    for binary in (rebuilt, package / ("packidx" + EXE_SUFFIX)):
+        standalone = deployed / binary.name
+        shutil.copy2(binary, standalone)
+        check_release_target(standalone, target)
+        exercises(deployed, runtime_env, [[standalone]], indexes)
+
+
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--exe", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--exe", type=Path, help="test a source checkout and pinned Git packages")
+    mode.add_argument("--release", type=Path, help="test only the packidx sources and binaries in this unpacked toolchain")
+    parser.add_argument("--release-platform", choices=RELEASE_TARGETS)
     args = parser.parse_args()
+    if bool(args.release) != bool(args.release_platform):
+        parser.error("--release and --release-platform must be used together")
     with TemporaryDirectory(prefix="sunbit packidx ") as tmp:
-        check(args.exe.resolve(), tmp)
-    print("packidx passed Git format, CLI and offline package checks")
+        root = Path(tmp).resolve()
+        env = {**os.environ, "SUNBIT_HOME": str(root / "cache"), "GIT_ALLOW_PROTOCOL": "file",
+               "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        indexes = [make_index(root, algorithm, env) for algorithm in ("sha1", "sha256")]
+        if args.release:
+            env.pop("GOOSE_STDLIB", None)
+            env.pop("GOOSE_TCCLIB", None)
+            check_release(args.release.resolve(), args.release_platform, root, env, indexes)
+            print(f"packidx passed unpacked JIT, offline rebuild and standalone checks for {args.release_platform}")
+        else:
+            check(args.exe.resolve(), root, env, indexes)
+            print("packidx passed Git format, CLI and offline package checks")
+
+
+if __name__ == "__main__":
+    main()

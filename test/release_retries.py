@@ -47,15 +47,27 @@ def main():
         man = out / "man"
         man.mkdir()
         (man / "bit.1").write_bytes(b"previous manual")
-        program = out / ("logq" + suffix)
-        program.mkdir()
+        logq = out / ("logq" + suffix)
+        logq.write_bytes(b"previous executable")
+        packidx = out / ("packidx" + suffix)
+        # The second example is missing. The successful first build stays private.
+        failed = subprocess.run(args + ["--finish"], capture_output=True)
+        assert failed.returncode and not packidx.exists(), failed
+        assert logq.read_bytes() == b"previous executable"
+        assert (man / "bit.1").read_bytes() == b"previous manual"
+        shutil.copytree(ROOT / "examples/packidx", out / "examples/packidx")
+        # Fail the last replacement, after the new logq and manuals were installed.
+        packidx.mkdir()
         failed = subprocess.run(args + ["--finish"], capture_output=True)
         assert failed.returncode, failed.stdout
         assert (man / "bit.1").read_bytes() == b"previous manual"
         assert not (man / "goose.1").exists()
-        program.rmdir()
+        assert logq.read_bytes() == b"previous executable"
+        packidx.rmdir()
         subprocess.run(args + ["--finish"], check=True)
-        assert program.is_file()
+        for program in (logq, packidx):
+            usage = subprocess.check_output([program, "--help"])
+            assert usage.startswith(f"usage: {program.stem} ".encode()), usage
         assert (man / "bit.1").read_bytes().startswith(b".TH BIT 1")
         assert (man / "goose.1").read_bytes().startswith(b".TH GOOSE 1")
         assert not list(root.rglob(".sunbit-*"))

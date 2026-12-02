@@ -1,0 +1,35 @@
+"""Check release executable formats and target architectures."""
+import subprocess
+
+RELEASE_TARGETS = ("linux-x64", "windows-x64", "macos-x64", "macos-arm64")
+
+
+def check_release_target(binary, target):
+    """Check the on-disk format and CPU independently of the build host."""
+    if target.startswith("macos-"):
+        arch = "x86_64" if target == "macos-x64" else "arm64"
+        actual = subprocess.check_output(["/usr/bin/lipo", "-archs", binary], text=True).split()
+        if actual != [arch]:
+            raise SystemExit(f"{binary}: expected {arch}, found {' '.join(actual)}")
+        return
+    with binary.open("rb") as stream:
+        header = stream.read(64)
+        if target == "linux-x64":
+            # ELF identification: 64-bit, little endian, current version.
+            # Accept both a fixed-address executable and a PIE.
+            if (len(header) == 64 and header.startswith(b"\x7fELF\x02\x01\x01")
+                    and int.from_bytes(header[16:18], "little") in (2, 3)
+                    and int.from_bytes(header[18:20], "little") == 62):  # EM_X86_64
+                return
+        elif target == "windows-x64" and len(header) == 64 and header.startswith(b"MZ"):
+            # e_lfanew locates the PE signature, COFF header and optional header.
+            stream.seek(int.from_bytes(header[60:64], "little"))
+            pe = stream.read(26)
+            characteristics = int.from_bytes(pe[22:24], "little")
+            if (len(pe) == 26 and pe.startswith(b"PE\0\0")
+                    and int.from_bytes(pe[4:6], "little") == 0x8664  # IMAGE_FILE_MACHINE_AMD64
+                    and characteristics & 0x0002 and not characteristics & 0x2000  # executable, not DLL
+                    and int.from_bytes(pe[20:22], "little") >= 2  # optional header contains its magic
+                    and int.from_bytes(pe[24:26], "little") == 0x20b):  # PE32+
+                return
+    raise SystemExit(f"{binary}: expected a {target} executable")

@@ -77,6 +77,14 @@ macOS arm64 上，原生程序查询本仓库索引中的 20,626 个对象，逐
 
 2026-12-02 的审计补充了一个差分用例。两个对象都使用 64 位偏移时，把引用从 `0, 1` 调换为 `1, 0`，原实现接受，Git 2.52.0 的 `show-index` 报错。Git 的写入器按对象名顺序分配连续槽号，读取器也校验这个顺序。`packidx` 现在只需记录下一个槽号即可拒绝调换、重复和遗漏，校验使用常量额外空间。依赖冲突测试另用运行结果分别确认根工程选择旧版和新版的行为。[Git 写索引](https://github.com/git/git/blob/v2.52.0/pack-write.c) · [Git 读索引](https://github.com/git/git/blob/v2.52.0/builtin/show-index.c) · [回归用例](../../test/packidx_cli.py)
 
+### M4 首项交付 · 两个应用的版本与发行包验收
+
+从本轮起，发行包根目录提供 `logq` 和 `packidx`，对应源码放在 `examples/` 下，包含 `packindex/packindex.goose` 路径依赖。打包时用随包的 `bit build --offline -O2` 构建两个程序。发布工作流从归档解包，在临时目录用空包缓存重建工程，并对 JIT、重建产物、随包产物核对相同的输出和退出码。原生程序移到单独目录，清空 PATH 后运行。两个程序和编译器都核对目标架构。Go 1.25.0 的 `cmd/distpack` 按平台检查归档文件；Rust 1.90.0 的 bootstrap 按安装前缀和临时目标目录组织安装。Sunbit 沿用现有打包脚本与系统 C 工具链，把归档内容、目标架构和可观察行为作为本轮的兼容条件。[Go 归档检查](https://github.com/golang/go/blob/go1.25.0/src/cmd/distpack/test.go) · [Rust 安装实现](https://github.com/rust-lang/rust/blob/1.90.0/src/bootstrap/src/core/build_steps/install.rs) · [发行工作流](../../.github/workflows/release.yml)
+
+2026-12-02，取固定提交 `3e9a0c8a` 的两份应用源码和测试，分别交给上次候选版 `snapshot-c234588` 的 macOS arm64 与 x64 工具链。两个归档均先与该次 `SHA256SUMS` 核对。每种架构通过 `logq` 的 74 项检查，以及 `packidx` 的 SHA-1、SHA-256、偏移表和离线依赖测试。x64 在 Apple Silicon 的 Rosetta 环境运行，两个 `packidx` 原生产物均用 `lipo` 核对架构。可在该固定提交检出源码后，以待比较工具链的绝对路径分别运行 `python3 test/logq_cli.py --exe /path/to/bit` 与 `python3 test/packidx_cli.py --exe /path/to/bit`。这项记录覆盖两份应用实际用到的语言和标准库接口。稳定版本号、其余平台的新版归档结果以及性能边界留待 M4 后续验收。[上次候选版](https://github.com/gfushilu07-arch/sunbit/actions/runs/46621913846) · [Sunbit 规范与兼容限制](../sunbit-spec.md)
+
+本地 macOS arm64 的四模块 Release 构建清空了编译时标准库和 TinyCC 路径。移走构建目录后，从解包目录运行 CLI 隔离检查、两个应用的 JIT 与原生测试，以及 62 项样例检查，全部通过。两个线程样例按既有 TinyCC 限制仅运行原生路径。反向验证升级时，将 M3 提交 `998593e0` 的两个工程及其原始测试交给新工具链，两者均通过。发行脚本的失败重试测试覆盖第二个应用编译失败和最后一个可执行文件替换失败，确认原有产物可继续使用。[重试测试](../../test/release_retries.py) · [应用归档验收](../../test/packidx_cli.py)
+
 ## 本轮请评审的三个决定
 
 | 决定 | 建议 | 影响 |

@@ -17,8 +17,8 @@ An unpacked toolchain has `bit` and the standard library in the same directory.
 Native builds use a system C compiler. Set `SUNBIT_HOME` to override the default
 cache in `~/.sunbit`. The `goose` compatibility command uses `GOOSE_HOME`.
 The [logq guide](examples/logq/README.md) includes file and pipeline examples.
-The source checkout also includes [packidx](examples/packidx/README.md), a second
-Sunbit project that uses a source package to look up object offsets in Git pack indexes.
+[packidx](examples/packidx/README.md) uses a Sunbit source package to look up
+object offsets in Git pack indexes.
 
 ### Try a Sunbit candidate
 
@@ -35,7 +35,7 @@ the example and count errors in two log records.
 
 ```sh
 ./bit version
-./bit build -O2 examples/logq/main.goose -o rebuilt-logq
+./bit build --offline -O2 examples/logq/main.goose -o rebuilt-logq
 printf '%s\n' '{"level":"info"}' '{"level":"error"}' | ./rebuilt-logq --level error --count
 ```
 
@@ -46,7 +46,7 @@ PowerShell to the full path of LLVM-MinGW's `clang.exe` before building.
 
 ```powershell
 .\bit.exe version
-.\bit.exe build -O2 examples/logq/main.goose -o rebuilt-logq.exe
+.\bit.exe build --offline -O2 examples/logq/main.goose -o rebuilt-logq.exe
 '{"level":"info"}', '{"level":"error"}' | .\rebuilt-logq.exe --level error --count
 ```
 
@@ -54,6 +54,11 @@ The expected output of the pipeline is `1` with exit code zero. To record an
 independent acceptance, note the workflow run URL, platform, archive digest,
 `bit version` output and observed count.
 The rebuilt executable can be copied to another directory and run on its own.
+Candidates that include `examples/packidx/` also carry a standalone `packidx`
+and the matching source package. To rebuild it, run
+`./bit build --offline -O2 examples/packidx/main.goose -o rebuilt-packidx`
+(on Windows, use `.\bit.exe` and `rebuilt-packidx.exe`).
+See the [packidx guide](examples/packidx/README.md) to compare a query with Git.
 If you use the separately downloaded `logq-…` on macOS or Linux, give it
 execute permission with `chmod +x` after extracting the Actions artifact.
 
