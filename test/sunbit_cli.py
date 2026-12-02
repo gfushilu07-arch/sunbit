@@ -110,6 +110,15 @@ def check(bin_dir, root, *, unpacked):
         del fallback[variable]
         assert Path(json.loads(run([command, "toolchain", "--json"], environ=fallback))["home"]) == profile / default
 
+    if os.name != "nt":
+        # Exercise the real driver with the bytes printed by a localized cl.
+        cl = cwd / "cl"
+        banner = "用于 x64 的 Microsoft (R) C/C++ 优化编译器 19.44.35224 版"
+        cl.write_bytes(f"#!/bin/sh\necho '{banner}' >&2\n".encode("gbk"))
+        cl.chmod(0o755)
+        cc = json.loads(run([bit, "toolchain", "--cc", str(cl), "--json"]))["cc"]
+        assert cc["version"] == "19.44.35224" and cc["id"].startswith("msvc-19.44.35224-"), cc
+
     source = cwd / "hello.goose"
     source.write_text('import os;\nfn main() { assert(is_dir(".")); print("hello"); }\n', encoding="utf-8")
     run([bit, "check", source.name])

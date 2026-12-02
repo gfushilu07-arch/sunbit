@@ -165,6 +165,26 @@ inline bool WriteFileIfChanged(const string &path, const string &text) {
     return WriteFileMakingDirs(tmp, text) && !RenamePath(tmp, path);
 }
 
+// cl's localized banner includes its major.minor.build number in ASCII.
+// Other words may be in the Windows code page and cannot be cache path
+// components or bytes in the driver's UTF-8 JSON.
+inline string MsvcVersion(const string &banner) {
+    auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    for (size_t i = 0; i < banner.size();) {
+        if (!digit(banner[i])) { ++i; continue; }
+        auto start = i;
+        int parts = 0;
+        do {
+            ++parts;
+            while (i < banner.size() && digit(banner[i])) ++i;
+            if (i + 1 >= banner.size() || banner[i] != '.' || !digit(banner[i + 1])) break;
+            ++i;
+        } while (true);
+        if (parts >= 3) return banner.substr(start, i - start);
+    }
+    return "unknown";
+}
+
 // The program `name`'s version line, from the arguments that make it print
 // one (`--version` for the gcc-style drivers and cmake and git; cl prints
 // its banner when given nothing).
@@ -317,7 +337,8 @@ inline Toolchain DescribeToolchain(const string &name, const string &style, cons
     t.cxx = cxx;
     t.how = how;
     if (name == "msvc") {
-        t.version = ToolVersion(cc, {});
+        auto banner = RunProcess({ cc });
+        t.version = banner.started ? MsvcVersion(banner.output) : "unknown";
         auto toolset = getenv("VCToolsVersion");
         t.desc = cat("MSVC ", t.version, toolset ? cat(" (toolset ", toolset, ")") : string());
     } else {

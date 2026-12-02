@@ -473,7 +473,9 @@ def find_ccs():
             if clpath.exists():
                 cl = str(clpath)
         if cl:
-            ver = _version_of(_first_line([cl], stderr_too=True))
+            banner = _first_line([cl], stderr_too=True)
+            match = re.search(r"[0-9]+(?:\.[0-9]+){2,}", banner)
+            ver = match.group() if match else "unknown"
             found[name] = CC(name, cl, cl, "msvc",
                              f"MSVC {ver} (toolset {toolset})")
         if root:
