@@ -1,4 +1,3 @@
-// xfail: typecheck cannot clear nodes while saved is still used
 // once always supplies an integer. The implicit parameter shadows the outer
 // function even when both a value overload and a function overload exist.
 fn once<F>() { F(17); }

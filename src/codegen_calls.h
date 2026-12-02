@@ -12,12 +12,64 @@ namespace goose {
 // preferred destination for the first return (in-place construction);
 // alldst supplies destinations for every return (multi-value receives).
 
+// Before changing an array's prefix, every live self-relative link must travel
+// with its target (§4.3). The source value is already valid. Inspect live
+// slots only; pool offsets use a separate base, and null needs no adjustment.
+inline void CodeGen::CheckMovingLinks(Loc lv, const string &begin, const string &end, Line ln) {
+    auto t = lv.t;
+    if (!HasSelfRelRef(t)) return;
+    if (t->kind == TY_REF) {
+        string slot, offset;
+        RelParts(lv, slot, offset);
+        auto off = T();
+        L("int64_t ", off, " = ", offset, ";");
+        auto msg = "array conversion would invalidate a relative reference";
+        L("if (", t->ref->optional ? cat(off, " && ") : "", "(", off, " < ", begin, " - ", slot,
+          " || ", off, (MinBytes(t->ref->sub) == 0 ? " > " : " >= "), end, " - ", slot,
+          ")) gs_abort_msg((const uint8_t *)", CStr(msg), ", ", string_view(msg).size(), ", ",
+          LocArgs(ln), ");");
+    } else if (t->kind == TY_ARRAY) {
+        auto view = ArrayView(lv);
+        auto p = T(), i = T();
+        L("uint8_t *", p, " = (uint8_t *)(", view.elems, ");");
+        L("for (int64_t ", i, " = 0; ", i, " < ", view.len, "; ", i, "++) {");
+        ind++;
+        CheckMovingLinks(BytesLoc(p, view.elem, lv), begin, end, ln);
+        L(p, " += ", SizeX(view.elem, p), ";");
+        ind--;
+        L("}");
+    } else if (t->kind == TY_ENUM) {
+        auto ei = EIOf(t);
+        auto addr = BytesAddrOf(lv);
+        L("switch (*(", IntCT(TagStore(ei->en)), " *)(", addr, ")) {");
+        for (size_t vi = 0; vi < ei->en->variants.size(); ++vi) {
+            auto vt = VariantType(t, (int)vi);
+            if (!HasSelfRelRef(vt)) continue;
+            L("case ", vi, ": {");
+            ind++;
+            auto payload = lv.val ? cat("(uint8_t *)&", lv.s, ".u.v_", Sanitize(ei->en->variants[vi].name))
+                                  : cat("(", addr, " + ", TagSize(ei->en), ")");
+            CheckMovingLinks(BytesLoc(payload, vt, lv), begin, end, ln);
+            L("break;");
+            ind--;
+            L("}");
+        }
+        L("}");
+    } else {
+        for (auto &run : FieldRuns(t))
+            for (size_t i = 0; i < run.fields->size(); ++i)
+                if (!(*run.fields)[i].ispad && HasSelfRelRef((*run.ftypes)[i]))
+                    CheckMovingLinks(FieldLocAt(lv, (int)i), begin, end, ln);
+    }
+}
+
 // A variable array that arrived at `base` in value form ([len][elems])
 // where the receiver wanted an element run: the count goes to lenlv and
 // the elements slide down over the prefix, whose bytes the stack top
 // gives back.
-inline void CodeGen::EmitSlidePrefix(const string &base, IntStorage ls, const string &stk,
-                                     const string &lenlv) {
+inline void CodeGen::EmitSlidePrefix(const string &base, TypeExpr *array, const string &stk,
+                                     const string &lenlv, Line ln) {
+    auto ls = LenStore(array->arr);
     string metasz, count;
     if (ls == IS_VARINT) {
         metasz = cat("GS_ULEB_SIZE(", base, ")");
@@ -29,6 +81,7 @@ inline void CodeGen::EmitSlidePrefix(const string &base, IntStorage ls, const st
     auto ms = T();
     L("int64_t ", ms, " = ", metasz, ";");
     L(lenlv, " = ", count, ";");
+    CheckMovingLinks(BytesLoc(base, array, Loc {}), cat("(", base, " + ", ms, ")"), Top(stk), ln);
     L("memmove(", base, ", ", base, " + ", ms, ", (size_t)(", Top(stk), " - ", base,
       " - ", ms, "));");
     L(TopW(stk), " -= ", ms, ";");
@@ -55,7 +108,7 @@ inline vector<string> CodeGen::EmitCall(Call *c, Dst d0, vector<Dst> *alldst) {
             L("uint8_t *", base, " = ", Top(d0.s), ";");
             auto rets = c->builtin >= 0 ? EmitBuiltin(c, Dst { DK_STACK, d0.s, vt })
                                         : EmitDispatch(c, Dst { DK_STACK, d0.s, vt }, alldst);
-            EmitSlidePrefix(base, LenStore(vt->arr), d0.s, d0.lenlv);
+            EmitSlidePrefix(base, vt, d0.s, d0.lenlv, c->line);
             return rets;
         }
     }
@@ -683,11 +736,11 @@ inline vector<string> CodeGen::EmitSpecCall(Call *c, FnSpec *sp, Dst d0, vector<
     // and a value in flight to a target may sit behind its reserved prefix,
     // where a fixup would move it from where the target's catch finds it.
     if (ki.hasrf) EmitRfCheck(sp);
-    if (!reprefixbase.empty()) EmitReprefix(sp, reprefix, reprefixbase, reprefixcnt);
+    if (!reprefixbase.empty()) EmitReprefix(sp, reprefix, reprefixbase, reprefixcnt, c->line);
     if (!slidebase.empty()) {
         // Value form arrived as [len][elems]; slide the prefix out and
         // report the count (the one caller-side copy of this fallback).
-        EmitSlidePrefix(slidebase, LenStore(sp->rets[0]->arr), slide.s, slide.lenlv);
+        EmitSlidePrefix(slidebase, sp->rets[0], slide.s, slide.lenlv, c->line);
     }
     return retex;
 }
@@ -709,7 +762,7 @@ inline bool CodeGen::NeedsReprefix(const Dst &d, TypeExpr *rt) {
 // patches the reserved bytes; the value form moves the elements by the
 // difference in prefix sizes, the same cost as the value-form slide.
 inline void CodeGen::EmitReprefix(FnSpec *sp, const Dst &dd, const string &base,
-                                  const string &cnt) {
+                                  const string &cnt, Line ln) {
     auto ls = LenStore(dd.t->arr);
     if (!cnt.empty()) {
         EmitPrefixPatch(base, ls, dd.s, cnt, cat(base, " + ", PrefixBytes(ls)));
@@ -737,6 +790,7 @@ inline void CodeGen::EmitReprefix(FnSpec *sp, const Dst &dd, const string &base,
         L("int64_t ", ms, " = ", IntSize(ls), ";");
         writepref = cat("*(", IntCT(ls), " *)", base, " = (", IntCT(ls), ")", count, ";");
     }
+    CheckMovingLinks(BytesLoc(base, sp->rets[0], Loc {}), cat("(", base, " + ", oms, ")"), Top(dd.s), ln);
     L("memmove(", base, " + ", ms, ", ", base, " + ", oms, ", (size_t)(", Top(dd.s), " - ",
       base, " - ", oms, "));");
     L(writepref);
@@ -1067,7 +1121,7 @@ inline vector<string> CodeGen::EmitDispatch(Call *c, Dst d0, vector<Dst> *alldst
     }
     L("default: GS_UNREACHABLE(", LocArgs(c->line), ");");
     L("}");
-    if (reprefix.t) EmitReprefix(sp0, reprefix, retex[0], "");
+    if (reprefix.t) EmitReprefix(sp0, reprefix, retex[0], "", c->line);
     return retex;
 }
 

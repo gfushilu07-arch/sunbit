@@ -1482,7 +1482,9 @@ struct CodeGen {
     string CallVal0(Call *c, const string &r0, TypeExpr *want = nullptr);
     Loc CallResLoc(Call *c, const string &r0);
     string BytesResultBase(const Dst &dd, string &stk);
-    void EmitSlidePrefix(const string &base, IntStorage ls, const string &stk, const string &lenlv);
+    void CheckMovingLinks(Loc lv, const string &begin, const string &end, Line ln);
+    void EmitSlidePrefix(const string &base, TypeExpr *array, const string &stk,
+                         const string &lenlv, Line ln);
     vector<string> EmitCall(Call *c, Dst d0, vector<Dst> *alldst = nullptr);
     void EmitCallInto(Call *c, vector<Dst> &dsts);
     vector<string> EmitExternCall(Call *c, FnSpec *sp);
@@ -1530,7 +1532,7 @@ struct CodeGen {
     void EmitFvArg(const VarDef *fv, vector<string> &args);
     vector<string> EmitSpecCall(Call *c, FnSpec *sp, Dst d0, vector<Dst> *alldst);
     bool NeedsReprefix(const Dst &d, TypeExpr *rt);
-    void EmitReprefix(FnSpec *sp, const Dst &dd, const string &base, const string &cnt);
+    void EmitReprefix(FnSpec *sp, const Dst &dd, const string &base, const string &cnt, Line ln);
     void EmitRfCheck(FnSpec *callee);
     vector<string> EmitFvCall(Call *c, Dst d0);
     vector<string> EmitDispatch(Call *c, Dst d0, vector<Dst> *alldst);

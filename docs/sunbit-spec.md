@@ -142,3 +142,11 @@ macOS arm64 的四模块 Debug baseline 共 19 组，**6,026 项通过，10 次�
 ## M4 · 有长度上限的标准输入行
 
 2026-12-02，`os` 增加 `read_line_status(out, max)` 重载，按字节限制一行可追加的内容。读入返回 1，干净 EOF 返回 0，读取错误返回 -1。超长行消费到 LF 或 EOF，返回 -2，调用方可继续读取下一行。后三种结果保留原缓冲区。长度按去掉 LF 或 CRLF 后的内容计算，零或负上限可读空行。已有的单参数调用保持原语义。新重载依赖同版标准库和运行时，升级时应一起替换工具链目录。上一候选版 `10d8e41f` 的应用可直接用新版工具链重建，使用两参数调用的新源码需要升级工具链。[标准库契约](stdlib.md) · [原生和 JIT 边界用例](../test/runtime_io.py)
+
+## 命名返回数组和尾随块的隐式参数 · 2026-12-02
+
+按 §4.3 和 §7.3，函数按名返回可变长度数组时，接收方可以将其元素作为可增长数组的初值。元素之间、元素与其字段之间的相对引用随整个元素区移动，空引用保持为空。如果实际存入的引用指向将被移除的数组长度头，转换会在移动前终止，并报告 `array conversion would invalidate a relative reference`。需要保留这个目标时，可以让接收方沿用生产函数的数组表示。[字段和跨元素引用](../test/storage/named_result_field_link_conversion.goose) · [空引用](../test/storage/named_result_unlinked_conversion.goose) · [长度头边界](../test/runtime/named_result_prefix_link.goose)
+
+按 §5.1 和 §7.6，尾随块以一个参数调用时，该参数绑定为 `it`。如果接收块的函数只有一个泛型参数，且它只用一个实参直接调用该回调，块内将 `it` 传给重载函数不再延长外层同名函数捕获的借用。前瞻检查涵盖可选的重载。零参数调用仍可能使用外层函数。回调被转交给其他函数等无法从当前函数源码判定实参数量的情况仍保守检查，可给块参数显式命名。[隐式参数](../test/storage/relative_implicit_overloaded_argument.goose) · [混合参数个数](../test/errors_tc/relative_callback_mixed_arity.goose)
+
+实现复用现有的命名结果存储、相对偏移和源码绑定，无新增依赖。Zig 0.14.1 的结果位置规则说明了如何把接收位置传给子表达式，Rust 1.90 的 MIR 目的地传播则限制在类型一致的存储之间。Sunbit 有带前缀的数组布局，因此要额外验证被移动的范围。Kotlin 规范将单参数 lambda 的隐式参数视为具名参数，Sunbit 在收缩检查时还需要区分同一回调的零参数调用。验证分别覆盖原生和 TinyCC 的优化级别、相同布局下的长度头引用、去除长度头时的运行时诊断，以及确实捕获外层借用时的类型诊断。[Zig 结果位置](https://ziglang.org/documentation/0.14.1/#Result-Locations) · [rustc 目的地传播](https://github.com/rust-lang/rust/blob/1.90.0/compiler/rustc_mir_transform/src/dest_prop.rs) · [Kotlin lambda 参数推断](https://kotlinlang.org/spec/type-inference.html#statements-with-lambda-literals)

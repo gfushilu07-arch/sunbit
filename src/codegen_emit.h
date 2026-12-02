@@ -418,13 +418,15 @@ inline void CodeGen::ResetFnState() {
 
 // The element-run twin of a spec (C.3): same body compiled to emit raw
 // elements at the destination plus a count, instead of a [len][elems]
-// value. Returns its C name, or "" when the spec cannot have one.
+// value. A self-relative named result needs its ordinary destination from
+// its declaration; the receiver can then move the complete element region.
+// Returns its C name, or "" when the spec cannot have a twin.
 inline string CodeGen::EnsureEr(FnSpec *sp) {
     auto it = ernames.find(sp);
     if (it != ernames.end()) return it->second;
     auto rt = sp->rets.size() == 1 ? sp->rets[0] : nullptr;
     auto ok = rt && rt->kind == TY_ARRAY && rt->arr->akind == A_VAR && sp->body &&
-              !fromids.count(sp);
+              !fromids.count(sp) && !sp->relnamedresult;
     if (!ok) return ernames[sp] = "";
     auto name = Unique(cat(sinfo[sp].cname, "_er"));
     ernames[sp] = name;

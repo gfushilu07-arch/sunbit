@@ -15,9 +15,38 @@ struct SourceBinder {
         bool type;
         const Node *variable = nullptr;
         bool implicit = false;
+        Call *supplier = nullptr;
     };
     vector<Binding> bindings;
     int next = 0;
+    // Unchecked blocks can still have a known argument count. Record all
+    // uses of each enclosing generic, including defaults and nested bodies.
+    vector<SFunction *> enclosing;
+    set<SFunction *> otherCallbackUse;
+    vector<pair<Ident *, Call *>> ambiguousArguments;
+
+    void NoteGenericUse(string_view name) {
+        for (auto sf : enclosing)
+            if (sf->generics.size() == 1 && sf->generics.front().name == name)
+                otherCallbackUse.insert(sf);
+    }
+
+    bool SuppliesIt(Call *call) {
+        auto id = Is<Ident>(call->callee);
+        if (!id || id->expansionbinding || LookupBuiltin(GlobalLeaf(id->name))) return false;
+        auto unary = [&](SFunction *sf) {
+            return sf->body && sf->generics.size() == 1 && !otherCallbackUse.count(sf);
+        };
+        if (auto fd = Is<FnDecl>(id->lexicalbinding)) {
+            for (; fd; fd = fd->previousoverload)
+                if (!unary(fd->sf)) return false;
+            return true;
+        }
+        if (id->lexicalbinding) return false;
+        auto &fns = ast.LookupFunctions(id->name, id->ns);
+        return !fns.empty() && all_of(fns.begin(), fns.end(), unary);
+    }
+
     // Enclosing code sees declarations reached so far. A nested named body's
     // lexical parents also supply later siblings (§7.5).
     struct LocalFn { FnDecl *decl; bool reached; };
@@ -52,6 +81,7 @@ struct SourceBinder {
         if (!t) return;
         switch (t->kind) {
             case TY_UNRESOLVED: case TY_GENERIC: {
+                NoteGenericUse(t->named->name);
                 auto b = Find(t->named->name, true);
                 if (b.id) {
                     t->kind = TY_GENERIC;
@@ -90,6 +120,7 @@ struct SourceBinder {
     }
     void Function(SFunction *sf) {
         Scope scope(*this);
+        enclosing.push_back(sf);
         auto previous = forward;
         forward = functions.size();
         Hide(sf->name, false, Find(sf->name).variable);
@@ -101,6 +132,7 @@ struct SourceBinder {
         for (auto t : sf->rets) Type(t);
         Walk(sf->body);
         forward = previous;
+        enclosing.pop_back();
     }
     // An implicit it may be a runtime argument or a function from outside
     // a zero-argument block. Ordinary parameters cannot receive functions:
@@ -128,7 +160,7 @@ struct SourceBinder {
                    ? id : nullptr;
     }
 
-    void Walk(Node *n) {
+    void Walk(Node *n, Call *parent = nullptr) {
         if (!n) return;
         if (auto cf = Is<ConstFor>(n)) {
             for (auto t : cf->types) Type(t);
@@ -194,7 +226,10 @@ struct SourceBinder {
         if (auto fv = Is<FunVal>(n)) {
             Scope scope(*this);
             // A zero-argument invocation does not create an implicit it.
-            if (!fv->explicit_params) Hide("it", false, Find("it").variable, true);
+            if (!fv->explicit_params) {
+                Hide("it", false, Find("it").variable, true);
+                bindings.back().supplier = parent && parent->trailing == fv ? parent : nullptr;
+            }
             for (auto &p : fv->params) Hide(p.name, false, fv);
             for (auto &p : fv->params) Type(p.type);
             Walk(fv->body);
@@ -212,6 +247,8 @@ struct SourceBinder {
             return;
         }
         if (auto id = Is<Ident>(n)) {
+            if (!parent || parent->callee != n || parent->args.size() != 1 || parent->trailing)
+                NoteGenericUse(id->name);
             auto binding = Find(id->name);
             n->expansionbinding = binding.id;
             id->lexicalbinding = binding.variable ? binding.variable : FunctionBinding(id->name);
@@ -239,10 +276,13 @@ struct SourceBinder {
         }
         if (auto c = Is<Call>(n)) {
             for (auto t : c->tyargs) Type(t);
-            c->Children([&](Node *child) { Walk(child); });
+            c->Children([&](Node *child) { Walk(child, c); });
             for (auto arg : c->args) {
-                if (auto id = AmbiguousIt(arg); id && !MayTakeFunctionArgument(c))
-                    id->lexicalbinding = nullptr;
+                if (auto id = AmbiguousIt(arg)) {
+                    if (!MayTakeFunctionArgument(c)) id->lexicalbinding = nullptr;
+                    else if (auto supplier = Find("it").supplier)
+                        ambiguousArguments.emplace_back(id, supplier);
+                }
             }
             return;
         }
@@ -266,6 +306,11 @@ struct SourceBinder {
 inline void BindSourceNames(Ast &ast) {
     SourceBinder binder(ast);
     for (auto n : ast.topdecls) binder.Walk(n);
+    // Resolve after all source bodies, including forward declarations, have
+    // been visited. A forwarded callback or any zero-argument invocation
+    // leaves the outer function among the possible captures.
+    for (auto [id, call] : binder.ambiguousArguments)
+        if (binder.SuppliesIt(call)) id->lexicalbinding = call->trailing;
 }
 
 } // namespace goose
