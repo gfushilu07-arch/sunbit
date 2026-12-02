@@ -1,0 +1,2 @@
+cannot replace a running coroutine
+coroutine_cleanup_reentrant.goose:10)

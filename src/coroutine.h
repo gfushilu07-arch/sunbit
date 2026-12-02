@@ -19,6 +19,9 @@ struct CoroutineLowering {
     unordered_map<VarDef *, string_view> fields;
     vector<Block *> states;
     set<int> continuations;
+    // Defers already registered on the source path being lowered, outer first.
+    vector<Defer *> cleanups;
+    size_t loopbase = 0;
 
     CoroutineLowering(TypeCheck &tc, FnSpec *source, TypeCheck::CoroutinePlan &plan)
         : tc(tc), ast(tc.ast), source(source), plan(plan), line(source->sf->line),
@@ -104,6 +107,7 @@ struct CoroutineLowering {
 
     void Collect(Node *n) {
         if (!n) return;
+        if (Is<Defer>(n)) return;  // Cleanup locals are private to that synchronous invocation.
         if (IsSynchRegion(n)) return;
         if (auto loop = Is<ForLoop>(n)) {
             if (loop->byref) tc.Error(loop, "a reference iteration variable cannot cross yield");
@@ -159,6 +163,24 @@ struct CoroutineLowering {
         return Write(l, Id(l, "#state"), Int(l, state));
     }
 
+    void AppendCleanups(Block *b, size_t base) {
+        if (cleanups.size() == base) return;
+        // End a real defer scope at this exit, preserving the ordinary
+        // type checks, reverse execution order and nested cleanup semantics.
+        auto exit = ast.New<Block>(b->line);
+        for (size_t i = base; i < cleanups.size(); ++i)
+            exit->stmts.push_back(cleanups[i]->Clone(ast));
+        b->stmts.push_back(exit);
+    }
+
+    int Leave(Line l, size_t base, int next) {
+        if (base == cleanups.size()) return next;
+        int k = State(l);
+        AppendCleanups(states[k], base);
+        states[k]->stmts.push_back(Transition(l, next));
+        return k;
+    }
+
     int Deliver(Line l, int tag, Node *value, int continuation) {
         int k = State(l);
         auto b = states[k];
@@ -169,28 +191,53 @@ struct CoroutineLowering {
         result->type = step;
         result->inits.push_back(Event(l, tag, value ? Copy(value) : nullptr));
         b->stmts.push_back(result);
+        if (continuation == CoroutineDone) AppendCleanups(b, 0);
         b->stmts.push_back(Write(l, FieldAt(l, CoroutinePC), Int(l, continuation)));
         b->stmts.push_back(Ret(l, Id(l, "#event")));
         return k;
     }
 
     int Suspend(Yield *y, int next) {
+        if (!cleanups.empty()) {
+            auto d = cleanups.back();
+            tc.Error(y, "suspending with a pending defer requires a resource-owning coroutine frame",
+                     {{ LocOf(d), cat("this cleanup is still registered at the suspension (",
+                                      tc.Where(d->line), ":", d->line.col, ")") }});
+        }
         continuations.insert(next);
         return Deliver(y->line, 0, y->value, next);
     }
     int Finish(Line l, Node *value) { return Deliver(l, 1, value, CoroutineDone); }
 
-    int LowerBlock(Block *b, int next, int onbreak, int oncontinue) {
-        if (!ContainsTransfer(b)) {
+    int LowerBlock(Block *b, int next, int onbreak, int oncontinue, bool functionbody = false) {
+        if (!functionbody && !ContainsTransfer(b)) {
             int k = State(b->line);
             states[k]->stmts.push_back(Copy(b));
             states[k]->stmts.push_back(Transition(b->line, next));
             return k;
         }
-        if (b->tail) next = Lower(b->tail, next, onbreak, oncontinue);
-        for (auto i = b->stmts.rbegin(); i != b->stmts.rend(); ++i)
-            next = Lower(*i, next, onbreak, oncontinue);
+        auto base = cleanups.size();
+        for (auto n : b->stmts)
+            if (auto d = Is<Defer>(n)) cleanups.push_back(d);
+        if (functionbody && !source->rets.empty() && b->tail &&
+            b->tail->exprtype && b->tail->exprtype->kind != TY_VOID) {
+            next = Finish(b->tail->line, b->tail);
+        } else {
+            next = Leave(b->line, base, next);
+            if (b->tail) next = Lower(b->tail, next, onbreak, oncontinue);
+        }
+        // Reverse construction gives each exit exactly the registrations that
+        // execution has passed. Entering a loop iteration starts a new block.
+        for (auto i = b->stmts.rbegin(); i != b->stmts.rend(); ++i) {
+            if (Is<Defer>(*i)) cleanups.pop_back();
+            else next = Lower(*i, next, onbreak, oncontinue);
+        }
         return next;
+    }
+
+    int LowerLoopBody(Block *b, int repeat, int done) {
+        TypeCheck::Saved<size_t> entering(loopbase, cleanups.size());
+        return LowerBlock(b, repeat, done, repeat);
     }
 
     Node *Branch(Line l, Node *test, int yes, int no) {
@@ -210,7 +257,7 @@ struct CoroutineLowering {
     int LowerFor(ForLoop *loop, int next) {
         auto l = loop->line;
         int init = State(l), head = State(l), bind = State(l), advance = State(l);
-        int body = LowerBlock(loop->body, advance, next, advance);
+        int body = LowerLoopBody(loop->body, advance, next);
         auto range = Is<RangeExpr>(loop->iter);
         bool numeric = loop->iterkind == IK_RANGE || loop->iterkind == IK_COUNT;
         auto t = numeric ? loop->iter->exprtype : ast.inttypes[IS_I64];
@@ -296,13 +343,13 @@ struct CoroutineLowering {
         if (auto y = Is<Yield>(n)) return Suspend(y, next);
         if (auto w = Is<While>(n)) {
             int k = State(l);
-            int body = LowerBlock(w->body, k, next, k);
+            int body = LowerLoopBody(w->body, k, next);
             states[k]->stmts.push_back(Branch(l, Copy(w->cond), body, next));
             return k;
         }
         if (auto loop = Is<LoopExpr>(n)) {
             int head = State(l);
-            auto entry = LowerBlock(loop->body, head, next, head);
+            auto entry = LowerLoopBody(loop->body, head, next);
             states[head]->stmts.push_back(Transition(l, entry));
             return head;
         }
@@ -315,11 +362,11 @@ struct CoroutineLowering {
         }
         if (auto br = Is<Break>(n)) {
             if (onbreak < 0 || br->val) tc.Error(br, "expected a coroutine loop for this break");
-            return onbreak;
+            return Leave(l, loopbase, onbreak);
         }
         if (Is<Continue>(n)) {
             if (oncontinue < 0) tc.Error(n, "expected a coroutine loop for this continue");
-            return oncontinue;
+            return Leave(l, loopbase, oncontinue);
         }
         int k = State(l);
         auto b = states[k];
@@ -471,12 +518,7 @@ struct CoroutineLowering {
         auto end = source->rets.empty() ? Finish(line, nullptr) : State(line);
         if (!source->rets.empty())
             states[end]->stmts.push_back(CallName(line, "::assert", { ast.New<BoolLit>(line, false) }));
-        auto body = source->body;
-        int entry = body->tail && !source->rets.empty() && body->tail->exprtype && body->tail->exprtype->kind != TY_VOID
-                  ? Finish(body->tail->line, body->tail) : end;
-        if (body->tail && entry == end) entry = Lower(body->tail, end, -1, -1);
-        for (auto i = body->stmts.rbegin(); i != body->stmts.rend(); ++i)
-            entry = Lower(*i, entry, -1, -1);
+        int entry = LowerBlock(source->body, end, -1, -1, true);
         MergeStates(entry);
         Driver(plan.resume, entry, false);
         if (input) Driver(plan.start, entry, true);

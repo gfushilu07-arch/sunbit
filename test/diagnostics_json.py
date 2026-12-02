@@ -159,9 +159,16 @@ def check_diagnostics_json(exe, base):
                 [("param.goose", 2, 9), ("slots.goose", 1, 5), ("param.goose", 4, 1)],
                 "a by-value parameter owns its storage until its function ends", err)
 
+        fixtures = Path(__file__).resolve().parent / "errors_tc"
+        name = "coroutine_defer_live.goose"
+        diags, err = both(name, (fixtures / name).read_text(encoding="utf-8"))
+        require(len(diags) == 1 and (diags[0]["line"], diags[0]["col"]) == (4, 5) and
+                any(r["file"] == name and (r["line"], r["col"]) == (3, 5) and
+                    "this cleanup is still registered" in r["message"] for r in diags[0]["related"]) and
+                name + ":3:5" in err, "pending defer points to the suspension and registration", err)
+
         # A temporary has no variable declaration. A store through a merged
         # reference cannot identify which of the possible destinations owns it.
-        fixtures = Path(__file__).resolve().parent / "errors_tc"
         for name, labels in (
                 ("slice_field_temporary.goose", ["longer-lived destination 'h' declared"]),
                 ("store_inexact_call_result.goose", ["borrowed storage 'x' declared", "scope of 'x' ends"])):

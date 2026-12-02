@@ -173,9 +173,11 @@ async fn first_block() -> i64 {
 
 当前原型支持用固定值驱动的手动协程。编译器为每个特化生成一个私有帧、一个冷构造函数和恢复函数。进入恢复函数时先标记“运行中”，取得完整的交付值后才发布新的暂停点或完成状态。调用者可借用原帧驱动它。泛型和数组也必须遵守帧的复制限制。源级签名、结果枚举和用户调用位置可通过真正的编译器及 LSP 检查。[降低到状态机的实现](../../src/coroutine.h) · [两个实例与双向发送](../../test/codegen/coroutine_resume.goose) · [循环、匹配及默认值](../../test/codegen/coroutine_control.goose) · [编辑器协议用例](../../test/lsp/coroutine.goose)
 
-原型目前要求含暂停的复合表达式将 `yield` 写成单条语句或直接赋值。跨状态保存局部量的判定较保守，部分短命局部仍会占用帧槽。C2 的资源清理、C3 的执行器和 C4 的宿主 I/O 使用上文的目标契约，尚待实现与验收。
+原型目前要求含暂停的复合表达式将 `yield` 写成单条语句或直接赋值。跨状态保存局部量的判定较保守，部分短命局部仍会占用帧槽。后续阶段的放行条件见上表。
 
 冷构造现在先声明帧及其恢复签名，函数体的类型检查和局部槽生成可延至实际驱动或全局初始化结束。两个同类型全局帧可彼此嵌套驱动。计算交付值时经辅助函数再次驱动同一个运行中的帧，会在内层调用行终止。回调试图重新给运行中的帧赋值时，在赋值行终止。纯值帧处于冷态、暂停态或完成态时可以用新构造的帧替换。若全局初始化器真的恢复协程，依然要遵守全局赋值顺序。46 项定向检查涵盖了源码检查以及 TinyCC JIT、原生两个后端的 `-O0` 和 `-O2` 输出与诊断。[两个全局帧及嵌套驱动](../../test/codegen/coroutine_cold_global.goose) · [重入的调用行](../../test/runtime/coroutine_reentrant.goose) · [覆盖运行中帧的赋值行](../../test/runtime/coroutine_replace_running.goose) · [过早读取全局变量](../../test/errors_tc/coroutine_eager_global.goose)
+
+C1 提交 `4faa5b3d` 的 macOS arm64 基线通过 6,102 项检查，Tree-sitter 遍历 3,156 份源码。基线运行器使用同次构建的兼容入口 `goose` 验证既有 CLI 名称、缓存与帮助页。上面的协程定向检查使用 `bit`。本机基线保留了测试运行器列出的平台与 JIT 跳过项。[测试配置](../testing.md)
 
 下面的计数器对照在仓库根目录运行。`bit` 可换为本次构建的绝对路径。驱动程序交错测量同一输入，分别核对两边的校验和、帧大小和执行时间。生成程序声明的主线程数据栈区域数为零时，这个工作负载的数据栈高水位为零。C 的局部变量仍使用原生调用栈。恢复耗时包含驱动循环及分支，使用同一 C 编译器并关闭其函数内联，以保留恢复调用边界。
 
@@ -187,3 +189,8 @@ build/coroutine-counter/compare 10000000
 ```
 
 2026-12-02，macOS arm64、Clang 22.1.4。两边的帧均为 24 字节，校验和均为 50000005000000。Sunbit 主线程的数据栈区域为 0，手写 C 使用栈上的 `Counter`。每边交错跑八轮，丢弃首轮，剩余七轮按 CPU 时间取中位数。这次每次恢复连同调用方循环，Sunbit 为 5.081 ns，手写 C 为 2.623 ns。这个输入只有整数运算，测量范围限于单线程计数器。[Sunbit 计数器](../../bench/coroutine_counter/count.goose) · [同一进程内的手写 C 对照](../../bench/coroutine_counter/compare.c)
+
+
+### C2 已实现的作用域清理
+
+在一次恢复调用内，临时作用域可以使用同步 `defer`。控制流已登记的清理在离开块时倒序执行。`continue` 和 `break` 只清理离开的循环作用域，显式或隐式返回先构造 `Done` 值，再清理其余作用域并将帧标记为完成。清理期间帧仍处于运行态。清理体内的 `yield` 会在源码位置报错。当前编译器也会拒绝仍有待执行 defer 的暂停，并指向最近的一处登记。跨暂停持有的 `own Reader`、冷态移交和从暂停点提前关闭的实现与验收仍在 C2 内。[控制流与清理次序](../../test/codegen/coroutine_lexical_cleanup.goose) · [清理期间替换活动帧](../../test/runtime/coroutine_cleanup_reentrant.goose) · [清理体内暂停](../../test/errors_tc/coroutine_defer_suspend.goose) · [跨暂停的清理登记](../../test/errors_tc/coroutine_defer_live.goose) · [文件读取实测](sunbit-linear-resources-and-coroutines.md#r0-文件读取实测)

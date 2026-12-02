@@ -1,0 +1,15 @@
+Yield { 10 }
+Yield { 10 }
+outer 10
+Done { 10 }
+iteration 0
+iteration 1
+iteration 2
+last 11
+within last 11
+outer 11
+Done { 11 }
+scope 0
+scope 1
+Yield { 1 }
+Iteration.Done

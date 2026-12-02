@@ -646,6 +646,8 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
     auto sf = tc.frames[frameindex].sf;
     if (!sf || !sf->yieldtype || tc.frames[frameindex].isfunval)
         tc.Error(this, "yield must suspend its enclosing coroutine directly");
+    if (tc.InDeferBody())
+        tc.Error(this, "a defer body cannot suspend");
     auto output = tc.Subst(sf->yieldtype);
     tc.CheckValue(value, output);
     if (tc.ClassOf(output) != SC_FIXED || !tc.IsFlat(output))
