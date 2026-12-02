@@ -46,7 +46,8 @@ def main():
         env = {**os.environ, "GIT_INDEX_FILE": str(root / "empty-index")}
         subprocess.run([sys.executable, PACKAGER, "--stage-windows", "--build", build, "--out", staged],
                        env=env, check=True)
-        for rel in ("stdlib/os.goose", "examples/logq/query.goose", "examples/packidx/packindex/packindex.goose"):
+        for rel in ("stdlib/os.goose", "examples/logq/query.goose", "examples/logq/input.goose",
+                    "examples/packidx/packindex/packindex.goose"):
             assert (staged / rel).read_bytes() == (ROOT / rel).read_bytes(), rel
 
         # Use the installed layout and an existing directory at the final

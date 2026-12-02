@@ -1,5 +1,6 @@
 import os;
 import query;
+import input;
 
 let usage = "usage: logq [--level VALUE] [--count] [FILE|-]\n";
 
@@ -35,9 +36,12 @@ fn main() {
     let input: const u8[:] = if stdin { "stdin" } else { argv[file_arg] };
     var number = 0;
     var matches = 0;
-    fn consume(line: u8[:]) {
+    fn consume(line: u8[:]) -> bool {
         number += 1;
-        matches += query_line(line, input, number, level_arg != 0, argv[level_arg], count_only);
+        let result = query_line(line, input, number, level_arg != 0, argv[level_arg], count_only);
+        if result < 0 { return false; }
+        matches += result;
+        return true;
     }
 
     if stdin {
@@ -46,31 +50,27 @@ fn main() {
             let status = read_line_status(line);
             if status < 0 { write_stderr("stdin: cannot read input\n"); exit(1); }
             if status == 0 { break; }
-            consume(line);
+            if !consume(line) { exit(1); }
             line.clear();
         }
     } else {
-        var offset = 0;
         var line: u8[>..] = [];
-        loop {
-            var chunk: u8[>..] = [];
-            let size = read_file(input, offset, 65536, chunk);
-            if size < 0 { write_stderr(str(input, ": cannot read file\n")); exit(1); }
-            if size == 0 { break; }
-            offset += size;
+        fn consume_chunk(chunk: const u8[:]) -> bool {
             var start = 0;
             for byte, at in chunk {
                 if byte == '\n' {
                     line.append(chunk[start..at]);
                     let cr = line.len > 0 && line[line.len - 1] == '\r';
-                    consume(line[0..line.len - (if cr { 1 } else { 0 })]);
+                    if !consume(line[0..line.len - (if cr { 1 } else { 0 })]) { return false; }
                     line.clear();
                     start = at + 1;
                 }
             }
             line.append(chunk[start..]);
+            return true;
         }
-        if line.len > 0 { consume(line); }
+        let ok = each_file_chunk(input) { consume_chunk(it) };
+        if !ok || (line.len > 0 && !consume(line)) { exit(1); }
     }
     if count_only { write_stdout(str(matches, "\n")); }
     finish_output();
