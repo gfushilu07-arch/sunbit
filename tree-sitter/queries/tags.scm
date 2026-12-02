@@ -2,6 +2,10 @@
 (namespace_declaration name: (identifier) @name) @definition.module
 (function_declaration name: (identifier) @name) @definition.function
 (function_declaration name: (scoped_identifier name: (identifier) @name)) @definition.function
+(coroutine_declaration name: (identifier) @name) @definition.function
+(coroutine_declaration name: (scoped_identifier name: (identifier) @name)) @definition.function
+(async_declaration name: (identifier) @name) @definition.function
+(async_declaration name: (scoped_identifier name: (identifier) @name)) @definition.function
 (extern_member name: (identifier) @name) @definition.function
 (extern_member name: (scoped_identifier name: (identifier) @name)) @definition.function
 (struct_declaration name: (identifier) @name) @definition.struct

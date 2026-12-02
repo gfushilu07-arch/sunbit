@@ -28,6 +28,10 @@ inline void TypeCheck::CheckResourceUses() {
         }
         if (IsResource(t) && use != Consume && use != Destination)
             Error(n, "an owned result must be consumed");
+        if (auto y = Is<Yield>(n); y && y->awaits) {
+            visit(y->value, IsOwnedFrame(y->value->exprtype) ? Consume : Ordinary);
+            return;
+        }
         if (auto c = Is<Call>(n)) {
             if (pending && c->spec && !c->spec->needs.empty())
                 Error(c, "evaluate this possibly nonlocal call before transferring the resource",

@@ -586,7 +586,7 @@ inline void ForLoop::Dump(string &s, int ind) const {
 inline void Take::Dump(string &s, int ind) const { s += "take "; binding->Dump(s, ind); }
 
 inline void Yield::Dump(string &s, int ind) const {
-    s += "yield ";
+    s += awaits ? "await " : "yield ";
     value->Dump(s, ind);
 }
 
@@ -725,7 +725,7 @@ inline void FnDecl::Dump(string &s, int ind) const {
     if (sf->issimd) s += "simd ";
     if (sf->isinline) s += "inline ";
     if (sf->isrec) s += "recursive ";
-    if (sf->yieldtype) s += "coro ";
+    if (sf->yieldtype) s += sf->isasync ? "async " : "coro ";
     s += sf->isthread ? "thread_fn " : "fn ";
     s += sf->isnested ? sf->name : sf->qname;   // See VarDecl::Dump.
     DumpGenerics(s, sf->generics);
@@ -741,7 +741,7 @@ inline void FnDecl::Dump(string &s, int ind) const {
         }
     }
     s += ")";
-    if (sf->yieldtype) { s += " yields "; sf->yieldtype->Dump(s); }
+    if (sf->yieldtype && !sf->isasync) { s += " yields "; sf->yieldtype->Dump(s); }
     if (sf->receivetype) { s += " receives "; sf->receivetype->Dump(s); }
     if (sf->has_rets) {
         s += " -> ";

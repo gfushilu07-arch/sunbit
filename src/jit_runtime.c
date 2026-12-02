@@ -25,6 +25,7 @@ static void gs_jit_exit(int code);
 #include "runtime/runtime_os.h"
 
 static void gs_jit_exit(int code) {
+    gs_task_leave();  /* This program can exit while its root executor is running. */
     gs_jit_status = code;
     longjmp(gs_jit_jump, 1);
 }

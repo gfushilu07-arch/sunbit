@@ -1,6 +1,6 @@
 # Sunbit 协程、异步 I/O 与结构化并发
 
-完整方案评审稿，2026-12-02，Sunbit 源码基线 `dc36935f`。本页定义拟采纳的目标语义和接口。现行 `bit` 的线程、队列与数据栈行为见[语言规范](../goose_spec.md)。文中的语法和模块名供评审。
+完整方案评审稿，2026-12-02，设计起点为 Sunbit 提交 `dc36935f`。手动恢复、带资源的暂停和顺序异步调用链已接入 `bit`，可分别核对 [C1 用例](#c1-工作区原型与对照方法)、[C2 清理规则](#c2-手动协程的资源清理)及 [C3 当前实现](#c3-已接通的异步调用链)。任务组、异步流、取消及宿主 I/O 各节给出后续实现和验收目标。既有线程、队列和数据栈的契约见[语言规范](../goose_spec.md)。
 
 ## 1. 程序员能用它做什么
 
@@ -231,3 +231,46 @@ build/coroutine-counter/compare 10000000
 七个协程用例分别经过 `bit check --roundtrip`，并在 TinyCC JIT、原生 Clang 各执行 `-O0`、`-O2`。双向恢复用例还区分两个分支的登记、后续恢复新登记的清理，以及清理中读到的最终局部值。跨帧的非局部返回会在源位置报错。另一个用例让本地和形参中的静态字符串切片跨暂停，构造调用逐次核对来源，同一函数收到局部数组切片会在调用处报错。同步生成器的关闭不等待宿主 I/O 回调，后续异步阶段须由执行器承担这部分生命周期。[两个暂停点之间读取文件](../../test/codegen/coroutine_local_reader.goose) · [条件路径及双向发送](../../test/codegen/coroutine_suspended_cleanup.goose) · [间接非局部返回](../../test/errors_tc/coroutine_indirect_exit.goose) · [诊断协议](../../test/diagnostics_json.py)
 
 C2 审计在 macOS arm64 完成。基线快照通过 6,069 项检查，包含原生、TinyCC JIT 和三阶段自举，平台及可选图形模块跳过项按测试运行器记录。随后补验非局部退出的消费者、循环的 continue 和 break，以及驱动调用的发送实参试图消费同一帧。地址及未定义行为消毒器下，两个插桩文件程序的计数与未插桩运行的输出均符合预期。用独立 C 测试把运行态传给生成的关闭入口，Clang 两种优化级别均在给定调用行退出，退出码为 1。当前可跨暂停持有的外部资源是标准库的文件 Reader。任务、异步流和宿主 I/O 请求按后续阶段各自验收。
+
+### C3 已接通的异步调用链
+
+顶层 `async fn` 与手动协程共用 C 状态机。每个异步调用产生一个必须消费的冷帧。源程序可以用 `task::run` 接管它，用 `await` 把它转给父任务，或用 `task::discard` 在进入函数体之前关闭。普通函数仍可使用 `async` 和 `await` 作为名字。LSP 和 Tree-sitter 保留源程序的异步签名。[根执行器](../../stdlib/task.goose) · [编辑器回归](../../test/lsp/async_task.goose)
+
+顺序等待在父帧中为子帧分配一个固定位置。首次进入等待表达式时只求值一次实参；恢复父帧时，每次轮询子帧一次。子帧遇到 checkpoint，父帧保存等待位置并把同一个事件逐层交还根执行器。子帧正常返回后，父帧领取结果、消费子帧并继续。若父帧在等待处关闭，先关闭当前子帧，再按逆序执行父帧在该路径登记的清理。直接或间接递归需要运行时分配的帧槽，本次先在编译期诊断内嵌布局的环。[等待降级](../../src/coroutine.h) · [嵌套等待及具名任务移动](../../test/codegen/async_await.goose)
+
+`task::fail(code)` 是当前异步函数的终结操作。先求值错误码、执行本层清理，再将失败沿等待链传回。根执行器消费剩余各层帧后，调用方才收到 `Failed`。实测冷任务放弃、子任务失败和成功返回三条路径各转入两个 Reader；连同创建测试输入，宿主 CRT 记录七次打开与七次关闭，每对子句柄均先于父句柄关闭。两个原生线程还用消息队列互相等待，以保证两个 `task::run` 同时存活；同线程嵌套调用仍在源码调用行报错。[文件与失败用例](../../test/codegen/async_reader_failure.goose) · [跨线程执行器隔离](../../test/threads/async_thread_roots.goose)
+
+当前一个根只有一条可运行的等待链。评审后续任务组时须加入同级任务交错执行、组出口等待、取消与失败竞态、按需消费异步流的证据。调度器可以直接沿用现在的“一次轮询交还一个事件”契约，再以 FIFO 就绪队列选择下一项。Trio 0.30.0 的重新调度入口与 Swift 已实施的 SE-0304 分别说明就绪任务回到队列及组退出前等待子任务的约束。[Trio 调度实现](https://github.com/python-trio/trio/blob/v0.30.0/src/trio/_core/_run.py) · [Swift 结构化并发提案](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0304-structured-concurrency.md)
+
+本段审计在 macOS arm64 完成。完整基线通过 6,091 项，其中三阶段自举 21 项；另行验证 Tree-sitter 32 例、VS Code 43 例，以及 ASan 与 UBSan 下的文件句柄计数。原生双线程用例在两种优化级别各运行 50 次，均先输出 41 再输出 42。TinyCC JIT 验证单线程调用链；现有 JIT 无法运行声明宿主工作线程的程序。Linux、Windows 和发行归档按后续阶段分别验收。
+
+### C3 下一项实现与验收
+
+1. 给 `async scope g` 建立独立的词法作用域。成功的 `g.spawn(f())` 把冷帧转移到组持有的槽，在 FIFO 就绪队列尾部登记一次，调用方只取得一次性 join 句柄。每次登记保存槽号和代次，每次取出都核对代次与状态，已回收槽的迟到通知不能唤醒新任务。
+2. 让执行器每次从队首取得一个任务，轮询一次。checkpoint 将任务放回队尾；等待 join 的任务从队列移除，子任务完成清理后才唤醒它。计时器、通道及宿主 I/O 也通过这个登记入口报告就绪。每种帧由编译器生成类型匹配的轮询、关闭和领取结果入口，业务代码无法取得其 C 指针。
+3. 将组出口编译为可暂停的收尾状态。正常退出时先等子任务，提前离开时先请求取消。正在等待的子任务必须解除登记，清理完毕后组才发布结果并回收槽。用两个有检查点的子任务产生 `A1 B1 A2 B2` 并 join 得到 42；同一夹具在第一次交错后取消，检查不再运行业务语句、各层 defer 次数、句柄关闭顺序、槽复用后旧通知被忽略。异步流在此基础上增加消费者的逐项请求，未收到 next 时生产者保持暂停。
+
+下面是任务组的首个端到端验收输入。它只依赖检查点，在文件和网络 I/O 接入前即可验证调度顺序。预期的五行输出依次为 `A1`、`B1`、`A2`、`B2`、`Completed { 42 }`。
+
+```text
+import task;
+
+async fn piece(label: const u8[:], n: i64) -> i64 {
+    print(label, "1");
+    await task::checkpoint();
+    print(label, "2");
+    return n;
+}
+
+async fn total() -> i64 {
+    async scope g {
+        let a = g.spawn(piece("A", 20));
+        let b = g.spawn(piece("B", 22));
+        let x = await task::join(take a);
+        let y = await task::join(take b);
+        return x + y;
+    }
+}
+
+fn main() { print(task::run(total())); }
+```

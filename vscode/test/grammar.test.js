@@ -67,6 +67,14 @@ test('every compiler keyword is recognized without treating from as reserved', a
     assert.deepEqual(line[0].scopes, ['source.goose']);
 });
 
+test('async and coro highlight as declaration modifiers and remain valid names', async () => {
+    for (const modifier of ['async', 'coro']) {
+        const [declaration, ordinary] = await tokenize(`${modifier} fn sample() {}\nfn ${modifier}() {}`);
+        assert.ok(has(declaration, modifier, 'storage.modifier'));
+        assert.ok(has(ordinary, modifier, 'entity.name.function'));
+    }
+});
+
 test('all builtin calls and namespace declarations highlight', async () => {
     const builtins = fs.readFileSync(path.resolve(__dirname, '../../src/builtins.h'), 'utf8');
     const names = [...builtins.matchAll(/F\(B_\w+,\s*"(\w+)"/g)].map(match => match[1]).filter(name => !['len', 'cap'].includes(name));

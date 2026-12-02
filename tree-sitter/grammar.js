@@ -99,7 +99,7 @@ module.exports = grammar({
   extras: $ => [/\s/, /﻿/, $.line_comment, $.block_comment],
 
   // Block comments nest, which a regular token cannot match.
-  externals: $ => [$.block_comment, $._coro_open, $._fn_open, $._fn_close, $._yield],
+  externals: $ => [$.block_comment, $._coro_open, $._fn_open, $._fn_close, $._yield, $._async_open, $._await],
 
   supertypes: $ => [$._expression, $._type],
 
@@ -134,6 +134,7 @@ module.exports = grammar({
       $.type_alias_declaration,
       $.function_declaration,
       $.coroutine_declaration,
+      $.async_declaration,
       $.extern_block,
       $.variable_declaration,
     ),
@@ -217,6 +218,14 @@ module.exports = grammar({
     type_parameter: $ => seq(
       field('name', $.identifier),
       optional(seq(':', field('bound', $._type))),
+    ),
+
+    async_declaration: $ => seq(
+      'async', 'fn', field('name', $._qualified_name),
+      optional(field('type_parameters', $.type_parameters)),
+      field('parameters', $.parameters),
+      optional(seq('->', field('result', $._type))),
+      field('body', alias($._async_body, $.block)),
     ),
 
     coroutine_declaration: $ => seq(
@@ -408,6 +417,7 @@ module.exports = grammar({
     block: $ => seq('{', optional($._block_body), '}'),
     _function_body: $ => seq(alias($._fn_open, '{'), optional($._block_body), alias($._fn_close, '}')),
     _coroutine_body: $ => seq(alias($._coro_open, '{'), optional($._block_body), alias($._fn_close, '}')),
+    _async_body: $ => seq(alias($._async_open, '{'), optional($._block_body), alias($._fn_close, '}')),
 
     _block_body: $ => choice(
       seq(repeat1($._statement), optional($._tail_expression)),
@@ -552,9 +562,11 @@ module.exports = grammar({
     ),
 
     yield_expression: $ => prec.right(seq(alias($._yield, 'yield'), field('value', $._expression))),
+    await_expression: $ => prec.right(seq(alias($._await, 'await'), field('value', $._expression))),
 
     _jump_expression: $ => choice(
       $.yield_expression,
+      $.await_expression,
       $.return_expression,
       $.break_expression,
       $.continue_expression,

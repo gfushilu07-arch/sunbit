@@ -83,6 +83,11 @@ inline Val TypeCheck::CheckCall(Call *c, TypeExpr *expected) {
 
 inline Val TypeCheck::CheckNamedCall(Call *c, Ident *id, TypeExpr *expected) {
     if (c->intrinsic) return CheckBuiltin(c, *LookupBuiltin(GlobalLeaf(id->name)), c->args, nullptr);
+    if (c->taskdriver) {
+        vector<SFunction *> drivers = {c->taskdriver};
+        Node *receiver = nullptr;
+        return ResolveCall(c, drivers, nullptr, id->name, nullptr, receiver, SaveFlow(), nullptr, expected);
+    }
     if (!id->expansionerror.empty()) Error(id, string(id->expansionerror));
     // A variable in scope hides the functions of its name (§11.1). A global
     // one does not: no variable can be called, so the call names the
@@ -103,6 +108,14 @@ inline Val TypeCheck::CheckNamedCall(Call *c, Ident *id, TypeExpr *expected) {
     if (cands.empty()) {
         DefaultScopeName(id->name, c, false);
         cands = ast.LookupFunctions(id->name, id->ns);
+        if (ast.IsTaskModule(c->line.fileidx)) {
+            // The executor dispatches its own protocol. An application may
+            // extend the namespace without replacing an internal overload.
+            erase_if(cands, [&](SFunction *sf) {
+                return sf->ns == "task" && !ast.IsTaskModule(sf->line.fileidx) &&
+                       !(sf->corodriver && sf->corodriver->sf->isasync);
+            });
+        }
     }
     // The builtins are global: `::f` reaches one past a namespaced f, and
     // `ns::f` never names one.
@@ -481,6 +494,15 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
         denv = ParamDefaultEnv(best);
         AddParamDefaults(c, best, argnodes, argvals, prenode != nullptr, denv);
     }
+    if (ast.IsTaskModule(best.sf->line.fileidx) && (best.sf->name == "run" || best.sf->name == "discard")) {
+        auto t = best.paramtypes.size() == 1 ? best.paramtypes.front() : nullptr;
+        if (!t || !IsCoroutineFrame(t) || !t->struc->st->coroframe->sf->isasync)
+            Error(c, "expected a cold operation produced by async fn");
+    }
+    if (!c->taskdriver && !ast.IsTaskModule(c->line.fileidx) &&
+        ((best.sf->corodriver && best.sf->corodriver->sf->isasync) ||
+         (best.sf->isextern && ast.IsTaskModule(best.sf->line.fileidx))))
+        Error(c, "the task executor driver is private");
     if (best.sf->isextern && FileFunction(best.sf) && !ast.IsFileModule(c->line.fileidx))
         Error(c, "the native file resource bridge is private");
     RecheckArgs(c, cands, best, denv, argnodes, argvals, entry);
@@ -505,6 +527,14 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
     c->SetArgNodes(argnodes);
     c->spec = spec;
     CheckCalleeRelative(c, spec, argvals);
+    if (TaskFailure(best.sf)) {
+        if (best.paramtypes.size() != 1 || !TypeEq(best.paramtypes.front(), ast.inttypes[IS_I64]))
+            Error(c, "task::fail requires one i64 error code");
+        if (frames.empty() || !frames.back().sf || !frames.back().sf->isasync ||
+            frames.back().isfunval || InDeferBody())
+            Error(c, "task::fail must exit its enclosing async fn directly");
+        ResourceExit(frames.back().scopebase, frames.back().varbase, false);
+    }
     ApplyCalleeFlow(spec);
     WarnDeprecatedCall(*this, c, name, best.sf);
     return CallResult(c, spec, argvals);
@@ -2759,6 +2789,8 @@ inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
     // own (_exit), and a keyword not, since the C would not compile.
     if (sf->cname.starts_with("gs_file_reader_") && !FileFunction(sf))
         Error(sf->line, "the native file resource bridge is private");
+    if (sf->cname.starts_with("gs_task_") && !ast.IsTaskModule(sf->line.fileidx))
+        Error(sf->line, "the task executor driver is private");
     auto ident = !sf->cname.empty() && !isdigit((unsigned char)sf->cname[0]);
     for (auto c : sf->cname)
         if (!(isalnum((unsigned char)c) || c == '_')) ident = false;
@@ -3932,8 +3964,10 @@ inline FnSpec *TypeCheck::EnsureThreadSpec(SFunction *sf, Line l) {
     if (!sf->specs.empty()) {
         // Its one check failed (FnSpec::failed): what that reported stands
         // for this spawn too.
-        if (sf->specs[0]->failed) throw Abandoned {};
-        return sf->specs[0];
+        auto spec = sf->specs[0];
+        if (spec->failed) throw Abandoned {};
+        if (!corowitness && !spec->body && !spec->inprogress) CheckSpecBody(spec, nullptr, l);
+        return spec;
     }
     if (!sf->generics.empty()) Error(l, cat("thread_fn ", sf->name, " cannot be generic"));
     if (sf->has_rets) Error(l, cat("thread_fn ", sf->name, " cannot return values"));
@@ -3953,7 +3987,9 @@ inline FnSpec *TypeCheck::EnsureThreadSpec(SFunction *sf, Line l) {
     noview.cls = -1;
     spec->views.resize(spec->argtypes.size(), noview);
     sf->specs.push_back(spec);
-    CheckSpecBody(spec, nullptr, l);
+    // Typing a source coroutine only needs the spawn signature. Its worker
+    // is an independent executable root and must see fully lowered drivers.
+    if (!corowitness) CheckSpecBody(spec, nullptr, l);
     return spec;
 }
 

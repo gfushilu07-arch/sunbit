@@ -677,7 +677,22 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
     if (tc.InDeferBody())
         tc.Error(this, "a defer body cannot suspend");
     auto output = tc.Subst(sf->yieldtype);
-    tc.CheckValue(value, output);
+    Val v = tc.VoidVal();
+    if (awaits) {
+        auto operand = tc.CheckValue(value, nullptr);
+        if (IsCoroutineFrame(operand.type) && operand.type->struc->st->coroframe->sf->isasync) {
+            tc.NoRelRefCopy(value, operand.type);
+            auto child = operand.type->struc->st->coroframe;
+            if (tc.coroutines.at(child).checking)
+                tc.Error(this, "recursive await requires an indirect task frame");
+            tc.FinishCoroutine(child);
+            if (!child->rets.empty()) v.type = child->rets.front();
+        } else if (!tc.TypeEq(output, operand.type)) {
+            tc.Error(this, "await expects a cold async operation or a task wait");
+        }
+    } else {
+        tc.CheckValue(value, output);
+    }
     if (tc.ClassOf(output) != SC_FIXED || !tc.IsFlat(output))
         tc.Error(this, "a yielded value must be fixed-size and contain no borrow");
     for (size_t i = tc.frames[frameindex].varbase; i < tc.vars.size(); ++i) {
@@ -699,7 +714,6 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
             tc.Error(this, cat("cannot suspend while ", local->name, " is in scope: its type ",
                                tc.TypeStr(local->type), " requires storage or a borrow"));
     }
-    Val v = tc.VoidVal();
     if (sf->receivetype) v.type = tc.Subst(sf->receivetype);
     return v;
 }

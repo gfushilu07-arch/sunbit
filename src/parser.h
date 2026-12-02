@@ -302,7 +302,7 @@ struct Parser {
     }
 
     bool AtCoro() {
-        return lex.tok == T_IDENT && lex.attr == "coro" && lex.PeekTok() == T_FN;
+        return lex.tok == T_IDENT && (lex.attr == "coro" || lex.attr == "async") && lex.PeekTok() == T_FN;
     }
 
     // `inline` is a keyword only before a function declaration (§7.13): it
@@ -880,8 +880,10 @@ struct Parser {
         }
         bool coroutine = AtCoro();
         if (coroutine) {
+            sf->isasync = lex.attr == "async";
             if (nested || sf->isextern || sf->isexport || sf->issimd || sf->isinline)
-                Error("coro fn requires a top-level Sunbit function body");
+                Error(sf->isasync ? "async fn requires a top-level Sunbit function body" :
+                                    "coro fn requires a top-level Sunbit function body");
             lex.Next();
         }
         sf->isrec = IsNext(T_RECURSIVE);
@@ -938,7 +940,9 @@ struct Parser {
                 if (!IsNext(T_COMMA)) break;
             }
             Expect(T_RPAREN, "function declaration");
-            if (coroutine) {
+            if (sf->isasync) {
+                sf->yieldtype = NewUnresolvedType("task::Wait", sf->line);
+            } else if (coroutine) {
                 if (lex.tok != T_IDENT || lex.attr != "yields")
                     Error("expected yields and the coroutine's output type");
                 lex.Next();
@@ -1322,10 +1326,10 @@ struct Parser {
 
     Node *ParseExpr() {
         auto line = CurLine();
-        if (curfn && curfn->yieldtype && lex.tok == T_IDENT && lex.attr == "yield") {
+        if (curfn && curfn->yieldtype && lex.tok == T_IDENT && lex.attr == (curfn->isasync ? "await" : "yield")) {
             lex.Next();
             auto sub = Sub(no_struct_lit);
-            return Finish(New<Yield>(line, ParseExpr()));
+            return Finish(New<Yield>(line, ParseExpr(), curfn->isasync));
         }
         switch (lex.tok) {
             case T_IF: {

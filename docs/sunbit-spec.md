@@ -25,6 +25,8 @@ Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调
 
 当手动协程接收 Reader，或某个 `yield` 位于已登记的 `defer` 作用域内时，构造调用交付一个必须消费的帧。可用 `defer coro::close(take frame);` 登记关闭，再通过原变量调用 start 或 resume。`coro::close(take frame)` 在冷态逆序归还转入的 Reader，在暂停态逆序执行该路径仍有效的清理，在 Done 后只消费帧。沿分支或通过函数移交帧须维持唯一归属。越过协程边界的间接非局部返回在编译期报错。[可执行的文件用例](../test/codegen/coroutine_owned_reader.goose) · [双向恢复与条件清理](../test/codegen/coroutine_suspended_cleanup.goose) · [帧归属诊断](../test/errors_tc/coroutine_frame_ownership.goose)
 
+导入标准库 `task` 后，顶层 `async fn f(...) -> R` 的调用构造冷任务。可以将它交给 `task::run(f())`，也可以在另一个异步函数里写 `let n = await f();` 或 `return await f();`。具名任务通过 `take` 转移。等待子任务时，检查点返回根执行器；恢复后从同一子帧继续。`task::discard(take op)` 消费尚未进入的冷任务。`task::fail(code)` 退出异步调用链，各层依次清理，调用方收到 `Failed { code }`。普通返回交付 `Completed { value }`，无返回值时 value 为 `task::Unit.Value`。同一线程一次运行一个根。当前工作区使用内嵌子帧，递归 await 会在编译期报错。任务组、外部取消与异步流的完整契约见[协程方案](design/sunbit-coroutines.md)。[嵌套等待](../test/codegen/async_await.goose) · [持有 Reader 的失败路径](../test/codegen/async_reader_failure.goose)
+
 ## 已知失败与修复顺序
 
 按固定提交的夹具首行计数，共 **19** 个：11 个应拒绝却被接受，5 个合法程序在类型检查阶段遭拒，2 个合法程序在 C 生成阶段报错，1 个程序在特定优化级别产生错误输出。同一夹具可以在多个后端或优化级别各记录一次 XFAIL。表中条款是正确行为的依据，分级是 Sunbit 对候选包的处置建议。[上游测试判定规则](testing.md#known-fixture-failures)

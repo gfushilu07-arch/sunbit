@@ -320,13 +320,14 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
         auto fileidx = (int)ast.sources.size();
         ast.sources.emplace_back(path, std::move(contents));
         ast.filepkg.push_back(pkg);
-        if (PathStem(path) == "file") {
+        auto stem = PathStem(path);
+        if (stem == "file" || stem == "task") {
             for (auto &dir : stdlibdirs) {
-                auto candidate = cat(dir, "file.goose");
+                auto candidate = cat(dir, stem, ".goose");
                 if (!available(candidate)) continue;
                 std::error_code ec;
                 if (candidate == path || filesystem::equivalent(path, candidate, ec))
-                    ast.filemodule = fileidx;
+                    (stem == "file" ? ast.filemodule : ast.taskmodule) = fileidx;
                 break;
             }
         }

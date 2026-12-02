@@ -2506,7 +2506,11 @@ struct TypeCheck {
                (name.empty() || sf->name == name);
     }
     bool ResourceClose(SFunction *sf) const {
-        return FileFunction(sf, "close") || (sf && sf->corodriver && sf->name == "close");
+        return FileFunction(sf, "close") || (sf && ast.IsTaskModule(sf->line.fileidx) && sf->name == "discard") ||
+               (sf && sf->corodriver && (sf->name == "close" || sf->name == "dispose"));
+    }
+    bool TaskFailure(SFunction *sf) const {
+        return sf && ast.IsTaskModule(sf->line.fileidx) && sf->name == "fail";
     }
     bool DriverSlot(Node *n) const {
         auto dot = Is<Dot>(n);

@@ -706,6 +706,9 @@ def check_lsp_protocol(exe, base):
     coroutine = fixtures / "coroutine.goose"
     coroutine_text = coroutine.read_text(encoding="utf-8")
     queries(coroutine, coroutine_text, open_fixture(coroutine, coroutine_text))
+    asynchronous = fixtures / "async_task.goose"
+    asynchronous_text = asynchronous.read_text(encoding="utf-8")
+    queries(asynchronous, asynchronous_text, open_fixture(asynchronous, asynchronous_text))
     reader = fixtures / "file_reader.goose"
     reader_text = reader.read_text(encoding="utf-8")
     queries(reader, reader_text, open_fixture(reader, reader_text))

@@ -5,6 +5,7 @@
   "patterns": [
     { "include": "#comments" },
     { "include": "#strings" },
+    { "match": "\\b(?:async|coro)\\b(?=\\s+fn\\b)", "name": "storage.modifier.goose" },
     { "match": "\\broot\\b(?=\\s+struct\\b)", "name": "storage.modifier.goose" },
     { "match": "\\bdeprecated\\b(?=\\s+(\"[^\"]*\"\\s+)?(checkfree|inline|simd|recursive|export|extern|fn|thread_fn)\\b)", "name": "storage.modifier.goose" },
     { "include": "#declarations" },

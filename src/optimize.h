@@ -925,7 +925,7 @@ inline Node *ConstIf::Opt(Optimizer &) { assert(false); return nullptr; }
 // through ordinary result locations after that proof.
 inline Node *Take::Cp1(Inliner &inl) const { return inl.Cp(binding); }
 inline Node *Take::Opt(Optimizer &o) { return binding->Opt(o); }
-inline Node *Yield::Cp1(Inliner &inl) const { return inl.ast.New<Yield>(line, inl.Cp(value)); }
+inline Node *Yield::Cp1(Inliner &inl) const { return inl.ast.New<Yield>(line, inl.Cp(value), awaits); }
 inline Node *Yield::Opt(Optimizer &o) { value = value->Opt(o); return this; }
 inline Node *ConstQuery::Cp1(Inliner &) const { assert(false); return nullptr; }
 inline Node *ConstQuery::Opt(Optimizer &) { assert(false); return nullptr; }

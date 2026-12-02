@@ -166,6 +166,7 @@ inline Node *Call::Clone1(Ast &ast) const {
     for (auto t : tyargs) c->tyargs.push_back(ast.CloneExpansionType(t));
     c->implicit = implicit;
     c->intrinsic = intrinsic;
+    c->taskdriver = taskdriver;
     for (size_t i = 0; i < args.size(); i++)
         if (!IsDefaultArg(i)) c->args.push_back(args[i]->Clone(ast));
     c->trailing = (FunVal *)CloneOrNull(ast, (Node *)trailing);
@@ -268,7 +269,7 @@ inline Node *ForLoop::Clone1(Ast &ast) const {
 }
 
 inline Node *Take::Clone1(Ast &ast) const { return ast.New<Take>(line, CloneOrNull(ast, binding)); }
-inline Node *Yield::Clone1(Ast &ast) const { return ast.New<Yield>(line, value->Clone(ast)); }
+inline Node *Yield::Clone1(Ast &ast) const { return ast.New<Yield>(line, value->Clone(ast), awaits); }
 
 inline Node *Return::Clone1(Ast &ast) const {
     auto r = ast.New<Return>(line);

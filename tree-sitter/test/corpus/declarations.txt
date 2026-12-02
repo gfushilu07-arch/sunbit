@@ -439,3 +439,74 @@ fn named(r: own::Reader) { take<i64>(4); }
             (primitive_type))
           (argument_list
             (int_literal)))))))
+
+========================================
+Async suspension and nested ordinary functions
+========================================
+
+async fn item(n: i64) -> i64 {
+    fn nested() -> i64 { return await(1); }
+    await task::checkpoint();
+    return nested() + n;
+}
+fn await(async: i64) -> i64 { return async; }
+fn async() -> i64 { return await(1); }
+
+---
+
+(source_file
+  (async_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (primitive_type)
+    (block
+      (function_declaration
+        (identifier)
+        (parameters)
+        (primitive_type)
+        (block
+          (expression_statement
+            (return_expression
+              (call_expression
+                (identifier)
+                (argument_list
+                  (int_literal)))))))
+      (expression_statement
+        (await_expression
+          (call_expression
+            (scoped_identifier
+              (identifier)
+              (identifier))
+            (argument_list))))
+      (expression_statement
+        (return_expression
+          (binary_expression
+            (call_expression
+              (identifier)
+              (argument_list))
+            (identifier))))))
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (primitive_type)
+    (block
+      (expression_statement
+        (return_expression
+          (identifier)))))
+  (function_declaration
+    (identifier)
+    (parameters)
+    (primitive_type)
+    (block
+      (expression_statement
+        (return_expression
+          (call_expression
+            (identifier)
+            (argument_list
+              (int_literal))))))))

@@ -58,11 +58,13 @@ struct CoroutineLowering {
     void Declare() {
         layout = new SStruct();
         ast.structs.push_back(layout);
-        layout->coroframe = true;
+        layout->coroframe = source;
         layout->line = layout->end = line;
         layout->name = layout->qname = ast.Intern(cat("#coroutine", ast.structs.size()));
         plan.frame = frame = ast.StructOf(layout, {}, line);
-        if (any_of(source->argtypes.begin(), source->argtypes.end(), IsFileReader) ||
+        if (source->sf->isasync && ast.taskmodule < 0)
+            tc.Error(line, "async fn requires import task from the standard library");
+        if (source->sf->isasync || any_of(source->argtypes.begin(), source->argtypes.end(), IsFileReader) ||
             SuspendsWithDefer(source->sf->body)) {
             layout->driverref = ast.RefTo(frame, line);
             ast.hasresources = true;
@@ -89,13 +91,14 @@ struct CoroutineLowering {
             lit->inits.push_back({ field, value });
         }
         ctor->body->stmts.push_back(Ret(line, lit));
-        plan.resume = DeclareDriver("resume", false);
+        plan.resume = DeclareDriver(source->sf->isasync ? "poll" : "resume", false);
         if (input) plan.start = DeclareDriver("start", true);
         if (layout->driverref) {
-            plan.close = Function("coro", "close", nullptr);
+            plan.close = Function(source->sf->isasync ? "task" : "coro",
+                                  source->sf->isasync ? "dispose" : "close", nullptr);
             plan.close->corodriver = source;
             plan.close->params.push_back({ "#frame", line, frame, nullptr, true });
-            ast.NS("coro").functionmap["close"].push_back(plan.close);
+            ast.NS(plan.close->ns).functionmap[plan.close->name].push_back(plan.close);
         }
     }
 
@@ -118,8 +121,13 @@ struct CoroutineLowering {
     }
 
     void Allocate(VarDef *v) {
-        if (!IsFileReader(v->type) && !IsOpenResult(v->type) &&
-            !tc.CoroutineStaticSlice(v->type, v->ref)) CheckStored(v->type, v->line);
+        if (IsOwnedFrame(v->type) && source->sf->isasync && v->type->struc->st->coroframe->sf->isasync) {
+            auto child = v->type->struc->st->coroframe;
+            if (tc.coroutines.at(child).checking)
+                tc.Error(v->line, "recursive task storage requires an indirect task frame");
+            tc.FinishCoroutine(child);
+        } else if (!IsFileReader(v->type) && !IsOpenResult(v->type) &&
+                   !tc.CoroutineStaticSlice(v->type, v->ref)) CheckStored(v->type, v->line);
         auto name = ast.Intern(cat("#slot", fields.size()));
         fields.emplace(v, name);
         AddField(name, v->type, v->line);
@@ -127,6 +135,7 @@ struct CoroutineLowering {
 
     bool ContainsTransfer(Node *n) {
         if (!n || Is<FnDecl>(n) || Is<FunVal>(n)) return false;
+        if (auto c = Is<Call>(n); c && c->spec && tc.TaskFailure(c->spec->sf)) return true;
         if (Is<Yield>(n) || Is<Return>(n) || Is<Break>(n) || Is<Continue>(n)) return true;
         bool found = false;
         n->Children([&](Node *child) { if (!found) found = ContainsTransfer(child); });
@@ -230,7 +239,59 @@ struct CoroutineLowering {
         return k;
     }
 
+    bool AwaitsChild(Yield *y) {
+        return y && y->awaits && y->value->exprtype && IsCoroutineFrame(y->value->exprtype);
+    }
+
+    // A pending child is part of this activation. Each parent poll polls it
+    // once and forwards its wait to the executor. Its slot is initialized
+    // only on first entry; closing at the poll label unwinds child first.
+    int AwaitChild(Yield *y, Node *target, int next) {
+        auto l = y->line;
+        auto childtype = y->value->exprtype;
+        auto &child = tc.coroutines.at(childtype->struc->st->coroframe);
+        auto slot = ast.Intern(cat("#child", layout->fields.size()));
+        AddField(slot, childtype, l);
+        auto drive = [&](SFunction *fn, bool consume) {
+            auto c = ast.New<Call>(l, Id(l, fn->qname));
+            c->taskdriver = fn;
+            Node *storage = FieldAt(l, slot);
+            c->args.push_back(consume ? ast.New<Take>(l, storage) : storage);
+            return c;
+        };
+        int start = State(l), poll = State(l);
+        states[start]->stmts.push_back(Write(l, FieldAt(l, slot), Copy(y->value)));
+        states[start]->stmts.push_back(Transition(l, poll));
+        auto match = ast.New<MatchExpr>(l, drive(child.resume, false));
+        auto arm = [&](string_view tag, string_view binding) {
+            auto &a = match->arms.emplace_back();
+            a.pat.kind = P_LIST;
+            a.pat.items.push_back({Id(l, tag)});
+            a.pat.binder = binding;
+            a.pat.binderline = l;
+            auto b = ast.New<Block>(l);
+            a.body = b;
+            return b;
+        };
+        auto pending = arm("Yield", "#pending");
+        pending->stmts.push_back(Write(l, FieldAt(l, CoroutinePC), Int(l, poll)));
+        pending->stmts.push_back(Ret(l, Event(l, 0, ast.New<Dot>(l, Id(l, "#pending"), "value"))));
+        auto done = arm("Done", target ? "#completed" : "");
+        if (target) done->stmts.push_back(Write(l, target, ast.New<Dot>(l, Id(l, "#completed"), "value")));
+        done->stmts.push_back(drive(child.close, true));
+        done->stmts.push_back(Transition(l, next));
+        states[poll]->stmts.push_back(match);
+        continuations.insert(poll);
+        auto &registered = suspendedcleanups[poll];
+        registered = cleanups;
+        auto cleanup = ast.New<Block>(l);
+        cleanup->stmts.push_back(drive(child.close, true));
+        registered.push_back(ast.New<Defer>(l, cleanup));
+        return start;
+    }
+
     int Suspend(Yield *y, int next) {
+        if (AwaitsChild(y)) return AwaitChild(y, nullptr, next);
         if (plan.close) {
             auto existing = suspendedcleanups.find(next);
             if (existing != suspendedcleanups.end() && existing->second != cleanups) {
@@ -245,7 +306,13 @@ struct CoroutineLowering {
         continuations.insert(next);
         return Deliver(y->line, 0, y->value, next);
     }
-    int Finish(Line l, Node *value) { return Deliver(l, 1, value, CoroutineDone); }
+    int Finish(Line l, Node *value) {
+        if (auto y = Is<Yield>(value); AwaitsChild(y)) {
+            auto slot = Scratch(y->exprtype, l);
+            return AwaitChild(y, FieldAt(l, slot), Deliver(l, 1, FieldAt(l, slot), CoroutineDone));
+        }
+        return Deliver(l, 1, value, CoroutineDone);
+    }
 
     int LowerBlock(Block *b, int next, int onbreak, int oncontinue, bool functionbody = false) {
         if (!functionbody && !ContainsTransfer(b)) {
@@ -366,6 +433,14 @@ struct CoroutineLowering {
 
     int Lower(Node *n, int next, int onbreak, int oncontinue) {
         auto l = n->line;
+        if (auto c = Is<Call>(n); c && c->spec && tc.TaskFailure(c->spec->sf)) {
+            auto wait = tc.Subst(source->sf->yieldtype);
+            auto tag = wait->kind == TY_ENUM ? wait->enu->en->FindVariant("Failure") : nullptr;
+            if (!tag) tc.Error(c, "task::fail requires the standard task::Wait.Failure variant");
+            auto failure = ast.New<StructLit>(l, ast.VariantTypeOf(wait, tag, l));
+            failure->inits.push_back({"code", Copy(c->args.front())});
+            return Deliver(l, 0, failure, CoroutineDone);
+        }
         if (IsSynchRegion(n)) {
             int k = State(l);
             states[k]->stmts.push_back(Copy(n));
@@ -424,6 +499,7 @@ struct CoroutineLowering {
             b->stmts.push_back(Copy(n));
         }
         auto y = Is<Yield>(rhs);
+        if (AwaitsChild(y)) return AwaitChild(y, target, next);
         if (y && !input) tc.Error(y, "a yield used as a value requires a receives type");
         if (rhs) b->stmts.push_back(Write(l, target, y ? Id(l, "#input") : Copy(rhs)));
         b->stmts.push_back(Transition(l, next));
@@ -479,12 +555,12 @@ struct CoroutineLowering {
     }
 
     SFunction *DeclareDriver(string_view name, bool first) {
-        auto fn = Function("coro", name, step);
+        auto fn = Function(source->sf->isasync ? "task" : "coro", name, step);
         fn->corodriver = source;
         fn->isrec = true;
         fn->params.push_back({ "#frame", line, layout->driverref ? layout->driverref : ast.RefTo(frame, line) });
         if (input && !first) fn->params.push_back({ "#input", line, input });
-        ast.NS("coro").functionmap[name].push_back(fn);
+        ast.NS(fn->ns).functionmap[name].push_back(fn);
         return fn;
     }
 

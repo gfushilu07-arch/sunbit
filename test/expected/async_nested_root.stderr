@@ -1,0 +1,2 @@
+task::run cannot nest on the same thread
+async_nested_root.goose:7)

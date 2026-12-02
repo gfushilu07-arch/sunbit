@@ -1113,6 +1113,7 @@ NODE(Call)
     // (TypeCheck::ConstNamesIn).
     bool implicit = false;
     bool intrinsic = false;     // A compiler-generated call with fixed builtin semantics.
+    SFunction *taskdriver = nullptr; // Exact private child driver selected by await lowering.
     // Filled by typecheck: exactly one resolution among these.
     FnSpec *spec = nullptr;             // A direct call to one specialization.
     vector<FnSpec *> dispatch;          // Case-function tag dispatch, per variant.
@@ -1424,7 +1425,8 @@ NODE_END
 
 NODE(Yield)
     Node *value;
-    Yield(Line l, Node *v) : Node(l, NKind), value(v) {}
+    bool awaits;                 // An executor wait rather than a user delivery.
+    Yield(Line l, Node *v, bool awaits = false) : Node(l, NKind), value(v), awaits(awaits) {}
 NODE_END
 
 NODE(Return)
@@ -1542,6 +1544,7 @@ struct SFunction {
     vector<GenericParam> generics;
     vector<Param> params;
     vector<TypeExpr *> rets;    // Empty + !has_rets = inferred/none.
+    bool isasync = false;           // Driven by the task executor.
     TypeExpr *yieldtype = nullptr;   // Non-null for a coroutine, the type sent to its driver.
     TypeExpr *receivetype = nullptr; // Value of a yield expression on resumption, if declared.
     bool has_rets = false;
@@ -1606,7 +1609,7 @@ struct SStruct {
     Line end;                   // As SFunction::end.
     string_view doc;            // As SFunction::doc.
     bool filereader = false;  // The standard library file resource declaration.
-    bool coroframe = false;     // Private activation storage; only the constructor produces a value.
+    FnSpec *coroframe = nullptr; // Specialization that owns this private activation layout.
     TypeExpr *driverref = nullptr; // Unique driver borrow of a frame with a close obligation.
     bool isroot = false;       // Explicit owning layout (docs/design/root_structs.md).
     vector<GenericParam> generics;
@@ -2689,6 +2692,8 @@ struct Ast {
     vector<Package> packages;
     vector<int> filepkg;                                // Per source, its package.
     int filemodule = -1;       // The configured stdlib/file.goose, including when opened as the entry file.
+    int taskmodule = -1;
+    bool IsTaskModule(int fileidx) const { return fileidx >= 0 && fileidx == taskmodule; }
     bool IsFileModule(int fileidx) const { return fileidx >= 0 && fileidx == filemodule; }
     bool StdlibFile(int fileidx) const {
         if (fileidx < 0 || fileidx >= (int)filepkg.size()) return false;

@@ -56,10 +56,13 @@ inline SEnum *DeclareCoroutineResult(Ast &ast, Line line, bool hasresult) {
 }
 
 inline void ResolveTypeNames(Ast &ast) {
-    for (auto fn : ast.functions) if (fn->yieldtype) {
-        ast.corostep = DeclareCoroutineResult(ast, fn->line, true);
-        ast.coroiteration = DeclareCoroutineResult(ast, fn->line, false);
-        break;
+    Line protocol {1, ast.taskmodule};
+    if (protocol.fileidx < 0) {
+        for (auto fn : ast.functions) if (fn->yieldtype) { protocol = fn->line; break; }
+    }
+    if (protocol.fileidx >= 0) {
+        ast.corostep = DeclareCoroutineResult(ast, protocol, true);
+        ast.coroiteration = DeclareCoroutineResult(ast, protocol, false);
     }
     for (auto st : ast.structs) {
         st->filereader = st->qname == "file::Reader" && ast.IsFileModule(st->line.fileidx);
@@ -85,6 +88,8 @@ inline void ResolveTypeNames(Ast &ast) {
         d.message = msg;
         errors.push_back(std::move(d));
     };
+    if (ast.taskmodule < 0) for (auto fn : ast.functions) if (fn->isasync && fn->yieldtype)
+        ErrorAt(fn->yieldtype, fn->yieldtype->named, "async fn requires import task from the standard library");
     // Makes t the struct standing for a name that names nothing, one per
     // detail, so that every copy of the use is the same type.
     map<const void *, SStruct *> unknowns;
