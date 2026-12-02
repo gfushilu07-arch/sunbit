@@ -129,6 +129,8 @@ struct SourceBinder {
         // Parameters hide enclosing expansion bindings throughout the signature.
         for (auto &p : sf->params) Hide(p.name, false, sf->body);
         for (auto &p : sf->params) { Type(p.type); Walk(p.defaultval); }
+        Type(sf->yieldtype);
+        Type(sf->receivetype);
         for (auto t : sf->rets) Type(t);
         Walk(sf->body);
         forward = previous;

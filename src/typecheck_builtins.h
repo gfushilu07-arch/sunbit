@@ -39,9 +39,19 @@ inline Val TypeCheck::CheckBuiltin(Call *c, const BuiltinDef &d, vector<Node *> 
                      " argument(s), ", (int64_t)args.size(), " given"));
     // The fully custom builtins first.
     switch (d.kind) {
-        case B_PRINT:
+        case B_PRINT: {
             for (size_t i = 0; i < args.size(); i++) CheckPrintable(c, d.name, args, i);
+            c->printvaluefirst = false;
+            // A returned flat aggregate has native fixed storage. Evaluate it
+            // before reserving the text buffer, including at a recursive drive.
+            auto arg = args.size() == 1 ? Is<Call>(args[0]) : nullptr;
+            if (arg && arg->rettypes.size() == 1 && c->fmtspecs.empty()) {
+                auto t = arg->rettypes.front();
+                c->printvaluefirst = (t->kind == TY_ENUM || t->kind == TY_STRUCT) &&
+                                     ClassOf(t) == SC_FIXED && IsFlat(t);
+            }
             return VoidVal();
+        }
         case B_STR: {
             // str(a, b, ...): a fresh u8[>..] holding the arguments' text,
             // built at the destination like any resizable result (§7.3).
@@ -813,6 +823,8 @@ inline void TypeCheck::CheckPrintable(Call *c, const char *what, vector<Node *> 
     auto &a = args[i];
     auto av = CheckValue(a, nullptr);
     NoUntypedEmptyArray(av, a, what);
+    if (IsCoroutineFrame(LoadType(av.type)))
+        Error(a, "a coroutine frame is opaque; render the result of start or resume");
     // A reference is rendered as its pointee, so the links of a copy would
     // be followed from the copy.
     NoRelRefTempRead(a, av);

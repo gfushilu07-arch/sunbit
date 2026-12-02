@@ -157,7 +157,7 @@ struct Parser {
             case T_DEFER: case T_RETURN: case T_BREAK: case T_CONTINUE:
                 return !declaration;
             default:
-                return AtInline() || AtCheckfree() || AtDeprecated();
+                return AtCoro() || AtInline() || AtCheckfree() || AtDeprecated();
         }
     }
 
@@ -299,6 +299,10 @@ struct Parser {
         if (lex.tok != t) return false;
         lex.Next();
         return true;
+    }
+
+    bool AtCoro() {
+        return lex.tok == T_IDENT && lex.attr == "coro" && lex.PeekTok() == T_FN;
     }
 
     // `inline` is a keyword only before a function declaration (§7.13): it
@@ -546,7 +550,7 @@ struct Parser {
             ParseStructDecl(true);
             return;
         }
-        if (AtInline() || AtCheckfree() || AtDeprecated()) goto fndecl;
+        if (AtCoro() || AtInline() || AtCheckfree() || AtDeprecated()) goto fndecl;
         switch (lex.tok) {
             case T_STRUCT: ParseStructDecl(); return;
             case T_ENUM:   ParseEnumDecl();   return;
@@ -874,6 +878,12 @@ struct Parser {
             sf->isinline = true;
             lex.Next();
         }
+        bool coroutine = AtCoro();
+        if (coroutine) {
+            if (nested || sf->isextern || sf->isexport || sf->issimd || sf->isinline)
+                Error("coro fn requires a top-level Sunbit function body");
+            lex.Next();
+        }
         sf->isrec = IsNext(T_RECURSIVE);
         if (sf->isinline && sf->isrec) Error("recursive fn cannot be inline");
         if (lex.tok == T_THREADFN) {
@@ -928,6 +938,16 @@ struct Parser {
                 if (!IsNext(T_COMMA)) break;
             }
             Expect(T_RPAREN, "function declaration");
+            if (coroutine) {
+                if (lex.tok != T_IDENT || lex.attr != "yields")
+                    Error("expected yields and the coroutine's output type");
+                lex.Next();
+                sf->yieldtype = ParseType();
+                if (lex.tok == T_IDENT && lex.attr == "receives") {
+                    lex.Next();
+                    sf->receivetype = ParseType();
+                }
+            }
             if (IsNext(T_ARROW)) {
                 // Declaration headers take a bare comma-separated return type list.
                 sf->has_rets = true;
@@ -1299,6 +1319,11 @@ struct Parser {
 
     Node *ParseExpr() {
         auto line = CurLine();
+        if (curfn && curfn->yieldtype && lex.tok == T_IDENT && lex.attr == "yield") {
+            lex.Next();
+            auto sub = Sub(no_struct_lit);
+            return Finish(New<Yield>(line, ParseExpr()));
+        }
         switch (lex.tok) {
             case T_IF: {
                 auto e = ParseIf();
@@ -2154,7 +2179,7 @@ struct Parser {
     // One statement of b, or its tail; returns false once the block has
     // ended (its `}` consumed, by a guard's rest of the block included).
     bool ParseStatement(Block *b) {
-        if (AtInline() || AtCheckfree() || AtDeprecated()) goto nestedfndecl;
+        if (AtCoro() || AtInline() || AtCheckfree() || AtDeprecated()) goto nestedfndecl;
         switch (lex.tok) {
             case T_LET: case T_VAR: case T_CONST: case T_REUSABLE: {
                 if (lex.tok == T_CONST && lex.PeekTok() == T_FOR) {

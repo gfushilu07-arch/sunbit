@@ -19,7 +19,48 @@
 
 namespace goose {
 
+// All generators with the same yield/completion types share their public
+// result type, even when they have different private frame layouts.
+inline SEnum *DeclareCoroutineResult(Ast &ast, Line line, bool hasresult) {
+    auto en = new SEnum();
+    ast.enums.push_back(en);
+    en->name = hasresult ? "Step" : "Iteration";
+    en->ns = "coro";
+    en->qname = ast.QualifiedName(en->ns, en->name);
+    en->line = en->end = line;
+    auto &ns = ast.NS(en->ns);
+    if (ns.TypeNameExists(en->name)) {
+        Diagnostic d;
+        d.where = LocOf(line);
+        d.message = cat("coroutine result type already declared: ", en->qname);
+        ast.Report(std::move(d));
+    } else ns.enummap.emplace(en->name, en);
+    auto variant = [&](string_view name, string_view param) {
+        auto &v = en->variants.emplace_back();
+        v.name = name;
+        v.line = line;
+        if (param.empty()) return;
+        en->generics.push_back({ param, line });
+        auto t = ast.NewType(TY_GENERIC, line);
+        t->named = ast.NewDetail<TypeName>();
+        t->named->name = param;
+        v.has_payload = true;
+        auto &field = v.fields.emplace_back();
+        field.name = "value";
+        field.line = line;
+        field.type = t;
+    };
+    variant("Yield", "Y");
+    variant("Done", hasresult ? "R" : "");
+    return en;
+}
+
 inline void ResolveTypeNames(Ast &ast) {
+    for (auto fn : ast.functions) if (fn->yieldtype) {
+        ast.corostep = DeclareCoroutineResult(ast, fn->line, true);
+        ast.coroiteration = DeclareCoroutineResult(ast, fn->line, false);
+        break;
+    }
     BindSourceNames(ast);
     // Once per name as written, however many nodes share its detail (a
     // `const` copy, an alias's uses): `detail` is that detail. Reported in

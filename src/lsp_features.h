@@ -138,6 +138,7 @@ inline string FnHeader(const SFunction *sf) {
     if (sf->isinline) s += "inline ";
     if (sf->issimd) s += "simd ";
     if (sf->isrec) s += "recursive ";
+    if (sf->yieldtype) s += "coro ";
     s += sf->isthread ? "thread_fn " : "fn ";
     Append(s, sf->qname, GenericsText(sf->generics), "(");
     for (size_t i = 0; i < sf->params.size(); i++) {
@@ -149,6 +150,8 @@ inline string FnHeader(const SFunction *sf) {
         if (p.defaultval) s += " = ...";
     }
     s += ")";
+    if (sf->yieldtype) Append(s, " yields ", TypeText(sf->yieldtype));
+    if (sf->receivetype) Append(s, " receives ", TypeText(sf->receivetype));
     if (sf->has_rets && !sf->rets.empty()) {
         s += " -> ";
         for (size_t i = 0; i < sf->rets.size(); i++) {
@@ -271,7 +274,7 @@ inline const Call *ResolvedCall(const Located &loc, const Occurrence &occ) {
 
 inline const SFunction *CalleeOf(const Call *c) {
     if (!c || c->builtin >= 0) return nullptr;
-    if (c->spec) return c->spec->sf;
+    if (c->spec) return c->spec->sf->corosource ? c->spec->sf->corosource : c->spec->sf;
     if (!c->dispatch.empty() && c->dispatch[0]) return c->dispatch[0]->sf;
     return nullptr;
 }
@@ -1129,10 +1132,11 @@ inline bool WorkspaceSymbols(Workspace &ws, const Json &params, JsonOut &j) {
         auto &an = *r->analysis;
         auto &ast = *an.ast;
         for (auto sf : ast.functions)
-            if (!sf->isnested) write(an, sf->name, sf->ns, SK_FUNCTION, PlaceOfFn(an, sf));
-        for (auto st : ast.structs)
+            if (!sf->isnested && !sf->corosource && !sf->corodriver)
+                write(an, sf->name, sf->ns, SK_FUNCTION, PlaceOfFn(an, sf));
+        for (auto st : ast.structs) if (!st->coroframe)
             write(an, st->name, st->ns, SK_STRUCT, PlaceOfName(an, st->line.fileidx, st->name, st->line));
-        for (auto en : ast.enums)
+        for (auto en : ast.enums) if (en != ast.corostep && en != ast.coroiteration)
             write(an, en->name, en->ns, SK_ENUM, PlaceOfName(an, en->line.fileidx, en->name, en->line));
         for (auto al : ast.aliases)
             write(an, al->name, al->ns, SK_TYPEPARAMETER, PlaceOfName(an, al->line.fileidx, al->name, al->line));

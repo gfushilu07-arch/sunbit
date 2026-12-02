@@ -840,6 +840,7 @@ enum NodeKind : uint8_t {
     NK_ConstFor,
     NK_ConstIf,
     NK_ConstQuery,
+    NK_Yield,
     NK_Return,
     NK_Break,
     NK_Continue,
@@ -1108,6 +1109,7 @@ NODE(Call)
     // written elsewhere, whose sizes were checked there
     // (TypeCheck::ConstNamesIn).
     bool implicit = false;
+    bool intrinsic = false;     // A compiler-generated call with fixed builtin semantics.
     // Filled by typecheck: exactly one resolution among these.
     FnSpec *spec = nullptr;             // A direct call to one specialization.
     vector<FnSpec *> dispatch;          // Case-function tag dispatch, per variant.
@@ -1126,6 +1128,7 @@ NODE(Call)
     // occur in the arguments, by type (§3.7).
     vector<pair<TypeExpr *, FnSpec *>> fmtspecs;
     vector<Call *> fmtcontexts; // One immutable hook set per rendered argument.
+    bool printvaluefirst = false; // Evaluate a single fixed aggregate before opening its text buffer.
     // Typecheck: the defaults of the trailing parameters the call leaves out
     // (§7.1), `ndefaults` fresh clones in args from args[firstdefault] on,
     // where the arguments would be. A diagnostic prints the call without
@@ -1410,6 +1413,11 @@ NODE(ConstIf)
     ConstIf(Line l) : Node(l, NKind) {}
 NODE_END
 
+NODE(Yield)
+    Node *value;
+    Yield(Line l, Node *v) : Node(l, NKind), value(v) {}
+NODE_END
+
 NODE(Return)
     BCE_WALK
     vector<Node *> vals;
@@ -1524,6 +1532,8 @@ struct SFunction {
     vector<GenericParam> generics;
     vector<Param> params;
     vector<TypeExpr *> rets;    // Empty + !has_rets = inferred/none.
+    TypeExpr *yieldtype = nullptr;   // Non-null for a coroutine, the type sent to its driver.
+    TypeExpr *receivetype = nullptr; // Value of a yield expression on resumption, if declared.
     bool has_rets = false;
     bool isrec = false;         // Declared with `recursive`.
     bool isinline = false;      // Declared with `inline`: inlined whatever its size (§7.13).
@@ -1538,6 +1548,8 @@ struct SFunction {
     // check left in any copy of the body is an error (bce.h).
     bool checkfree = false;
     bool isthread = false;
+    FnSpec *corodriver = nullptr;   // Source specialization resumed by this driver.
+    SFunction *corosource = nullptr; // A generated constructor represents this source declaration.
     bool isextern = false;      // A C function behind a Goose signature (§7.10); no body.
     bool isexport = false;      // A Goose function exposed through a C ABI wrapper.
     string cname;               // Its C symbol (the Goose name unless spelled out).
@@ -1583,6 +1595,7 @@ struct SStruct {
     Line line;
     Line end;                   // As SFunction::end.
     string_view doc;            // As SFunction::doc.
+    bool coroframe = false;     // Private activation storage; only the constructor produces a value.
     bool isroot = false;       // Explicit owning layout (docs/design/root_structs.md).
     vector<GenericParam> generics;
     vector<Field> fields;
@@ -1598,6 +1611,15 @@ struct SStruct {
     // code at hand silently.
     bool unknown = false;
 };
+
+// Shared by the resume dispatcher and stores into existing frame storage.
+inline constexpr string_view CoroutinePC = "#pc";
+inline constexpr int CoroutineRunning = -1;
+inline constexpr int CoroutineDone = -2;
+
+inline bool IsCoroutineFrame(const TypeExpr *t) {
+    return t->kind == TY_STRUCT && t->struc->st->coroframe;
+}
 
 struct SVariant {
     string_view name;
@@ -2342,6 +2364,7 @@ struct FnRecord {
 // of later codegen. The body is an Ast-owned clone with annotations filled;
 // only a recursive round's previous analysis record is owned here.
 struct FnSpec {
+    bool corowitness = false;       // Checked while discovering the source coroutine's slots.
     SFunction *sf = nullptr;
     FnSpec *lexparent = nullptr;   // Defining specialization (or body), for nested fns.
     // Not a specialization but a function value's body as one check of its
@@ -2663,6 +2686,7 @@ struct Ast {
     vector<SFunction *> functions;
     vector<SStruct *> structs;
     vector<SEnum *> enums;
+    SEnum *corostep = nullptr, *coroiteration = nullptr;
     vector<SAlias *> aliases;
     // The structs standing for the type names that name nothing
     // (SStruct::unknown), in no namespace and no declaration list.
@@ -2672,6 +2696,12 @@ struct Ast {
     vector<VarDef *> vardefs;
     vector<StructInst *> structinsts;
     vector<EnumInst *> enuminsts;
+    // During coroutine lowering a cloned identifier can instead name a frame field.
+    struct CoroutineClone {
+        const unordered_map<VarDef *, string_view> &fields;
+        function<TypeExpr *(TypeExpr *)> subst;
+    };
+    CoroutineClone *coroclone = nullptr;
     vector<FnSpec *> fnspecs;
     vector<FnSpec *> fvenvs;     // FnSpec::isfunval environments, which only the checker reads.
     // The specializations exemplar checks made (FnSpec::exemplar), which

@@ -21,6 +21,7 @@
 #include "typecheck_calls.h"
 #include "typecheck_builtins.h"
 #include "typecheck_nodes.h"
+#include "coroutine.h"
 #include "optimize.h"
 #include "optimize_basecase.h"
 #include "optimize_tre.h"

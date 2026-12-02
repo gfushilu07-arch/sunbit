@@ -310,6 +310,8 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
     variant = nullptr;
     if (!implicit) tc.ConstNamesIn(type);
     auto t = tc.Subst(type);
+    if (IsCoroutineFrame(t) && (tc.frames.empty() || !tc.frames.back().sf || !tc.frames.back().sf->corosource))
+        tc.Error(this, "a coroutine frame must be created by calling its coroutine");
     if (t->kind == TY_VARIANT) {
         if (t->var->adt->kind != TY_ENUM)
             tc.Error(this, cat("variant literal of non-ADT type ", tc.TypeStr(t->var->adt)));
@@ -637,6 +639,26 @@ inline Val LoopExpr::Check(TypeCheck &tc, TypeExpr *expected) {
 inline Val ForLoop::Check(TypeCheck &tc, TypeExpr *) {
     tc.CheckFor(this);
     return tc.VoidVal();
+}
+
+inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
+    const auto frameindex = tc.frames.size() - 1;
+    auto sf = tc.frames[frameindex].sf;
+    if (!sf || !sf->yieldtype || tc.frames[frameindex].isfunval)
+        tc.Error(this, "yield must suspend its enclosing coroutine directly");
+    auto output = tc.Subst(sf->yieldtype);
+    tc.CheckValue(value, output);
+    if (tc.ClassOf(output) != SC_FIXED || !tc.IsFlat(output))
+        tc.Error(this, "a yielded value must be fixed-size and contain no borrow");
+    for (size_t i = tc.frames[frameindex].varbase; i < tc.vars.size(); ++i) {
+        auto local = tc.vars[i];
+        if (local->type && (tc.ClassOf(local->type) != SC_FIXED || !tc.IsFlat(local->type)))
+            tc.Error(this, cat("cannot suspend while ", local->name, " is in scope: its type ",
+                               tc.TypeStr(local->type), " requires storage or a borrow"));
+    }
+    Val v = tc.VoidVal();
+    if (sf->receivetype) v.type = tc.Subst(sf->receivetype);
+    return v;
 }
 
 inline Val Return::Check(TypeCheck &tc, TypeExpr *) {

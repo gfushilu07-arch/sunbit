@@ -99,7 +99,7 @@ module.exports = grammar({
   extras: $ => [/\s/, /﻿/, $.line_comment, $.block_comment],
 
   // Block comments nest, which a regular token cannot match.
-  externals: $ => [$.block_comment],
+  externals: $ => [$.block_comment, $._coro_open, $._fn_open, $._fn_close, $._yield],
 
   supertypes: $ => [$._expression, $._type],
 
@@ -133,6 +133,7 @@ module.exports = grammar({
       $.enum_declaration,
       $.type_alias_declaration,
       $.function_declaration,
+      $.coroutine_declaration,
       $.extern_block,
       $.variable_declaration,
     ),
@@ -218,6 +219,16 @@ module.exports = grammar({
       optional(seq(':', field('bound', $._type))),
     ),
 
+    coroutine_declaration: $ => seq(
+      'coro', 'fn', field('name', $._qualified_name),
+      optional(field('type_parameters', $.type_parameters)),
+      field('parameters', $.parameters),
+      'yields', field('yield_type', $._type),
+      optional(seq('receives', field('receive_type', $._type))),
+      optional(seq('->', field('result', $._type))),
+      field('body', alias($._coroutine_body, $.block)),
+    ),
+
     function_declaration: $ => seq(
       repeat($.function_modifier),
       choice('fn', 'thread_fn'),
@@ -226,7 +237,7 @@ module.exports = grammar({
       field('parameters', $.parameters),
       optional(seq('->', field('result', sep1($._type, ',')))),
       // An extern's C symbol goes where its body would.
-      choice(field('body', $.block), seq(optional($._symbol), ';')),
+      choice(field('body', alias($._function_body, $.block)), seq(optional($._symbol), ';')),
     ),
 
     // `extern "lib" { ... }`: functions bound from a shared library, each
@@ -391,6 +402,8 @@ module.exports = grammar({
     // --- Statements ---
 
     block: $ => seq('{', optional($._block_body), '}'),
+    _function_body: $ => seq(alias($._fn_open, '{'), optional($._block_body), alias($._fn_close, '}')),
+    _coroutine_body: $ => seq(alias($._coro_open, '{'), optional($._block_body), alias($._fn_close, '}')),
 
     _block_body: $ => choice(
       seq(repeat1($._statement), optional($._tail_expression)),
@@ -534,7 +547,10 @@ module.exports = grammar({
       $.for_expression,
     ),
 
+    yield_expression: $ => prec.right(seq(alias($._yield, 'yield'), field('value', $._expression))),
+
     _jump_expression: $ => choice(
+      $.yield_expression,
       $.return_expression,
       $.break_expression,
       $.continue_expression,

@@ -82,6 +82,7 @@ inline Val TypeCheck::CheckCall(Call *c, TypeExpr *expected) {
 }
 
 inline Val TypeCheck::CheckNamedCall(Call *c, Ident *id, TypeExpr *expected) {
+    if (c->intrinsic) return CheckBuiltin(c, *LookupBuiltin(GlobalLeaf(id->name)), c->args, nullptr);
     if (!id->expansionerror.empty()) Error(id, string(id->expansionerror));
     // A variable in scope hides the functions of its name (§11.1). A global
     // one does not: no variable can be called, so the call names the
@@ -1442,8 +1443,23 @@ inline bool TypeCheck::HasView(Val &av, TypeExpr *pt, int reach, SFunction *sf) 
 // check its body (once) in call-graph order.
 
 inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, Node *callnode) {
+    auto spec = GetBodySpec(mi, argvals, callnode);
+    if (!mi.sf->yieldtype) return spec;
+    MatchInfo ctor;
+    ctor.sf = coroutines.at(spec).constructor;
+    ctor.paramtypes = mi.paramtypes;
+    ctor.nwritten = argvals.size();
+    return GetBodySpec(ctor, argvals, callnode);
+}
+
+inline FnSpec *TypeCheck::GetBodySpec(MatchInfo &mi, vector<Val> &argvals, Node *callnode) {
     auto sf = mi.sf;
     if (sf->brokensig) throw Abandoned {};
+    if (sf->corodriver) FinishCoroutine(sf->corodriver);
+    // Calls used to type the original coroutine body are rechecked in the
+    // executable driver. Its callees must not reuse a signature-only drive.
+    bool witness = corowitness && !sf->yieldtype && !sf->corosource && !sf->isextern;
+    auto &specs = witness ? corowitnesses[sf] : sf->specs;
     // A thread_fn starts a program of its own (§11.2), whose one
     // specialization a spawn makes (EnsureThreadSpec): no call runs it,
     // however it names it -- as a member, through a function value, as a
@@ -1687,7 +1703,7 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
                                 (!owner || (!external && r->ownerspec && within(r->ownerspec, owner)));
         }
     }
-    for (auto spec : sf->specs) {
+    for (auto spec : specs) {
         // A reuse would merge an exemplar's call into what the real calls
         // agreed on (CheckExemplars).
         if (spec->id < exemplarbase) continue;
@@ -1696,7 +1712,7 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
         // A cycle's member due for its next round is checked again below
         // with what it reads then. A failed one read what it read before
         // its check was cut short, which decides nothing.
-        if (!spec->inprogress && !spec->stale && !spec->failed &&
+        if (!sf->yieldtype && !spec->inprogress && !spec->stale && !spec->failed &&
             (spec->storesout || !EnvUnchanged(spec)))
             continue;
         // One the last round of its cycle did not reach has no record that
@@ -1755,6 +1771,10 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
         // another root cut short (FnSpec::failed): what that error reported
         // stands for this call too, and this root ends here, silently.
         if (spec->failed) throw Abandoned {};
+        if (sf->yieldtype) {
+            NoteLitArgs(spec, argvals, callnode);
+            return spec;
+        }
         // Exactness and concreteness are not part of the key, so what the
         // specialization records is what every call site that reaches it
         // agrees on. A back edge with other classes than the key's passes
@@ -1800,7 +1820,7 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
     // The specializations in progress are the ones this call path is
     // checking, each nested in the one before.
     auto nested = 0;
-    for (auto s : sf->specs) nested += s->inprogress;
+    for (auto s : specs) nested += s->inprogress;
     if (nested >= MAXNESTEDSPECS) {
         string inst;
         DumpInstance(inst, sf, mi.paramtypes, mi.litparams, mi.bindings, mi.fnvals);
@@ -1810,6 +1830,7 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
     }
     auto spec = ast.NewFnSpec();
     spec->sf = sf;
+    spec->corowitness = witness;
     spec->lexparent = mi.env;
     spec->narrowedenv = narrowedenv;
     spec->argtypes = mi.paramtypes;
@@ -1821,7 +1842,11 @@ inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, N
     // An error in what the call's literal arguments rely on is the call
     // site's: it leaves no specialization behind for a later call to reuse.
     NoteLitArgs(spec, argvals, callnode);
-    sf->specs.push_back(spec);
+    specs.push_back(spec);
+    if (sf->yieldtype) {
+        DeclareCoroutine(spec, argvals, callnode);
+        return spec;
+    }
     CheckSpecBody(spec, &argvals, callnode->line, Is<Call>(callnode));
     NoteCalleeEnvReads(spec);
     return spec;
@@ -2200,7 +2225,7 @@ inline void TypeCheck::NoteTemp(Node *n, const Val &v, int cyclecalls) {
     }
     const char *where = nullptr;
     if (auto c = Is<Call>(n)) {
-        if (c->builtin == B_PRINT) where = "the arguments of print(...), whose text";
+        if (c->builtin == B_PRINT && !c->printvaluefirst) where = "the arguments of print(...), whose text";
         else if (c->builtin == B_STR) where = "the arguments of str(...), whose text";
     } else if (nonfixed && Is<ArrayLit>(n)) {
         where = "a non-fixed-size array literal, which";
@@ -3315,12 +3340,20 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
         }
         spec->retsknown = true;
     }
+    for (auto raw : {sf->yieldtype, sf->receivetype}) if (raw) {
+        auto t = Subst(raw);
+        ValidateType(t, raw->line, VT_RET);
+        if (ClassOf(t) != SC_FIXED || !IsFlat(t))
+            Error(raw->line, "a coroutine protocol value must be fixed-size and contain no borrow");
+    }
     // A cycle's later rounds check the same clone again, as a loop's passes
     // do a body: what a round rewrote in it (an inserted &, a function value
     // an argument yielded) is what the next round reads, and the function
     // values written in it keep their identity, which specialization keys
     // carry (FnValBind).
-    if (!spec->body) spec->body = (Block *)sf->body->Clone(ast);
+    const bool protocolonly = sf->corodriver && spec->corowitness;
+    if (!spec->body)
+        spec->body = protocolonly ? ast.New<Block>(sf->line) : (Block *)sf->body->Clone(ast);
     // A body the parser lost a statement of, or that holds an incomplete
     // `.` (SFunction::broken), is checked up to there, which ends it as
     // every path returning would (Abandoned, CheckStmts, IncompleteDot):
@@ -3328,7 +3361,7 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
     // checked against the signature alone, with results rooted nowhere a
     // rule reads (Roots::unknown), the most permissive.
     auto abandoned = false;
-    {
+    if (!protocolonly) {
         auto nscopes = scopes.size(), nvars = vars.size(), nlocalfns = localfns.size();
         auto ntypechain = typechain.size(), nlater = laterpointees.size();
         auto building = typesbuilding;
@@ -3391,7 +3424,11 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
             reachable = false;
         }
     }
-    if (abandoned) {
+    if (protocolonly) {
+        // The source witness needs the drive's result type before its target
+        // body may exist. The executable driver is checked with full effects.
+        NoteExit(fi);
+    } else if (abandoned) {
         exits.reached = true;
         spec->record.retroots.resize(spec->rets.size());
         for (auto &rr : spec->record.retroots) {

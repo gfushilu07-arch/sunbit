@@ -101,6 +101,7 @@ struct CodeGen {
     // driver-prepended runtime): predefs go before the runtime paste.
     string predefs;
     string tdecls;      // Packed typedefs.
+    vector<pair<size_t, size_t>> private_type_bodies;  // Omitted from the host C header.
     string pdata;       // Packed static data (string literals).
     string data;        // Queues, long-distance return channels, globals.
     // The members of gs_globals_t, the program instance's globals (§11.1):
@@ -333,7 +334,10 @@ struct CodeGen {
         }
         return it->second;
     }
-    bool AtCaller(Line l) { return curinfo && curinfo->located && ast.StdlibFile(l.fileidx); }
+    bool AtCaller(Line l) {
+        return curinfo && curinfo->located &&
+               (ast.StdlibFile(l.fileidx) || (curspec->sf->corodriver && l.fileidx < 0));
+    }
     string LocFile(Line l) { return AtCaller(l) ? string("gs_at->file") : FileRef(l); }
     string LocLine(Line l) { return AtCaller(l) ? string("gs_at->line") : cat(l.line); }
     string LocArgs(Line l) { return cat(LocFile(l), ", ", LocLine(l)); }

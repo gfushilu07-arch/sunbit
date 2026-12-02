@@ -330,7 +330,7 @@ inline void CodeGen::CollectSpecs() {
         si.cname = Unique(base);
         si.hasrf = !sp->needs.empty();
         // An export's C signature is the host's, and main has no caller.
-        si.located = ast.StdlibFile(sp->sf->line.fileidx) && !sp->sf->isexport &&
+        si.located = (sp->sf->corodriver || ast.StdlibFile(sp->sf->line.fileidx)) && !sp->sf->isexport &&
                      sp->sf != ast.MainFunction();
         for (size_t i = 0; i < sp->rets.size(); i++)
             if (si.cret < 0 && IsFix(sp->rets[i]) && !PtrAbi(sp->rets[i]) &&

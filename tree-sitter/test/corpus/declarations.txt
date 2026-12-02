@@ -300,3 +300,70 @@ thread_fn worker(n: const u8[:]?) { }
             (slice_type
               (primitive_type))))))
     (block)))
+
+========================================
+Coroutine protocols and contextual identifiers
+========================================
+
+coro fn count(n: i64) yields i64 -> i64 { yield n; return n; }
+coro fn exchange() yields i64 receives i64 -> i64 {
+    let n = yield 1;
+    return n;
+}
+fn yield(coro: i64) -> i64 { return coro; }
+fn caller() -> i64 { return yield(7); }
+
+---
+
+(source_file
+  (coroutine_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (primitive_type)
+    (primitive_type)
+    (block
+      (expression_statement
+        (yield_expression
+          (identifier)))
+      (expression_statement
+        (return_expression
+          (identifier)))))
+  (coroutine_declaration
+    (identifier)
+    (parameters)
+    (primitive_type)
+    (primitive_type)
+    (primitive_type)
+    (block
+      (variable_declaration
+        (identifier)
+        (yield_expression
+          (int_literal)))
+      (expression_statement
+        (return_expression
+          (identifier)))))
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (primitive_type)
+    (block
+      (expression_statement
+        (return_expression
+          (identifier)))))
+  (function_declaration
+    (identifier)
+    (parameters)
+    (primitive_type)
+    (block
+      (expression_statement
+        (return_expression
+          (call_expression
+            (identifier)
+            (argument_list
+              (int_literal))))))))

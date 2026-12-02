@@ -691,10 +691,18 @@ inline void CodeGen::BindLocal(VarDef *d, Node *init, bool forlocal) {
     if (auto it = ibfixed.find(d); it != ibfixed.end()) {
         vnames[d] = it->second;
         if (init) GenAny(init, FreshLv(it->second, d->type));
+        else if (IsCoroutineFrame(d->type)) L("(", it->second, ").", Sanitize(CoroutinePC), " = 0;");
         return;
     }
     auto name = LocalName(d);
     auto t = d->type;
+    if (!init && IsCoroutineFrame(t)) {
+        // The first assignment can check the guard without reading unset storage.
+        FixedLocal(t, name, "", forlocal);
+        vnames[d] = name;
+        L(name, ".", Sanitize(CoroutinePC), " = 0;");
+        return;
+    }
     if (IsRoot(t)) {
         auto sl = Is<StructLit>(init);
         assert(sl && sl->sinst->st->isroot);

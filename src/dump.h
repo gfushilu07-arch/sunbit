@@ -578,6 +578,11 @@ inline void ForLoop::Dump(string &s, int ind) const {
     body->Dump(s, ind);
 }
 
+inline void Yield::Dump(string &s, int ind) const {
+    s += "yield ";
+    value->Dump(s, ind);
+}
+
 inline void Return::Dump(string &s, int ind) const {
     s += "return";
     for (size_t i = 0; i < vals.size(); i++) {
@@ -713,6 +718,7 @@ inline void FnDecl::Dump(string &s, int ind) const {
     if (sf->issimd) s += "simd ";
     if (sf->isinline) s += "inline ";
     if (sf->isrec) s += "recursive ";
+    if (sf->yieldtype) s += "coro ";
     s += sf->isthread ? "thread_fn " : "fn ";
     s += sf->isnested ? sf->name : sf->qname;   // See VarDecl::Dump.
     DumpGenerics(s, sf->generics);
@@ -728,6 +734,8 @@ inline void FnDecl::Dump(string &s, int ind) const {
         }
     }
     s += ")";
+    if (sf->yieldtype) { s += " yields "; sf->yieldtype->Dump(s); }
+    if (sf->receivetype) { s += " receives "; sf->receivetype->Dump(s); }
     if (sf->has_rets) {
         s += " -> ";
         for (size_t i = 0; i < sf->rets.size(); i++) {

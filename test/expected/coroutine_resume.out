@@ -1,0 +1,10 @@
+constructed
+start 2
+yield 0
+start 0
+done 0
+yield 1
+done 2
+yield 0
+yield 3
+done 3

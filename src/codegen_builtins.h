@@ -56,8 +56,11 @@ inline vector<string> CodeGen::EmitBuiltin(Call *c, Dst d0) {
             // The whole line, newline included, is rendered before any of
             // it is written, so an argument that prints on its own (a call)
             // cannot interleave with it, and it goes out as one write (§3.7).
+            Loc value;
+            if (c->printvaluefirst) value = RenderedLoc(an[0]);
             auto b = TempBuilder();
-            for (auto a : an) EmitFormatInto(b, a, ln, c);
+            if (c->printvaluefirst) RenderLoc(b, value, an[0]->exprtype, false, FmtContext(c, an[0]), ln);
+            else for (auto a : an) EmitFormatInto(b, a, ln, c);
             RenderLit(b, "\n");
             L("gs_out_bytes(", b.hdr, ".base, ", b.hdr, ".len);");
             return {};

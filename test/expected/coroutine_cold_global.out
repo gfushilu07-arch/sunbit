@@ -1,0 +1,12 @@
+capture 1
+capture 2
+Yield { 41 }
+Yield { 43 }
+Done { 82 }
+Done { 84 }
+Yield { 2 }
+Yield { 1 }
+Iteration.Done
+Yield { 8 }
+Iteration.Done
+Yield { 9 }

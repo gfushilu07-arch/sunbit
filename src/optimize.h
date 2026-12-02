@@ -921,6 +921,8 @@ inline Node *ConstFor::Cp1(Inliner &) const { assert(false); return nullptr; }
 inline Node *ConstFor::Opt(Optimizer &) { assert(false); return nullptr; }
 inline Node *ConstIf::Cp1(Inliner &) const { assert(false); return nullptr; }
 inline Node *ConstIf::Opt(Optimizer &) { assert(false); return nullptr; }
+inline Node *Yield::Cp1(Inliner &inl) const { return inl.ast.New<Yield>(line, inl.Cp(value)); }
+inline Node *Yield::Opt(Optimizer &o) { value = value->Opt(o); return this; }
 inline Node *ConstQuery::Cp1(Inliner &) const { assert(false); return nullptr; }
 inline Node *ConstQuery::Opt(Optimizer &) { assert(false); return nullptr; }
 inline Node *BoolLit::Cp1(Inliner &inl) const { return inl.ast.New<BoolLit>(line, val); }
@@ -1002,6 +1004,7 @@ inline Node *Call::Cp1(Inliner &inl) const {
     c->rettypes = rettypes;
     c->fmtspecs = fmtspecs;
     c->fmtcontexts = fmtcontexts;
+    c->printvaluefirst = printvaluefirst;
     for (auto p : fvparams) c->fvparams.push_back(inl.Remap(p));
     c->fvbody = fvbody ? inl.CpBlock(fvbody) : nullptr;
     // What a call to a nested function passes for the variables it reaches

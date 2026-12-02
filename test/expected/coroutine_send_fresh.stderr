@@ -1,0 +1,2 @@
+coroutine resume requires a suspended frame
+coroutine_send_fresh.goose:4)

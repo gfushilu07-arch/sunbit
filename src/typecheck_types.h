@@ -364,7 +364,7 @@ inline SizeClass TypeCheck::ClassOf(TypeExpr *t) {
 inline bool TypeCheck::IsFlat(TypeExpr *t) {
     switch (t->kind) {
         case TY_REF: case TY_SLICE: return false;
-        case TY_STRUCT: return GetStructInst(t)->flat;
+        case TY_STRUCT: return !t->struc->st->coroframe && GetStructInst(t)->flat;
         case TY_ENUM:   return GetEnumInst(t)->flat;
         case TY_ARRAY:  return IsFlat(t->arr->sub);
         case TY_VARIANT: return !AnyField(t, [&](TypeExpr *ft) { return !IsFlat(ft); });
@@ -494,6 +494,10 @@ inline bool TypeCheck::HoldsRelRef(TypeExpr *t) {
 // without a declared field default. default<T>() gives it for a fixed-size
 // T only; DefaultValue builds it for any.
 inline bool TypeCheck::HasDefault(TypeExpr *t, string &why) {
+    if (IsCoroutineFrame(t)) {
+        why = "a coroutine frame must be created by calling its coroutine";
+        return false;
+    }
     switch (t->kind) {
         case TY_INT:
             // The array may be empty, so not even 0 is an index of it (§3.11).
@@ -636,6 +640,8 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
             // Check placement before instantiation: nested root ownership is
             // unsupported even if the nested type is empty, fixed-only,
             // generic, or the enclosing declaration is itself a root.
+            if (IsCoroutineFrame(t) && (pos == VT_FIELD || pos == VT_ELEM))
+                Error(l, "a coroutine frame cannot be stored by value in a field or array");
             if (t->struc->st->isroot && pos != VT_LOCAL && pos != VT_GLOBAL &&
                 pos != VT_POINTEE)
                 Error(l, cat("root struct ", TypeStr(t),
@@ -918,6 +924,12 @@ inline bool TypeCheck::BuiltWhereReceived(Node *n, size_t result, RelRefUse use)
 inline void TypeCheck::NoRelRefCopy(Node *n, TypeExpr *t, size_t result, const VarDecl *bind,
                                     const Val *src) {
     if (!reachable || !t) return;
+    if (IsCoroutineFrame(t)) {
+        auto call = Is<Call>(n);
+        if (!Is<StructLit>(n) && !(call && call->spec && call->spec->sf->corosource))
+            Error(n, "a coroutine frame cannot be copied; resume the original frame");
+        return;
+    }
     if (IsRefOrSlice(t) || !HasRelRefT(t)) return;
     if (BuiltWhereReceived(n, result, RRU_COPY)) return;
     if (auto id = Is<Ident>(n); id && n == retvalnode && AllowNamedResult(id, t)) return;

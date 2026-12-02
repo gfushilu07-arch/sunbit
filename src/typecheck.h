@@ -888,6 +888,7 @@ struct TypeCheck {
         return nullptr;
     }
     void NoZeroSizeElement(TypeExpr *t, Line l) {
+        if (IsCoroutineFrame(t)) Error(l, "a coroutine frame cannot be stored by value in an array");
         if (auto zs = ZeroSizeKind(t))
             Error(l, cat("an element cannot be ", zs, ": ", TypeStr(t), " (§3.4)"));
     }
@@ -2286,6 +2287,21 @@ struct TypeCheck {
                              MatchInfo &best, TypeExpr *expected, string_view name);
     Val CheckCall(Call *c, TypeExpr *expected);
     Val CheckNamedCall(Call *c, Ident *id, TypeExpr *expected);
+    struct CoroutinePlan {
+        SFunction *constructor = nullptr, *resume = nullptr, *start = nullptr;
+        TypeExpr *frame = nullptr, *step = nullptr, *input = nullptr;
+        Node *site = nullptr;
+        vector<Val> args;
+        bool checking = false, ready = false, recursiveprotocol = false;
+    };
+    unordered_map<FnSpec *, CoroutinePlan> coroutines;
+    unordered_map<SFunction *, vector<FnSpec *>> corowitnesses;
+    vector<FnSpec *> coroutineorder;
+    size_t checkedcoroutines = 0;
+    bool corowitness = false;
+    void DeclareCoroutine(FnSpec *spec, vector<Val> &args, Node *site);
+    void FinishCoroutine(FnSpec *spec);
+    void FinishPendingCoroutines();
     bool SameLocalParameters(SFunction *a, SFunction *b);
     vector<SFunction *> LookupLocalFns(string_view name, FnSpec *&env);
     FnValBind LocalFnValue(const vector<SFunction *> &fns, FnSpec *env);
@@ -2354,6 +2370,7 @@ struct TypeCheck {
     // otherwise instantiate without end.
     static constexpr int MAXNESTEDSPECS = 16;
     FnSpec *GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, Node *callnode);
+    FnSpec *GetBodySpec(MatchInfo &mi, vector<Val> &argvals, Node *callnode);
     void LoadSliceArgs(vector<Val> &argvals, const vector<TypeExpr *> &ptypes);
     void RefSliceArgs(vector<Val> &argvals, const vector<TypeExpr *> &ptypes, Line at);
     void NoteHeld(Val &av, TypeExpr *slice);
@@ -3100,7 +3117,11 @@ struct TypeCheck {
             if (en->generics.empty()) GetEnumInst(ast.EnumOf(en, {}, true, en->line));
         // And the sizes in every function's signature, for its parameters' and
         // type parameters' names, and in every generic type's fields.
-        for (auto sf : ast.functions) SignatureNames(sf->params, sf->rets, sf->generics);
+        for (auto sf : ast.functions) {
+            SignatureNames(sf->params, sf->rets, sf->generics);
+            if (sf->yieldtype) SignatureNames(sf->params, {sf->yieldtype}, sf->generics);
+            if (sf->receivetype) SignatureNames(sf->params, {sf->receivetype}, sf->generics);
+        }
         for (auto st : ast.structs)
             for (auto &fld : st->fields)
                 if (fld.type) TypeParamSizes(fld.type, st->generics);
@@ -3126,6 +3147,7 @@ struct TypeCheck {
                 for (auto d : g->defs) failedglobals.insert(d);
             }
         }
+        FinishPendingCoroutines();
         ValidateNamedComponents();
         // Concrete ones only; a pointee still spelled with a type parameter
         // gets here again once a specialization substitutes it.
@@ -3139,7 +3161,7 @@ struct TypeCheck {
         if (mainsf && !mainsf->brokensig) {
             CheckRoot([&] {
                 if (!mainsf->params.empty() || mainsf->has_rets || !mainsf->generics.empty() ||
-                    mainsf->isthread)
+                    mainsf->isthread || mainsf->yieldtype)
                     Error(mainsf->line, "fn main() takes no parameters and returns nothing");
                 auto mainspec = ast.NewFnSpec();
                 mainspec->sf = mainsf;
@@ -3172,13 +3194,15 @@ struct TypeCheck {
             CheckRoot([&] { CheckUnreached(sf); });
         }
         auto exportcount = 0;
-        for (auto sf : ast.functions) {
+        for (size_t i = 0; i < ast.functions.size(); i++) {
+            auto sf = ast.functions[i];
             if (!sf->isexport) continue;
             exportcount++;
             CheckRoot([&] { CheckExport(sf); });
         }
         if (library && !exportcount)
             throw CompileError { "--header and --shared require at least one export fn" };
+        FinishPendingCoroutines();
         CheckRoot([&] { CheckGlobalShrinks(); });
         CheckRoot([&] { SettleParamRootExactness(); });
         CheckRoot([&] { ResolveGrowConflicts(); });
@@ -3242,6 +3266,7 @@ struct TypeCheck {
     }
 
     void CheckUnreached(SFunction *sf) {
+        if (sf->corodriver) FinishCoroutine(sf->corodriver);
         if (!sf->specs.empty() || sf->isthread || sf->isnested || sf->brokensig) return;
         if (sf->IsGeneric()) return;
         set<string_view> names = { sf->name };
@@ -3406,7 +3431,10 @@ struct TypeCheck {
             spec->views.push_back(noview);
         }
         sf->specs.push_back(spec);
-        CheckSpecBody(spec, &args, sf->line);
+        if (sf->yieldtype) {
+            DeclareCoroutine(spec, args, sf->body);
+            FinishCoroutine(spec);
+        } else CheckSpecBody(spec, &args, sf->line);
     }
 
     // A `let` global whose references all lead into static data, as a

@@ -1,0 +1,526 @@
+// Lower a specialized coroutine to ordinary typed functions. Its constructor
+// initializes the frame; each driver dispatches on the saved continuation.
+// Using normal ASTs keeps aggregate layout, match results and the C ABI on
+// the same paths as handwritten Sunbit state machines.
+#pragma once
+
+namespace goose {
+
+struct CoroutineLowering {
+    TypeCheck &tc;
+    Ast &ast;
+    FnSpec *source;
+    TypeCheck::CoroutinePlan &plan;
+    Line line;
+    SStruct *layout;
+    TypeExpr *frame;
+    TypeExpr *step;
+    TypeExpr *input;
+    unordered_map<VarDef *, string_view> fields;
+    vector<Block *> states;
+    set<int> continuations;
+
+    CoroutineLowering(TypeCheck &tc, FnSpec *source, TypeCheck::CoroutinePlan &plan)
+        : tc(tc), ast(tc.ast), source(source), plan(plan), line(source->sf->line),
+          layout(plan.frame ? plan.frame->struc->st : nullptr), frame(plan.frame),
+          step(plan.step), input(plan.input) {}
+
+    TypeExpr *Result(const vector<TypeExpr *> &returns) {
+        if (returns.size() > 1) tc.Error(line, "a coroutine has one completion value");
+        vector<TypeExpr *> args = { tc.Subst(source->sf->yieldtype) };
+        if (!returns.empty()) args.push_back(tc.Subst(returns.front()));
+        for (auto t : args) CheckStored(t, line);
+        return ast.EnumOf(returns.empty() ? ast.coroiteration : ast.corostep, std::move(args), false, line);
+    }
+
+    void Declare() {
+        layout = new SStruct();
+        ast.structs.push_back(layout);
+        layout->coroframe = true;
+        layout->line = layout->end = line;
+        layout->name = layout->qname = ast.Intern(cat("#coroutine", ast.structs.size()));
+        plan.frame = frame = ast.StructOf(layout, {}, line);
+        AddField(CoroutinePC, ast.inttypes[IS_I64], line);
+        TypeCheck::Saved<decltype(tc.extrabindings)> bindings(tc.extrabindings, &source->bindings);
+        plan.input = input = source->sf->receivetype ? tc.Subst(source->sf->receivetype) : nullptr;
+        if (input) CheckStored(input, line);
+        plan.step = step = Result(source->sf->rets);
+        auto ctor = Function({}, ast.Intern(cat("#create", ast.structs.size())), frame);
+        plan.constructor = ctor;
+        ctor->corosource = source->sf;
+        auto lit = ast.New<StructLit>(line, frame);
+        lit->inits.push_back({ CoroutinePC, Int(line, 0) });
+        for (size_t i = 0; i < source->argtypes.size(); ++i) {
+            auto &p = source->sf->params[i];
+            auto t = source->argtypes[i];
+            CheckStored(t, p.line);
+            auto field = ast.Intern(cat("#slot", i));
+            AddField(field, t, p.line);
+            ctor->params.push_back({ p.name, p.line, t });
+            lit->inits.push_back({ field, Id(line, p.name) });
+        }
+        ctor->body->stmts.push_back(Ret(line, lit));
+        plan.resume = DeclareDriver("resume", false);
+        if (input) plan.start = DeclareDriver("start", true);
+    }
+
+    void CheckStored(TypeExpr *t, Line at) {
+        if (tc.ClassOf(t) != SC_FIXED || !tc.IsFlat(t))
+            tc.Error(at, "a value stored across a suspension must be fixed-size and contain no borrow");
+    }
+
+    void AddField(string_view name, TypeExpr *t, Line at) {
+        tc.ValidateType(t, at, VT_FIELD);
+        if (auto empty = tc.ZeroSizeKind(t))
+            tc.Error(at, cat("a coroutine frame field cannot be ", empty, ": ", tc.TypeStr(t)));
+        auto &field = layout->fields.emplace_back();
+        field.name = name;
+        field.type = t;
+        field.line = at;
+        // A cold constructor can have been checked before the first drive.
+        // Suspension slots append fixed, validated types after its arguments.
+        for (auto inst : layout->insts) inst->ftypes.push_back(t);
+    }
+
+    void Allocate(VarDef *v) {
+        CheckStored(v->type, v->line);
+        auto name = ast.Intern(cat("#slot", fields.size()));
+        fields.emplace(v, name);
+        AddField(name, v->type, v->line);
+    }
+
+    bool ContainsTransfer(Node *n) {
+        if (!n || Is<FnDecl>(n) || Is<FunVal>(n)) return false;
+        if (Is<Yield>(n) || Is<Return>(n) || Is<Break>(n) || Is<Continue>(n)) return true;
+        bool found = false;
+        n->Children([&](Node *child) { if (!found) found = ContainsTransfer(child); });
+        return found;
+    }
+
+    bool IsSynchRegion(Node *n) {
+        return (Is<Block>(n) || Is<ForLoop>(n) || Is<While>(n) || Is<IfExpr>(n) ||
+                Is<LoopExpr>(n) || Is<EarlyBlock>(n) || Is<MatchExpr>(n)) && !ContainsTransfer(n);
+    }
+
+    void Collect(Node *n) {
+        if (!n) return;
+        if (IsSynchRegion(n)) return;
+        if (auto loop = Is<ForLoop>(n)) {
+            if (loop->byref) tc.Error(loop, "a reference iteration variable cannot cross yield");
+            Allocate(loop->vdef);
+            if (loop->idxdef) Allocate(loop->idxdef);
+        }
+        if (auto m = Is<MatchExpr>(n))
+            for (auto &arm : m->arms) if (arm.binder) Allocate(arm.binder);
+        if (auto v = Is<VarDecl>(n))
+            for (auto d : v->defs) Allocate(d);
+        if (Is<FnDecl>(n) || Is<FunVal>(n)) return;
+        n->Children([&](Node *child) { Collect(child); });
+    }
+
+    Ident *Id(Line l, string_view name) { return ast.New<Ident>(l, name); }
+    Node *FieldAt(Line l, string_view name) {
+        return ast.New<Dot>(l, Id(l, "#frame"), name);
+    }
+    IntLit *Int(Line l, int i) { return ast.New<IntLit>(l, i); }
+    Node *Write(Line l, Node *where, Node *what) {
+        return ast.New<Assign>(l, T_ASSIGN, where, what);
+    }
+    Call *CallName(Line l, string_view name, vector<Node *> args) {
+        auto c = ast.New<Call>(l, Id(l, name));
+        c->intrinsic = true;
+        c->args = std::move(args);
+        return c;
+    }
+    Return *Ret(Line l, Node *v) {
+        auto ret = ast.New<Return>(l);
+        ret->vals.push_back(v);
+        return ret;
+    }
+    Node *Event(Line l, int index, Node *value) {
+        auto &variant = step->enu->en->variants[index];
+        auto lit = ast.New<StructLit>(l, ast.VariantTypeOf(step, &variant, l));
+        if (value) lit->inits.push_back({ "value", value });
+        return lit;
+    }
+
+    int State(Line l) {
+        states.push_back(ast.New<Block>(l));
+        return int(states.size()) - 1;
+    }
+
+    Node *Copy(Node *n) {
+        if (ContainsTransfer(n))
+            tc.Error(n, "yield or return inside this operand needs a separate statement");
+        return n->Clone(ast);
+    }
+
+    Node *Transition(Line l, int state) {
+        return Write(l, Id(l, "#state"), Int(l, state));
+    }
+
+    int Deliver(Line l, int tag, Node *value, int continuation) {
+        int k = State(l);
+        auto b = states[k];
+        // User code evaluating the result may call back into this driver.
+        // Publish the suspended/done state only when the result exists.
+        auto result = ast.New<VarDecl>(l, false);
+        result->names.push_back("#event");
+        result->type = step;
+        result->inits.push_back(Event(l, tag, value ? Copy(value) : nullptr));
+        b->stmts.push_back(result);
+        b->stmts.push_back(Write(l, FieldAt(l, CoroutinePC), Int(l, continuation)));
+        b->stmts.push_back(Ret(l, Id(l, "#event")));
+        return k;
+    }
+
+    int Suspend(Yield *y, int next) {
+        continuations.insert(next);
+        return Deliver(y->line, 0, y->value, next);
+    }
+    int Finish(Line l, Node *value) { return Deliver(l, 1, value, CoroutineDone); }
+
+    int LowerBlock(Block *b, int next, int onbreak, int oncontinue) {
+        if (!ContainsTransfer(b)) {
+            int k = State(b->line);
+            states[k]->stmts.push_back(Copy(b));
+            states[k]->stmts.push_back(Transition(b->line, next));
+            return k;
+        }
+        if (b->tail) next = Lower(b->tail, next, onbreak, oncontinue);
+        for (auto i = b->stmts.rbegin(); i != b->stmts.rend(); ++i)
+            next = Lower(*i, next, onbreak, oncontinue);
+        return next;
+    }
+
+    Node *Branch(Line l, Node *test, int yes, int no) {
+        auto branch = ast.New<IfExpr>(l, test, ast.New<Block>(l), ast.New<Block>(l));
+        branch->thenb->stmts.push_back(Transition(l, yes));
+        Is<Block>(branch->elseb)->stmts.push_back(Transition(l, no));
+        return branch;
+    }
+
+    string_view Scratch(TypeExpr *t, Line l) {
+        CheckStored(t, l);
+        auto name = ast.Intern(cat("#scratch", layout->fields.size()));
+        AddField(name, t, l);
+        return name;
+    }
+
+    int LowerFor(ForLoop *loop, int next) {
+        auto l = loop->line;
+        int init = State(l), head = State(l), bind = State(l), advance = State(l);
+        int body = LowerBlock(loop->body, advance, next, advance);
+        auto range = Is<RangeExpr>(loop->iter);
+        bool numeric = loop->iterkind == IK_RANGE || loop->iterkind == IK_COUNT;
+        auto t = numeric ? loop->iter->exprtype : ast.inttypes[IS_I64];
+        auto counter = Scratch(t, l);
+        auto at = [&] { return FieldAt(l, counter); };
+        states[init]->stmts.push_back(Write(l, at(), range ? Copy(range->lo) : Int(l, 0)));
+        Node *limit, *element;
+        if (numeric) {
+            auto bound = Scratch(t, l);
+            states[init]->stmts.push_back(Write(l, FieldAt(l, bound), Copy(range ? range->hi : loop->iter)));
+            limit = FieldAt(l, bound);
+            element = tc.TypeEq(t, loop->vdef->type) ? at() : ast.New<AsCast>(l, at(), loop->vdef->type, false);
+        } else {
+            auto seqtype = loop->iter->exprtype;
+            if (!IsArrayKind(seqtype, A_FIXED))
+                tc.Error(loop, "sequence iteration across yield requires a fixed-size array");
+            // A named sequence is reread on every iteration. Materialize a
+            // temporary once, before the first iteration.
+            Node *seq;
+            if (Is<Ident>(loop->iter)) seq = Copy(loop->iter);
+            else {
+                if (Is<Dot>(loop->iter) || Is<Index>(loop->iter))
+                    tc.Error(loop, "bind this sequence to a name before iterating across yield");
+                auto saved = Scratch(seqtype, l);
+                states[init]->stmts.push_back(Write(l, FieldAt(l, saved), Copy(loop->iter)));
+                seq = FieldAt(l, saved);
+            }
+            limit = ast.New<Dot>(l, seq->Clone(ast), "len");
+            element = ast.New<Index>(l, seq, at());
+        }
+        if (loop->idxdef) {
+            auto idx = [&] { return FieldAt(l, fields.at(loop->idxdef)); };
+            states[init]->stmts.push_back(Write(l, idx(), Int(l, 0)));
+            states[advance]->stmts.push_back(ast.New<IncDec>(l, T_INC, idx()));
+        }
+        states[init]->stmts.push_back(Transition(l, head));
+        states[head]->stmts.push_back(Branch(l, ast.New<Binary>(l, T_LT, at(), limit), bind, next));
+        states[bind]->stmts.push_back(Write(l, FieldAt(l, fields.at(loop->vdef)), element));
+        states[bind]->stmts.push_back(Transition(l, body));
+        states[advance]->stmts.push_back(ast.New<IncDec>(l, T_INC, at()));
+        states[advance]->stmts.push_back(Transition(l, head));
+        return init;
+    }
+
+    int LowerMatch(MatchExpr *m, int next, int onbreak, int oncontinue) {
+        int k = State(m->line);
+        auto dispatch = ast.New<MatchExpr>(m->line, Copy(m->scrutinee));
+        for (auto &arm : m->arms) {
+            auto original = arm;
+            original.body = nullptr;
+            auto a = CloneArm(ast, original);
+            int entry = Lower(arm.body, next, onbreak, oncontinue);
+            auto b = ast.New<Block>(arm.body->line);
+            if (arm.binder) {
+                if (arm.pat.byref) tc.Error(arm.body, "a borrowed match payload cannot cross yield");
+                b->stmts.push_back(Write(b->line, FieldAt(b->line, fields.at(arm.binder)),
+                                         Id(b->line, a.pat.binder)));
+            }
+            b->stmts.push_back(Transition(b->line, entry));
+            a.body = b;
+            dispatch->arms.push_back(std::move(a));
+        }
+        states[k]->stmts.push_back(Transition(m->line, next));
+        states[k]->stmts.push_back(dispatch);
+        return k;
+    }
+
+    int Lower(Node *n, int next, int onbreak, int oncontinue) {
+        auto l = n->line;
+        if (IsSynchRegion(n)) {
+            int k = State(l);
+            states[k]->stmts.push_back(Copy(n));
+            states[k]->stmts.push_back(Transition(l, next));
+            return k;
+        }
+        if (auto loop = Is<ForLoop>(n)) return LowerFor(loop, next);
+        if (auto m = Is<MatchExpr>(n)) return LowerMatch(m, next, onbreak, oncontinue);
+        if (auto b = Is<Block>(n)) return LowerBlock(b, next, onbreak, oncontinue);
+        if (auto r = Is<Return>(n)) {
+            if (!r->from.empty()) tc.Error(r, "return from cannot cross a coroutine boundary");
+            return Finish(l, r->vals.empty() ? nullptr : r->vals.front());
+        }
+        if (auto y = Is<Yield>(n)) return Suspend(y, next);
+        if (auto w = Is<While>(n)) {
+            int k = State(l);
+            int body = LowerBlock(w->body, k, next, k);
+            states[k]->stmts.push_back(Branch(l, Copy(w->cond), body, next));
+            return k;
+        }
+        if (auto loop = Is<LoopExpr>(n)) {
+            int head = State(l);
+            auto entry = LowerBlock(loop->body, head, next, head);
+            states[head]->stmts.push_back(Transition(l, entry));
+            return head;
+        }
+        if (auto branch = Is<IfExpr>(n)) {
+            int a = LowerBlock(branch->thenb, next, onbreak, oncontinue);
+            int b = branch->elseb ? Lower(branch->elseb, next, onbreak, oncontinue) : next;
+            int k = State(l);
+            states[k]->stmts.push_back(Branch(l, Copy(branch->cond), a, b));
+            return k;
+        }
+        if (auto br = Is<Break>(n)) {
+            if (onbreak < 0 || br->val) tc.Error(br, "expected a coroutine loop for this break");
+            return onbreak;
+        }
+        if (Is<Continue>(n)) {
+            if (oncontinue < 0) tc.Error(n, "expected a coroutine loop for this continue");
+            return oncontinue;
+        }
+        int k = State(l);
+        auto b = states[k];
+        Node *target = nullptr, *rhs = nullptr;
+        if (auto vd = Is<VarDecl>(n)) {
+            if (vd->defs.size() != 1 || vd->inits.size() > 1 || vd->byref)
+                tc.Error(n, "this coroutine binding requires a single value");
+            target = FieldAt(l, fields.at(vd->defs[0]));
+            if (!vd->inits.empty()) rhs = vd->inits.front();
+        } else if (auto a = Is<Assign>(n); a && a->op == T_ASSIGN) {
+            target = Copy(a->lval);
+            rhs = a->rhs;
+        } else if (Is<Defer>(n) || Is<EarlyBlock>(n)) {
+            tc.Error(n, "this control construct has no coroutine lowering yet");
+        } else {
+            b->stmts.push_back(Copy(n));
+        }
+        auto y = Is<Yield>(rhs);
+        if (y && !input) tc.Error(y, "a yield used as a value requires a receives type");
+        if (rhs) b->stmts.push_back(Write(l, target, y ? Id(l, "#input") : Copy(rhs)));
+        b->stmts.push_back(Transition(l, next));
+        return y ? Suspend(y, k) : k;
+    }
+
+    SFunction *Function(string_view ns, string_view name, TypeExpr *result) {
+        auto sf = new SFunction();
+        ast.functions.push_back(sf);
+        sf->ns = ns;
+        sf->name = name;
+        sf->qname = ast.QualifiedName(ns, name);
+        sf->line = sf->end = line;
+        sf->has_rets = true;
+        sf->rets.push_back(result);
+        sf->body = ast.New<Block>(line);
+        return sf;
+    }
+
+    int Target(Node *n) {
+        auto a = Is<Assign>(n);
+        auto id = a ? Is<Ident>(a->lval) : nullptr;
+        auto target = a ? Is<IntLit>(a->rhs) : nullptr;
+        return id && id->name == "#state" && target ? int(target->val) : -1;
+    }
+
+    void EachTransition(Node *n, const function<void(int)> &visit) {
+        if (!n) return;
+        auto target = Target(n);
+        if (target >= 0) visit(target);
+        else n->Children([&](Node *child) { EachTransition(child, visit); });
+    }
+
+    // A straight-line stretch is one dispatch arm regardless of how many
+    // source statements it contains. Resume entries retain their own label.
+    void MergeStates(int entry) {
+        vector<int> incoming(states.size());
+        ++incoming[entry];
+        for (int k : continuations) ++incoming[k];
+        for (auto b : states) EachTransition(b, [&](int k) { ++incoming[k]; });
+        for (int i = 1; i < (int)states.size(); ++i) {
+            auto b = states[i];
+            if (!b) continue;
+            while (!b->stmts.empty()) {
+                int next = Target(b->stmts.back());
+                if (next <= 0 || next == i || incoming[next] != 1 || !states[next]) break;
+                b->stmts.pop_back();
+                auto &more = states[next]->stmts;
+                b->stmts.insert(b->stmts.end(), more.begin(), more.end());
+                states[next] = nullptr;
+            }
+        }
+    }
+
+    SFunction *DeclareDriver(string_view name, bool first) {
+        auto fn = Function("coro", name, step);
+        fn->corodriver = source;
+        fn->isrec = true;
+        fn->params.push_back({ "#frame", line, ast.RefTo(frame, line) });
+        if (input && !first) fn->params.push_back({ "#input", line, input });
+        ast.NS("coro").functionmap[name].push_back(fn);
+        return fn;
+    }
+
+    void Driver(SFunction *fn, int entry, bool first) {
+        auto pc = [&] { return FieldAt(line, CoroutinePC); };
+        auto bad = first ? T_NEQ : input ? T_LTEQ : T_LT;
+        auto invalid = ast.New<Binary>(line, bad, pc(), Int(line, 0));
+        auto trap = ast.New<Block>(line);
+        Line at { 0, -1 };
+        auto msg = first ? "coroutine start requires a fresh frame" :
+                   input ? "coroutine resume requires a suspended frame" :
+                           "cannot resume a running or completed coroutine";
+        trap->stmts.push_back(CallName(at, "::abort", { ast.New<StrLit>(line, msg) }));
+        fn->body->stmts.push_back(ast.New<IfExpr>(line, invalid, trap, nullptr));
+        auto state = ast.New<VarDecl>(line, true);
+        state->names.push_back("#state");
+        state->inits.push_back(pc());
+        fn->body->stmts.push_back(state);
+        fn->body->stmts.push_back(Write(line, pc(), Int(line, CoroutineRunning)));
+        auto loopbody = ast.New<Block>(line);
+        auto dispatch = ast.New<MatchExpr>(line, Id(line, "#state"));
+        auto arm = [&](int i, Block *b) {
+            auto &a = dispatch->arms.emplace_back();
+            a.pat.kind = P_LIST;
+            a.pat.items.push_back({ Int(line, i) });
+            a.body = b;
+        };
+        auto start = ast.New<Block>(line);
+        start->stmts.push_back(Transition(line, entry));
+        set<int> reachable;
+        if (!input || first) {
+            arm(0, start);
+            reachable.insert(entry);
+        }
+        if (!first) reachable.insert(continuations.begin(), continuations.end());
+        vector<int> pending(reachable.begin(), reachable.end());
+        while (!pending.empty()) {
+            int k = pending.back();
+            pending.pop_back();
+            EachTransition(states[k], [&](int target) {
+                if (reachable.insert(target).second) pending.push_back(target);
+            });
+        }
+        for (int k : reachable) arm(k, states[k]);
+        auto &other = dispatch->arms.emplace_back();
+        other.body = CallName(line, "::assert", { ast.New<BoolLit>(line, false) });
+        loopbody->stmts.push_back(dispatch);
+        fn->body->stmts.push_back(ast.New<LoopExpr>(line, loopbody));
+    }
+
+    void Build() {
+        TypeCheck::Saved<decltype(tc.extrabindings)> bindings(tc.extrabindings, &source->bindings);
+        auto result = Result(source->rets);
+        if (plan.recursiveprotocol && !tc.TypeEq(step, result))
+            tc.Error(line, "a recursively driven coroutine needs an explicit completion type");
+        step = plan.step = result;
+        plan.resume->rets[0] = step;
+        if (plan.start) plan.start->rets[0] = step;
+        for (size_t i = 0; i < source->params.size(); ++i)
+            fields.emplace(source->params[i], layout->fields[1 + i].name);
+        for (auto n : source->body->stmts) Collect(n);
+        Collect(source->body->tail);
+        Ast::CoroutineClone clone { fields, [&](TypeExpr *t) {
+            tc.WithBindings(source->bindings, [&] { t = tc.Subst(t); });
+            return t;
+        } };
+        TypeCheck::Saved<decltype(ast.coroclone)> mapping(ast.coroclone, &clone);
+        // State zero denotes a fresh frame independently of source layout.
+        states.push_back(nullptr);
+        auto end = source->rets.empty() ? Finish(line, nullptr) : State(line);
+        if (!source->rets.empty())
+            states[end]->stmts.push_back(CallName(line, "::assert", { ast.New<BoolLit>(line, false) }));
+        auto body = source->body;
+        int entry = body->tail && !source->rets.empty() && body->tail->exprtype && body->tail->exprtype->kind != TY_VOID
+                  ? Finish(body->tail->line, body->tail) : end;
+        if (body->tail && entry == end) entry = Lower(body->tail, end, -1, -1);
+        for (auto i = body->stmts.rbegin(); i != body->stmts.rend(); ++i)
+            entry = Lower(*i, entry, -1, -1);
+        MergeStates(entry);
+        Driver(plan.resume, entry, false);
+        if (input) Driver(plan.start, entry, true);
+    }
+};
+
+inline void TypeCheck::DeclareCoroutine(FnSpec *spec, vector<Val> &args, Node *site) {
+    auto &plan = coroutines[spec];
+    plan.site = site;
+    plan.args = args;
+    try {
+        CoroutineLowering(*this, spec, plan).Declare();
+    } catch (...) {
+        spec->failed = true;
+        throw;
+    }
+    coroutineorder.push_back(spec);
+}
+
+inline void TypeCheck::FinishCoroutine(FnSpec *spec) {
+    auto &plan = coroutines.at(spec);
+    if (spec->failed) throw Abandoned {};
+    if (plan.ready) return;
+    if (plan.checking) {
+        plan.recursiveprotocol = true;
+        return;
+    }
+    FlagScope active(plan.checking, true);
+    try {
+        FlagScope witness(corowitness, true);
+        CheckSpecBody(spec, &plan.args, plan.site->line, Is<Call>(plan.site));
+        CoroutineLowering(*this, spec, plan).Build();
+        plan.ready = true;
+    } catch (...) {
+        spec->failed = true;
+        throw;
+    }
+}
+
+inline void TypeCheck::FinishPendingCoroutines() {
+    while (checkedcoroutines < coroutineorder.size()) {
+        auto spec = coroutineorder[checkedcoroutines++];
+        CheckRoot([&] { FinishCoroutine(spec); });
+    }
+}
+
+} // namespace goose

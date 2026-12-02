@@ -1211,7 +1211,12 @@ inline string CodeGen::ExportHeader() {
                     "typedef double gs_f64 GS_ALIGN1;\n"
                     "typedef struct gs_stack gs_stack;\n"
                     "#pragma pack(push, 1)\n";
-    header += tdecls;
+    size_t begin = 0;
+    for (auto [offset, length] : private_type_bodies) {
+        header.append(tdecls, begin, offset - begin);
+        begin = offset + length;
+    }
+    header.append(tdecls, begin);
     header += "#pragma pack(pop)\n\n";
     header += "#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
               "void goose_init(int argc, char **argv);\n"

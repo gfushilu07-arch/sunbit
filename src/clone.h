@@ -113,6 +113,12 @@ inline Node *NullLit::Clone1(Ast &ast) const { return ast.New<NullLit>(line); }
 inline Node *SelfRef::Clone1(Ast &ast) const { return ast.New<SelfRef>(line); }
 inline Node *StrLit::Clone1(Ast &ast) const { return ast.New<StrLit>(line, val, multiline); }
 inline Node *Ident::Clone1(Ast &ast) const {
+    if (ast.coroclone && vdef) {
+        auto &fields = ast.coroclone->fields;
+        auto it = fields.find(vdef);
+        if (it != fields.end())
+            return ast.New<Dot>(line, ast.New<Ident>(line, "#frame"), it->second);
+    }
     auto n = ast.New<Ident>(line, name, ns);
     n->expansionerror = expansionerror;
     n->lexicalbinding = lexicalbinding;
@@ -139,6 +145,7 @@ inline Node *StructLit::Clone1(Ast &ast) const {
 }
 
 inline Node *Unary::Clone1(Ast &ast) const {
+    if (ast.coroclone && synth) return child->Clone(ast);
     return ast.New<Unary>(line, op, child->Clone(ast));
 }
 
@@ -158,6 +165,7 @@ inline Node *Call::Clone1(Ast &ast) const {
     auto c = ast.New<Call>(line, callee->Clone(ast));
     for (auto t : tyargs) c->tyargs.push_back(ast.CloneExpansionType(t));
     c->implicit = implicit;
+    c->intrinsic = intrinsic;
     for (size_t i = 0; i < args.size(); i++)
         if (!IsDefaultArg(i)) c->args.push_back(args[i]->Clone(ast));
     c->trailing = (FunVal *)CloneOrNull(ast, (Node *)trailing);
@@ -259,6 +267,8 @@ inline Node *ForLoop::Clone1(Ast &ast) const {
     return f;
 }
 
+inline Node *Yield::Clone1(Ast &ast) const { return ast.New<Yield>(line, value->Clone(ast)); }
+
 inline Node *Return::Clone1(Ast &ast) const {
     auto r = ast.New<Return>(line);
     CloneNodes(ast, vals, r->vals);
@@ -330,6 +340,8 @@ inline Node *FnDecl::Clone1(Ast &ast) const {
         p.type = ast.CloneExpansionType(p.type);
         p.defaultval = CloneOrNull(ast, p.defaultval);
     }
+    copy->yieldtype = ast.CloneExpansionType(copy->yieldtype);
+    copy->receivetype = ast.CloneExpansionType(copy->receivetype);
     for (auto &t : copy->rets) t = ast.CloneExpansionType(t);
     copy->body = CloneOrNull(ast, sf->body);
     return ast.New<FnDecl>(line, copy);
@@ -383,6 +395,7 @@ inline FieldInit Ast::CloneFieldInit(const FieldInit &fi) {
 }
 
 inline TypeExpr *Ast::CloneExpansionType(TypeExpr *t) {
+    if (t && coroclone) t = coroclone->subst(t);
     auto ctx = expansionclone;
     if (!t || !ctx) return t;
     if (t->kind == TY_GENERIC) {
@@ -570,6 +583,7 @@ inline void ForLoop::Children(const function<void(Node *)> &f) const {
     f(body);
 }
 
+inline void Yield::Children(const function<void(Node *)> &f) const { f(value); }
 inline void Return::Children(const function<void(Node *)> &f) const {
     for (auto v : vals) f(v);
 }

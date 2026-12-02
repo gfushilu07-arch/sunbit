@@ -1169,8 +1169,8 @@ inline void CodeGen::StructLitAt(StructLit *sl, const string &base, bool inroot)
             auto init = sl->InitFor((int)i);
             auto ft = ftypes[i];
             auto path = cat(b, ".", Sanitize(fields[i].name));
-            if (!init) {   // Omitted optional: null.
-                assert(ft->kind == TY_REF);
+            if (!init) {   // An omitted optional or an inactive coroutine slot.
+                assert(ft->kind == TY_REF || (et->kind == TY_STRUCT && et->struc->st->coroframe));
                 L("GS_MEMZERO(&", path, ", sizeof(", path, "));");
                 continue;
             }

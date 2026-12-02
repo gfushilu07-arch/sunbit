@@ -1,0 +1,2 @@
+cannot resume a running or completed coroutine
+coroutine_resume_completed.goose:6)

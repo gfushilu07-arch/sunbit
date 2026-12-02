@@ -637,6 +637,7 @@ inline string CodeGen::CT(TypeExpr *t, bool unaligned) {
         }
         default: assert(false);
     }
+    if (IsCoroutineFrame(t)) private_type_bodies.emplace_back(tdecls.size(), d.size() + 1);
     tdecls += d;
     tdecls += "\n";
     return name;

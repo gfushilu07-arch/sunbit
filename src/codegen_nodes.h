@@ -449,6 +449,9 @@ inline string InlineBlock::CgX(CodeGen &cg) { return cg.CtlValX(this); }
 // Statements and compile-time-only nodes have no value expression.
 inline string While::CgX(CodeGen &cg) { cg.Fail(line, "internal: While as value"); }
 inline string ForLoop::CgX(CodeGen &cg) { cg.Fail(line, "internal: ForLoop as value"); }
+inline string Yield::CgX(CodeGen &cg) { cg.Fail(line, "internal: yield outside a coroutine resume function"); }
+inline void Yield::CgAny(CodeGen &cg, const Dst &) { CgX(cg); }
+inline void Yield::CgStmt(CodeGen &cg) { CgX(cg); }
 inline string Return::CgX(CodeGen &cg) { cg.Fail(line, "internal: Return as value"); }
 inline string Break::CgX(CodeGen &cg) { cg.Fail(line, "internal: Break as value"); }
 inline string Continue::CgX(CodeGen &cg) { cg.Fail(line, "internal: Continue as value"); }
@@ -970,6 +973,14 @@ inline void Assign::CgStmt(CodeGen &cg) {
     }
     // Plain assignment, by the target's representation (§4.4).
     auto t = lv.t;
+    if (IsCoroutineFrame(t)) {
+        // A callback can reach its driver's frame through a global or reference.
+        // Replacing that activation would overwrite the live continuation.
+        constexpr string_view msg = "cannot replace a running coroutine";
+        cg.L("if ((", lv.s, ").", cg.Sanitize(CoroutinePC), " == ", CoroutineRunning,
+             ") gs_abort_msg((const uint8_t *)", cg.CStr(msg), ", ", msg.size(), ", ",
+             cg.LocArgs(line), ");");
+    }
     if (IsRelRef(t)) {
         // Relative-reference slot: encode from the plain reference value.
         cg.GenRelAssign(lv, lval, rhs, line);

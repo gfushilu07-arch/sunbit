@@ -3173,6 +3173,10 @@ inline TypeCheck::LitDeep TypeCheck::CheckInits(StructLit *sl, vector<Field> &fi
         auto fi = ordered[i];
         fi.name = fields[i].name;
         if (!fi.val) {
+            // An inactive coroutine slot only acquires a value when its
+            // declaration executes. Constructing a cold frame must not run
+            // a user-defined field default from inside the suspended body.
+            if (selft->kind == TY_STRUCT && selft->struc->st->coroframe) continue;
             if (fields[i].defaultval) {
                 fi.val = fields[i].defaultval->Clone(ast);
                 fi.fromdefault = true;
