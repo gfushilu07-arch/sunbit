@@ -62,6 +62,12 @@ and run the sample suite in PowerShell.
 python samples/run_samples.py --exe "$package/bit.exe" --samples-dir "$package/samples" --cc msvc --require-all-modules --require-gpu --gpu-jobs 1
 ```
 
+When staging from a Git hook, the packager lists tracked files in the Sunbit
+checkout using Git's repository-local variable list. The pack-index tests
+also isolate their temporary Git repositories and the compiler's fetch
+processes from the caller's repository and index. An alternate-index staging
+case runs in `test/release_retries.py`. [Git 2.52 hook environment](https://github.com/git/git/blob/v2.52.0/Documentation/githooks.adoc)
+
 The log is divided into sections (parse, roundtrip and typecheck; generated
 C; JIT runs; `errors_tc/`; samples; ...). Each section ends with a line
 counting its checks, such as `== typecheck errors (...): 1668 ok`. Anything

@@ -1,5 +1,6 @@
 """Exercise failed staging and finalization with the compiler from this build."""
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -37,6 +38,16 @@ def main():
         failed = subprocess.run(args + ["--stage-windows", "--build", build], capture_output=True)
         assert failed.returncode and b"link-msvc.rsp is missing" in failed.stderr, failed.stderr
         assert list(out.iterdir()) == [marker] and marker.read_bytes() == b"prior release"
+
+        # Git hooks can provide an index belonging to another working tree.
+        # A cross-platform staging pass must still ship Sunbit's tracked files.
+        (build / "generated/builtin_packages.h").write_text("", encoding="utf-8")
+        staged = root / "staged"
+        env = {**os.environ, "GIT_INDEX_FILE": str(root / "empty-index")}
+        subprocess.run([sys.executable, PACKAGER, "--stage-windows", "--build", build, "--out", staged],
+                       env=env, check=True)
+        for rel in ("stdlib/os.goose", "examples/logq/query.goose", "examples/packidx/packindex/packindex.goose"):
+            assert (staged / rel).read_bytes() == (ROOT / rel).read_bytes(), rel
 
         # Use the installed layout and an existing directory at the final
         # destination to exercise a failed replacement on both Windows and POSIX.

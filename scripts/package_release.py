@@ -63,8 +63,15 @@ def fail(msg):
 
 def tracked(subdir):
     """The files git tracks under `subdir` of this tree, relative to it."""
+    # A caller such as a Git hook can select another repository or index
+    # even when ls-files uses -C. Use Git's own list of repository overrides.
+    local = subprocess.check_output(["git", "rev-parse", "--local-env-vars"], cwd=REPO_ROOT,
+                                    text=True, env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
+    env = os.environ.copy()
+    for name in local.splitlines():
+        env.pop(name, None)
     out = subprocess.run(["git", "-C", str(REPO_ROOT), "ls-files", "-z", "--", subdir],
-                         check=True, capture_output=True).stdout
+                         env=env, check=True, capture_output=True).stdout
     return [Path(p) for p in out.decode("utf-8").split("\0") if p]
 
 
