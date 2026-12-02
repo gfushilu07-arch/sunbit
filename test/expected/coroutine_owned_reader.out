@@ -1,0 +1,35 @@
+true
+Yield { 1 }
+outer 1
+Yield { 1 }
+2 ab
+Yield { 2 }
+step 0
+outer 2
+Yield { 1 }
+2 ab
+Yield { 2 }
+step 0
+2 cd
+Yield { 3 }
+step 1
+outer 3
+Yield { 1 }
+2 ab
+Yield { 2 }
+step 0
+2 cd
+Yield { 3 }
+step 1
+outer 4
+Done { 8 }
+arg 1
+arg 2
+arg 1
+arg 2
+Yield { 9 }
+Yield { 7 }
+Yield { 7 }
+4 abcd
+Yield { 8 }
+true

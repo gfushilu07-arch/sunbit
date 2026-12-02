@@ -1,0 +1,4 @@
+Yield { 7 }
+literal end
+Yield { 3 }
+Iteration.Done

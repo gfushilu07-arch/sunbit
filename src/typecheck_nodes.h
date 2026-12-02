@@ -319,7 +319,7 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
     variant = nullptr;
     if (!implicit) tc.ConstNamesIn(type);
     auto t = tc.Subst(type);
-    if ((IsResource(t) || (t->kind == TY_VARIANT && IsOpenResult(t->var->adt))) &&
+    if ((IsFileReader(t) || IsOpenResult(t) || (t->kind == TY_VARIANT && IsOpenResult(t->var->adt))) &&
         !tc.ast.IsFileModule(line.fileidx)) tc.Error(this, "file resources can only be constructed by file::open_reader");
     if (IsCoroutineFrame(t) && (tc.frames.empty() || !tc.frames.back().sf || !tc.frames.back().sf->corosource))
         tc.Error(this, "a coroutine frame must be created by calling its coroutine");
@@ -657,14 +657,15 @@ inline Val Take::Check(TypeCheck &tc, TypeExpr *) {
     binding->exprtype = value.type;
     auto id = Is<Ident>(binding);
     auto v = source = id ? id->vdef : nullptr;
+    Val result;
+    result.type = value.type;
+    if (!v && tc.DriverSlot(binding) && IsResource(value.type)) return result;
     if (!v || !IsResource(value.type)) tc.Error(this, "take requires an owned resource binding");
     if (tc.reachable && v->reserved)
         tc.Error(this, cat(v->name, " is reserved for closing"), {{LocOf(v->reserved), "cleanup registered here"}});
     if (tc.InDeferBody() && this != tc.deferredtake)
         tc.Error(this, "a deferred resource move must directly close the resource");
     if (tc.reachable) v->moved = this;
-    Val result;
-    result.type = value.type;
     return result;
 }
 
@@ -686,13 +687,14 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
             if (IsOpenResult(local->type))
                 tc.Error(this, cat("consume file open result ", local->name, " before yield"),
                          {{LocOf(local->line), "open result acquired here"}});
+            if (IsOwnedFrame(local->type))
+                tc.Error(this, cat("cannot store an owning coroutine frame ", local->name, " across yield"));
             if (!local->reserved)
                 tc.Error(this, cat("reader ", local->name, " has no registered close at yield"),
                          {{LocOf(local->line), "reader acquired here"}});
-            tc.Error(this, "suspending with a pending file close requires a resource-owning coroutine frame",
-                     {{LocOf(local->line), "reader acquired here"},
-                      {LocOf(local->reserved), "close registered here"}});
+            continue;
         }
+        if (tc.CoroutineStaticSlice(local->type, local->ref)) continue;
         if (local->type && (tc.ClassOf(local->type) != SC_FIXED || !tc.IsFlat(local->type)))
             tc.Error(this, cat("cannot suspend while ", local->name, " is in scope: its type ",
                                tc.TypeStr(local->type), " requires storage or a borrow"));

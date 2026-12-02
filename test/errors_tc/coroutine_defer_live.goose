@@ -1,4 +1,4 @@
-// error: suspending with a pending defer requires a resource-owning coroutine frame
+// error: resource c leaves its scope without being consumed or closed
 coro fn bad() yields i64 {
     defer print("cleanup");
     yield 1;

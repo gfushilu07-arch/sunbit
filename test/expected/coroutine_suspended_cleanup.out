@@ -1,0 +1,20 @@
+Yield { 10 }
+left 1
+outer 1
+Yield { 20 }
+outer 1
+Yield { 10 }
+left 3
+Yield { 3 }
+late 3
+outer 3
+Yield { 20 }
+Yield { 3 }
+late 4
+outer 4
+Done { 4 }
+Yield { 0 }
+exit 0
+Yield { 1 }
+exit 1
+Iteration.Done

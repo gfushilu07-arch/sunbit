@@ -17,9 +17,13 @@
 
 Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调用时按源顺序求值实参并构造冷帧，首次 `coro::resume(frame)` 才执行函数体。一次恢复交付一个 `coro::Step<Y, R>`，其分支为 `Yield { value: Y }` 和 `Done { value: R }`。没有完成值的结果为 `coro::Iteration<Y>`，其中 `Done` 没有载荷。声明 `receives X` 的协程用 `coro::start(frame)` 启动，之后用 `coro::resume(frame, x)` 把值送回暂停处。非法启动、重入和完成后恢复在驱动调用行报错。
 
-当前帧保存固定大小且不含借用的值。驱动者可借用原帧，普通赋值不可复制它。新构造的帧可以替换冷态、暂停或完成的纯值帧，替换正在运行的帧会在赋值行报错。编译器为 C 宿主隐藏帧布局。普通函数体中的 `yield` 仍可用作标识符。工作区原型的表达式限制以及各后续阶段的语义与验收范围见[协程方案](design/sunbit-coroutines.md)。[交错恢复](../test/codegen/coroutine_resume.goose) · [冷全局初始化](../test/codegen/coroutine_cold_global.goose) · [重入诊断](../test/runtime/coroutine_reentrant.goose)
+手动帧可保存固定大小的无借用值。只读切片的元素为扁平值且根可证明全是静态数据时，也可作为构造实参或存活于两个暂停点之间。调用方的局部数组切片和混合来源均会被拒绝。[静态字符串用例](../test/codegen/coroutine_static_text.goose) · [局部借用诊断](../test/errors_tc/coroutine_borrowed_input.goose)
 
-工作区的同步文件接口可用 `import file;` 导入。`file::open_reader(path)` 返回 `file::OpenResult`，用 `match take result` 消费命名结果。成功分支绑定一个 `own file::Reader`，失败分支绑定宿主错误码。把 Reader 传给消费形参或从函数返回时写 `take r`。调用 `file::read_into(r, bytes, max)` 可以短借用它。每条可达出口都须移交 Reader 或执行一次关闭，`defer file::close(take r);` 可以在当前作用域登记关闭。跨暂停清理的验收属于 C2。[文件接口](../stdlib/file.goose) · [带非局部返回和循环的可执行示例](../test/stdlib/file_reader.goose) · [资源检查与限制](design/sunbit-linear-resources-and-coroutines.md#r1-同步文件原型)
+驱动者可借用原帧，普通赋值不可复制它。新构造的帧可以替换冷态、暂停或完成的纯值帧，替换正在运行的帧会在赋值行报错。编译器为 C 宿主隐藏帧布局。普通函数体中的 `yield` 仍可用作标识符。工作区原型的表达式限制以及各后续阶段的语义与验收范围见[协程方案](design/sunbit-coroutines.md)。[交错恢复](../test/codegen/coroutine_resume.goose) · [冷全局初始化](../test/codegen/coroutine_cold_global.goose) · [重入诊断](../test/runtime/coroutine_reentrant.goose)
+
+工作区的同步文件接口可用 `import file;` 导入。`file::open_reader(path)` 返回 `file::OpenResult`，用 `match take result` 消费命名结果。成功分支绑定一个 `own file::Reader`，失败分支绑定宿主错误码。把 Reader 传给消费形参或从函数返回时写 `take r`。调用 `file::read_into(r, bytes, max)` 可以短借用它。每条可达出口都须移交 Reader 或执行一次关闭，`defer file::close(take r);` 可以在当前作用域登记关闭。手动协程也可接收或取得 Reader。如果仍持有它，须在暂停前登记关闭。[文件接口](../stdlib/file.goose) · [带非局部返回和循环的可执行示例](../test/stdlib/file_reader.goose) · [资源检查与限制](design/sunbit-linear-resources-and-coroutines.md#r1-同步文件原型)
+
+当手动协程接收 Reader，或某个 `yield` 位于已登记的 `defer` 作用域内时，构造调用交付一个必须消费的帧。可用 `defer coro::close(take frame);` 登记关闭，再通过原变量调用 start 或 resume。`coro::close(take frame)` 在冷态逆序归还转入的 Reader，在暂停态逆序执行该路径仍有效的清理，在 Done 后只消费帧。沿分支或通过函数移交帧须维持唯一归属。越过协程边界的间接非局部返回在编译期报错。[可执行的文件用例](../test/codegen/coroutine_owned_reader.goose) · [双向恢复与条件清理](../test/codegen/coroutine_suspended_cleanup.goose) · [帧归属诊断](../test/errors_tc/coroutine_frame_ownership.goose)
 
 ## 已知失败与修复顺序
 

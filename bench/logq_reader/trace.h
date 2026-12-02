@@ -3,12 +3,23 @@
 // of either reader. The report itself uses the original stdio functions.
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
 #ifdef _WIN32
 #include <wchar.h>
 #endif
 
 static int attempts, opened, closed;
-static FILE *tracked;
+// The coroutine fixture also has two Readers open in the same cold frame.
+static struct { FILE *file; int sequence; } tracked[16];
+
+static void trace_event(char event, int sequence) {
+    const char *path = getenv("BIT_READER_EVENTS");
+    if (!path) return;
+    FILE *report = fopen(path, "a");
+    if (!report) abort();
+    fprintf(report, "%c%d\n", event, sequence);
+    if (fclose(report) != 0) abort();
+}
 
 static void report_counts(void) {
     const char *path = getenv("BIT_READER_TRACE");
@@ -20,23 +31,35 @@ static void report_counts(void) {
 }
 
 static FILE *track_open(FILE *f) {
+    int saved_errno = errno;
     ++attempts;
     if (f) {
-        if (tracked) abort();
-        tracked = f;
-        ++opened;
+        size_t i = 0;
+        while (i < sizeof tracked / sizeof *tracked && tracked[i].file) ++i;
+        if (i == sizeof tracked / sizeof *tracked) abort();
+        tracked[i].file = f;
+        tracked[i].sequence = ++opened;
+        trace_event('+', opened);
     }
     // Sunbit's exit can bypass atexit. Persist even a failed open.
     report_counts();
+    errno = saved_errno;
     return f;
 }
 
 static int trace_close(FILE *f) {
-    if (f != tracked) return fclose(f);
-    tracked = NULL;
+    size_t i = 0;
+    while (i < sizeof tracked / sizeof *tracked && tracked[i].file != f) ++i;
+    if (i == sizeof tracked / sizeof *tracked) return fclose(f);
+    tracked[i].file = NULL;
     int rc = fclose(f);
-    if (rc == 0) ++closed;
+    int saved_errno = errno;
+    if (rc == 0) {
+        ++closed;
+        trace_event('-', tracked[i].sequence);
+    }
     report_counts();
+    errno = saved_errno;
     return rc;
 }
 

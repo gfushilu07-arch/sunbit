@@ -1,4 +1,4 @@
-// error: suspending with a pending file close requires a resource-owning coroutine frame
+// error: frame is reserved for closing
 import file;
 
 coro fn read_one() yields i64 {
@@ -11,4 +11,9 @@ coro fn read_one() yields i64 {
     }
 }
 
-fn main() { var frame = read_one(); print(coro::resume(frame)); }
+fn main() {
+    var frame = read_one();
+    defer coro::close(take frame);
+    print(coro::resume(frame));
+    coro::close(take frame);
+}

@@ -19,6 +19,7 @@ struct CoroutineLowering {
     unordered_map<VarDef *, string_view> fields;
     vector<Block *> states;
     set<int> continuations;
+    map<int, vector<Defer *>> suspendedcleanups;
     // Defers already registered on the source path being lowered, outer first.
     vector<Defer *> cleanups;
     size_t loopbase = 0;
@@ -36,6 +37,24 @@ struct CoroutineLowering {
         return ast.EnumOf(returns.empty() ? ast.coroiteration : ast.corostep, std::move(args), false, line);
     }
 
+    // Establish the caller's obligation even when the cold frame is never
+    // resumed. A defer after the final yield or inside a completed inner
+    // block belongs to that synchronous invocation alone.
+    bool SuspendsWithDefer(Node *n, bool registered = false) {
+        if (!n || Is<FnDecl>(n) || Is<FunVal>(n) || Is<Defer>(n)) return false;
+        if (Is<Yield>(n)) return registered;
+        if (auto b = Is<Block>(n)) {
+            for (auto s : b->stmts) {
+                if (Is<Defer>(s)) registered = true;
+                else if (SuspendsWithDefer(s, registered)) return true;
+            }
+            return SuspendsWithDefer(b->tail, registered);
+        }
+        bool found = false;
+        n->Children([&](Node *child) { if (!found) found = SuspendsWithDefer(child, registered); });
+        return found;
+    }
+
     void Declare() {
         layout = new SStruct();
         ast.structs.push_back(layout);
@@ -43,6 +62,11 @@ struct CoroutineLowering {
         layout->line = layout->end = line;
         layout->name = layout->qname = ast.Intern(cat("#coroutine", ast.structs.size()));
         plan.frame = frame = ast.StructOf(layout, {}, line);
+        if (any_of(source->argtypes.begin(), source->argtypes.end(), IsFileReader) ||
+            SuspendsWithDefer(source->sf->body)) {
+            layout->driverref = ast.RefTo(frame, line);
+            ast.hasresources = true;
+        }
         AddField(CoroutinePC, ast.inttypes[IS_I64], line);
         TypeCheck::Saved<decltype(tc.extrabindings)> bindings(tc.extrabindings, &source->bindings);
         plan.input = input = source->sf->receivetype ? tc.Subst(source->sf->receivetype) : nullptr;
@@ -56,15 +80,23 @@ struct CoroutineLowering {
         for (size_t i = 0; i < source->argtypes.size(); ++i) {
             auto &p = source->sf->params[i];
             auto t = source->argtypes[i];
-            CheckStored(t, p.line);
+            if (!IsFileReader(t) && !tc.CoroutineStaticSlice(t, plan.args[i])) CheckStored(t, p.line);
             auto field = ast.Intern(cat("#slot", i));
             AddField(field, t, p.line);
             ctor->params.push_back({ p.name, p.line, t });
-            lit->inits.push_back({ field, Id(line, p.name) });
+            Node *value = Id(p.line, p.name);
+            if (IsFileReader(t)) value = ast.New<Take>(p.line, value);
+            lit->inits.push_back({ field, value });
         }
         ctor->body->stmts.push_back(Ret(line, lit));
         plan.resume = DeclareDriver("resume", false);
         if (input) plan.start = DeclareDriver("start", true);
+        if (layout->driverref) {
+            plan.close = Function("coro", "close", nullptr);
+            plan.close->corodriver = source;
+            plan.close->params.push_back({ "#frame", line, frame, nullptr, true });
+            ast.NS("coro").functionmap["close"].push_back(plan.close);
+        }
     }
 
     void CheckStored(TypeExpr *t, Line at) {
@@ -73,7 +105,7 @@ struct CoroutineLowering {
     }
 
     void AddField(string_view name, TypeExpr *t, Line at) {
-        tc.ValidateType(t, at, VT_FIELD);
+        tc.ValidateType(t, at, IsResource(t) ? VT_LOCAL : VT_FIELD);
         if (auto empty = tc.ZeroSizeKind(t))
             tc.Error(at, cat("a coroutine frame field cannot be ", empty, ": ", tc.TypeStr(t)));
         auto &field = layout->fields.emplace_back();
@@ -86,7 +118,8 @@ struct CoroutineLowering {
     }
 
     void Allocate(VarDef *v) {
-        CheckStored(v->type, v->line);
+        if (!IsFileReader(v->type) && !IsOpenResult(v->type) &&
+            !tc.CoroutineStaticSlice(v->type, v->ref)) CheckStored(v->type, v->line);
         auto name = ast.Intern(cat("#slot", fields.size()));
         fields.emplace(v, name);
         AddField(name, v->type, v->line);
@@ -198,11 +231,16 @@ struct CoroutineLowering {
     }
 
     int Suspend(Yield *y, int next) {
-        if (!cleanups.empty()) {
-            auto d = cleanups.back();
-            tc.Error(y, "suspending with a pending defer requires a resource-owning coroutine frame",
-                     {{ LocOf(d), cat("this cleanup is still registered at the suspension (",
-                                      tc.Where(d->line), ":", d->line.col, ")") }});
+        if (plan.close) {
+            auto existing = suspendedcleanups.find(next);
+            if (existing != suspendedcleanups.end() && existing->second != cleanups) {
+                auto alias = State(y->line);
+                states[alias]->stmts.push_back(Transition(y->line, next));
+                next = alias;
+            }
+            suspendedcleanups.emplace(next, cleanups);
+        } else if (!cleanups.empty()) {
+            tc.Error(y, "this specialization needs a coroutine frame with registered cleanup");
         }
         continuations.insert(next);
         return Deliver(y->line, 0, y->value, next);
@@ -313,8 +351,9 @@ struct CoroutineLowering {
             auto b = ast.New<Block>(arm.body->line);
             if (arm.binder) {
                 if (arm.pat.byref) tc.Error(arm.body, "a borrowed match payload cannot cross yield");
-                b->stmts.push_back(Write(b->line, FieldAt(b->line, fields.at(arm.binder)),
-                                         Id(b->line, a.pat.binder)));
+                Node *value = Id(b->line, a.pat.binder);
+                if (IsResource(arm.binder->type)) value = ast.New<Take>(b->line, value);
+                b->stmts.push_back(Write(b->line, FieldAt(b->line, fields.at(arm.binder)), value));
             }
             b->stmts.push_back(Transition(b->line, entry));
             a.body = b;
@@ -399,7 +438,7 @@ struct CoroutineLowering {
         sf->qname = ast.QualifiedName(ns, name);
         sf->line = sf->end = line;
         sf->has_rets = true;
-        sf->rets.push_back(result);
+        if (result) sf->rets.push_back(result);
         sf->body = ast.New<Block>(line);
         return sf;
     }
@@ -443,7 +482,7 @@ struct CoroutineLowering {
         auto fn = Function("coro", name, step);
         fn->corodriver = source;
         fn->isrec = true;
-        fn->params.push_back({ "#frame", line, ast.RefTo(frame, line) });
+        fn->params.push_back({ "#frame", line, layout->driverref ? layout->driverref : ast.RefTo(frame, line) });
         if (input && !first) fn->params.push_back({ "#input", line, input });
         ast.NS("coro").functionmap[name].push_back(fn);
         return fn;
@@ -496,6 +535,40 @@ struct CoroutineLowering {
         fn->body->stmts.push_back(ast.New<LoopExpr>(line, loopbody));
     }
 
+    void CloseDriver() {
+        auto dispatch = ast.New<MatchExpr>(line, FieldAt(line, CoroutinePC));
+        auto arm = [&](int tag) {
+            auto body = ast.New<Block>(line);
+            auto &a = dispatch->arms.emplace_back();
+            a.pat.kind = P_LIST;
+            a.pat.items.push_back({ Int(line, tag) });
+            a.body = body;
+            return body;
+        };
+        auto cold = arm(0);
+        cold->stmts.push_back(Write(line, FieldAt(line, CoroutinePC), Int(line, CoroutineRunning)));
+        for (auto p : source->params) {
+            if (!IsFileReader(p->type)) continue;
+            auto close = ast.New<Call>(p->line, Id(p->line, "file::close"));
+            close->args.push_back(ast.New<Take>(p->line, FieldAt(p->line, fields.at(p))));
+            auto cleanup = ast.New<Block>(p->line);
+            cleanup->stmts.push_back(close);
+            // Normal defer resolution checks the nominal close operation and
+            // unwinds the transferred parameters in reverse argument order.
+            cold->stmts.push_back(ast.New<Defer>(p->line, cleanup));
+        }
+        arm(CoroutineDone);
+        for (auto &[tag, pending] : suspendedcleanups) {
+            auto body = arm(tag);
+            body->stmts.push_back(Write(line, FieldAt(line, CoroutinePC), Int(line, CoroutineRunning)));
+            for (auto d : pending) body->stmts.push_back(d->Clone(ast));
+        }
+        auto &invalid = dispatch->arms.emplace_back();
+        invalid.body = CallName({0, -1}, "::abort", {ast.New<StrLit>(line, "cannot close a running coroutine")});
+        plan.close->body->stmts.push_back(dispatch);
+        plan.close->body->stmts.push_back(Write(line, FieldAt(line, CoroutinePC), Int(line, CoroutineDone)));
+    }
+
     void Build() {
         TypeCheck::Saved<decltype(tc.extrabindings)> bindings(tc.extrabindings, &source->bindings);
         auto result = Result(source->rets);
@@ -522,6 +595,7 @@ struct CoroutineLowering {
         MergeStates(entry);
         Driver(plan.resume, entry, false);
         if (input) Driver(plan.start, entry, true);
+        if (plan.close) CloseDriver();
     }
 };
 

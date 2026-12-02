@@ -17,7 +17,8 @@ inline void TypeCheck::CheckResourceUses() {
         if (auto take = Is<Take>(n)) {
             if (use != Consume) Error(n, "a resource move needs a consuming destination");
             if (find(borrowed.begin(), borrowed.end(), take->source) != borrowed.end())
-                Error(n, "cannot move a reader while the same call borrows it");
+                Error(n, IsOwnedFrame(t) ? "cannot move a frame while the same call drives it"
+                                         : "cannot move a reader while the same call borrows it");
             return;
         }
         if (auto id = Is<Ident>(n); id && id->vdef && IsResource(id->vdef->type)) {
@@ -34,16 +35,19 @@ inline void TypeCheck::CheckResourceUses() {
             if (IsResource(t) && (!c->spec || c->builtin >= 0))
                 Error(c, "this operation cannot produce an owned resource");
             auto an = c->ArgNodes();
+            const bool drive = c->spec && c->spec->sf->corodriver && !ResourceClose(c->spec->sf) &&
+                               IsOwnedFrame(c->spec->argtypes.front()->ref->sub);
             const bool read = c->spec && FileFunction(c->spec->sf, "read_into");
             auto outerpending = pending;
             Saved<const Node *> arguments(pending, outerpending);
             for (size_t i = 0; i < an.size(); ++i) {
                 auto pt = c->spec && i < c->spec->argtypes.size() ? c->spec->argtypes[i] : nullptr;
                 auto arg = an[i];
-                if (i == 0 && read) {
+                if (i == 0 && (read || drive)) {
                     if (auto ref = Is<Unary>(arg); ref && ref->synth) arg = ref->child;
                     auto id = Is<Ident>(arg);
-                    if (!id) Error(arg, "a file read requires a short borrow of its binding");
+                    if (!id) Error(arg, drive ? "an owning frame must be driven through its binding"
+                                              : "a file read requires a short borrow of its binding");
                     visit(arg, Borrow);
                     borrowed.push_back(id->vdef);
                 } else visit(arg, IsResource(pt) ? Consume : Ordinary);
@@ -52,7 +56,7 @@ inline void TypeCheck::CheckResourceUses() {
             pending = outerpending;   // The call now owns its evaluated arguments.
             if (c->fvbody) visit(c->fvbody, use);
             if (c->defaultinit) visit(c->defaultinit, use);
-            if (read) borrowed.pop_back();
+            if (read || drive) borrowed.pop_back();
             return;
         }
         if (auto vd = Is<VarDecl>(n)) {
@@ -95,7 +99,8 @@ inline void TypeCheck::CheckResourceUses() {
         CheckItem([&] { visit(g, Ordinary); });
     }
     for (auto sp : ast.fnspecs) {
-        if (sp->failed || !sp->body || FileFunction(sp->sf) || sp->sf->isextern) continue;
+        if (sp->failed || !sp->body || FileFunction(sp->sf) || sp->sf->isextern ||
+            sp->sf->corosource || sp->sf->corodriver) continue;
         borrowed.clear();
         CheckItem([&] {
             if (sp->rets.size() > 1 && any_of(sp->rets.begin(), sp->rets.end(), IsResource))

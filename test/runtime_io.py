@@ -19,8 +19,18 @@ import toolchain as tc
 
 def check_reader_closes(exe, base, cc, extra=()):
     """Observe the C library calls independently of the language's ownership checks."""
-    fixture = tc.REPO_ROOT / "test" / "stdlib" / "file_reader.goose"
-    expected = (tc.REPO_ROOT / "test" / "expected" / "file_reader.out").read_text()
+    # The cold pair closes its arguments in reverse. The resumed pair
+    # registered the opposite order. The remaining handles are sequential.
+    def sequential(numbers):
+        return [f"{sign}{n}" for n in numbers for sign in ("+", "-")]
+
+    paused = ["+3", "+4", "-4", "-3"]  # Reader 3 is still live when probe 4 opens.
+    paired = ["+9", "+10", "-10", "-9", "+11", "+12", "-11", "-12"]
+    cases = [
+        ("stdlib/file_reader", [6, 5, 5], sequential(range(1, 6))),
+        ("codegen/coroutine_owned_reader", [14, 14, 14],
+         sequential((1, 2)) + paused + sequential(range(5, 9)) + paired + sequential((13, 14))),
+    ]
     with tempfile.TemporaryDirectory(prefix="reader-closes-", dir=base) as tmp:
         root = Path(tmp)
         generated = root / "program.c"
@@ -29,19 +39,26 @@ def check_reader_closes(exe, base, cc, extra=()):
         tc.write_text(wrapper, f'#include "{trace.as_posix()}"\n#include "program.c"\n')
         report = root / "counts"
         app = root / ("reader" + tc.EXE_SUFFIX)
-        for level in (0, 2):
-            code, out, err = tc.run_capture([exe, f"-O{level}", "--standalone", "-o", generated, fixture])
-            if code:
-                raise RuntimeError(f"generating reader fixture at -O{level}:\n{out}{err}")
-            ok, log = cc.compile(wrapper, app, opt=1 if extra else level, extra=extra)
-            if not ok:
-                raise RuntimeError(f"building reader fixture at -O{level}:\n{log}")
-            report.unlink(missing_ok=True)
-            code, out, err = tc.run_capture([app], cwd=root, env=dict(os.environ, BIT_READER_TRACE=str(report)))
-            counts = report.read_text().split() if report.exists() else []
-            # One successful writer, four successful readers, one missing file.
-            if code or err or out != expected or counts != ["6", "5", "5"]:
-                raise RuntimeError(f"reader close accounting at -O{level}: exit {code}, counts {counts}\n{out}{err}")
+        events = root / "events"
+        env = dict(os.environ, BIT_READER_TRACE=str(report), BIT_READER_EVENTS=str(events))
+        for program, counts, order in cases:
+            fixture = tc.REPO_ROOT / "test" / (program + ".goose")
+            expected = (tc.REPO_ROOT / "test/expected" / (fixture.stem + ".out")).read_text()
+            for level in (0, 2):
+                label = f"{program} at -O{level}"
+                code, out, err = tc.run_capture([exe, f"-O{level}", "--standalone", "-o", generated, fixture])
+                if code:
+                    raise RuntimeError(f"generating {label}:\n{out}{err}")
+                ok, log = cc.compile(wrapper, app, opt=1 if extra else level, extra=extra)
+                if not ok:
+                    raise RuntimeError(f"building {label}:\n{log}")
+                report.unlink(missing_ok=True)
+                events.unlink(missing_ok=True)
+                code, out, err = tc.run_capture([app], cwd=root, env=env)
+                actual = report.read_text().split() if report.exists() else []
+                observed = events.read_text().splitlines() if events.exists() else []
+                if code or err or out != expected or actual != list(map(str, counts)) or observed != order:
+                    raise RuntimeError(f"{label}: exit {code}, counts {actual}, events {observed}\n{out}{err}")
 
 PROGRAM = """\
 import std;

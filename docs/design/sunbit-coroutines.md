@@ -222,10 +222,12 @@ build/coroutine-counter/compare 10000000
 2026-12-02，macOS arm64、Clang 22.1.4。两边的帧均为 24 字节，校验和均为 50000005000000。Sunbit 主线程的数据栈区域为 0，手写 C 使用栈上的 `Counter`。每边交错跑八轮，丢弃首轮，剩余七轮按 CPU 时间取中位数。这次每次恢复连同调用方循环，Sunbit 为 5.081 ns，手写 C 为 2.623 ns。这个输入只有整数运算，测量范围限于单线程计数器。[Sunbit 计数器](../../bench/coroutine_counter/count.goose) · [同一进程内的手写 C 对照](../../bench/coroutine_counter/compare.c)
 
 
-### C2 已实现的作用域清理
+### C2 手动协程的资源清理
 
-同步 Reader 可以在同一次恢复中打开、借用并关闭。可执行用例先交付 1，调用方才创建输入文件；第二次恢复读出五字节 `local`，离开匹配分支时关闭文件，再交付 2。仍持有 Reader 就暂停时，检查器在 `yield` 处区分尚未登记关闭和已有待执行关闭，并指出取得 Reader 的位置。[两个暂停点之间读取文件](../../test/codegen/coroutine_local_reader.goose) · [未登记关闭的暂停](../../test/errors_tc/coroutine_reader_unregistered.goose)
+拥有文件的协程构造时就接收关闭义务。类型检查器在调用者的每条可达出口检查该义务是否已归还或移交。生成的 C 帧使用同一个状态字段驱动恢复和关闭。冷态按实参的逆序关闭，暂停态按该次 yield 所在路径的登记顺序倒序执行，完成态消费帧。用户先读到 Done 再消费帧也只关闭一次。仍有 Reader 的块须在 yield 前登记关闭，未匹配的打开结果须先消费。手动帧当前按值保存，禁止套入普通容器或通过普通引用保存别名。[降低到 C 状态机](../../src/coroutine.h) · [同步文件所有权](sunbit-linear-resources-and-coroutines.md#r1-同步文件原型) · [未登记关闭的暂停](../../test/errors_tc/coroutine_reader_unregistered.goose)
 
-macOS arm64 上，此例经 TinyCC JIT 和原生 Clang 各跑了 `-O0`、`-O2`。这四次都得到相同的 Yield、文件内容和 Done。2,425 个前端用例通过了类型、错误预期及适用的语法往返检查。诊断协议用例还分别核对未匹配的打开结果、未登记和已登记关闭的 Reader，确保 `yield`、取得和登记的位置能传给编辑器。[结构化诊断测试](../../test/diagnostics_json.py)
+文件用例覆盖构造后直接放弃、连续三次暂停后分别提前退出、取得 Done 后消费帧、函数内部取得 Reader，以及两个输入参数的关闭次序。宿主插桩为每个成功打开的文件分配序号，按顺序记录真实打开和关闭。用额外的探测文件打开区分“暂停后仍持有”和“Done 返回前已关闭”。macOS arm64 的 Clang `-O0`、`-O2` 均得到 14 次成功打开、14 次关闭，完整事件序列一致。未启动的双 Reader 帧按参数逆序关闭，启动同一函数后按实际登记顺序逆序关闭。[程序及输入](../../test/codegen/coroutine_owned_reader.goose) · [宿主计数及顺序断言](../../test/runtime_io.py)
 
-在一次恢复调用内，临时作用域可以使用同步 `defer`。控制流已登记的清理在离开块时倒序执行。`continue` 和 `break` 只清理离开的循环作用域，显式或隐式返回先构造 `Done` 值，再清理其余作用域并将帧标记为完成。清理期间帧仍处于运行态。清理体内的 `yield` 会在源码位置报错。当前编译器也会拒绝仍有待执行 defer 的暂停，并指向最近的一处登记。跨暂停持有的 `own Reader`、冷态移交和从暂停点提前关闭的实现与验收仍在 C2 内。[控制流与清理次序](../../test/codegen/coroutine_lexical_cleanup.goose) · [清理期间替换活动帧](../../test/runtime/coroutine_cleanup_reentrant.goose) · [清理体内暂停](../../test/errors_tc/coroutine_defer_suspend.goose) · [跨暂停的清理登记](../../test/errors_tc/coroutine_defer_live.goose) · [文件读取实测](sunbit-linear-resources-and-coroutines.md#r0-文件读取实测)
+七个协程用例分别经过 `bit check --roundtrip`，并在 TinyCC JIT、原生 Clang 各执行 `-O0`、`-O2`。双向恢复用例还区分两个分支的登记、后续恢复新登记的清理，以及清理中读到的最终局部值。跨帧的非局部返回会在源位置报错。另一个用例让本地和形参中的静态字符串切片跨暂停，构造调用逐次核对来源，同一函数收到局部数组切片会在调用处报错。同步生成器的关闭不等待宿主 I/O 回调，后续异步阶段须由执行器承担这部分生命周期。[两个暂停点之间读取文件](../../test/codegen/coroutine_local_reader.goose) · [条件路径及双向发送](../../test/codegen/coroutine_suspended_cleanup.goose) · [间接非局部返回](../../test/errors_tc/coroutine_indirect_exit.goose) · [诊断协议](../../test/diagnostics_json.py)
+
+C2 审计在 macOS arm64 完成。基线快照通过 6,069 项检查，包含原生、TinyCC JIT 和三阶段自举，平台及可选图形模块跳过项按测试运行器记录。随后补验非局部退出的消费者、循环的 continue 和 break，以及驱动调用的发送实参试图消费同一帧。地址及未定义行为消毒器下，两个插桩文件程序的计数与未插桩运行的输出均符合预期。用独立 C 测试把运行态传给生成的关闭入口，Clang 两种优化级别均在给定调用行退出，退出码为 1。当前可跨暂停持有的外部资源是标准库的文件 Reader。任务、异步流和宿主 I/O 请求按后续阶段各自验收。

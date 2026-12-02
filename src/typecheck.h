@@ -1253,6 +1253,12 @@ struct TypeCheck {
     Node *DefaultValue(TypeExpr *t, Line line);
     SizeClass ClassOf(TypeExpr *t);
     bool IsFlat(TypeExpr *t);
+    bool CoroutineStaticSlice(TypeExpr *t) {
+        return t && t->kind == TY_SLICE && t->cq && IsFlat(t->sub);
+    }
+    bool CoroutineStaticSlice(TypeExpr *t, const Roots &roots) {
+        return CoroutineStaticSlice(t) && !roots.unknown && !roots.None() && roots.OnlyStatic();
+    }
     bool Reaches(TypeExpr *t, const function<bool(TypeExpr *)> &pred);
     bool HoldsIndexT(TypeExpr *t);
     bool HoldsPlainRef(TypeExpr *t);
@@ -2291,7 +2297,7 @@ struct TypeCheck {
     Val CheckCall(Call *c, TypeExpr *expected);
     Val CheckNamedCall(Call *c, Ident *id, TypeExpr *expected);
     struct CoroutinePlan {
-        SFunction *constructor = nullptr, *resume = nullptr, *start = nullptr;
+        SFunction *constructor = nullptr, *resume = nullptr, *start = nullptr, *close = nullptr;
         TypeExpr *frame = nullptr, *step = nullptr, *input = nullptr;
         Node *site = nullptr;
         vector<Val> args;
@@ -2435,7 +2441,7 @@ struct TypeCheck {
     string CycleStoreError(VarDef *root, const string &more = {});
     template<typename F> void NeedOnPath(FnSpec *spec, FnSpec *t, Node *at, int n, F step);
     void ValidateNeeds(FnSpec *spec, Node *callnode);
-    void AddNeed(FnSpec *s, FnSpec *t);
+    void AddNeed(FnSpec *s, FnSpec *t, Node *site);
     // The record of a callee a call reads: the callee's own once it is
     // checked, the round before's while it is in progress (a back edge), and
     // none in a cycle's first round.
@@ -2498,6 +2504,15 @@ struct TypeCheck {
     bool FileFunction(SFunction *sf, string_view name = {}) const {
         return sf && sf->ns == "file" && ast.IsFileModule(sf->line.fileidx) &&
                (name.empty() || sf->name == name);
+    }
+    bool ResourceClose(SFunction *sf) const {
+        return FileFunction(sf, "close") || (sf && sf->corodriver && sf->name == "close");
+    }
+    bool DriverSlot(Node *n) const {
+        auto dot = Is<Dot>(n);
+        auto id = dot ? Is<Ident>(dot->obj) : nullptr;
+        return id && id->name == "#frame" && !frames.empty() && frames.back().sf &&
+               frames.back().sf->corodriver;
     }
     void ResourceExit(int scope, int base, bool apply);
     void CheckResourceUses();
@@ -3398,6 +3413,15 @@ struct TypeCheck {
             RootArg noview;
             noview.cls = -1;
             auto holder = !IsRefOrSlice(t) && HoldsPlainRef(t);
+            if (sf->yieldtype && CoroutineStaticSlice(t)) {
+                // An unreached coroutine is checked with a legal cold input.
+                // Real constructor calls establish the provenance separately.
+                args[i].Set(nullptr, true);
+                args[i].writable = ra.writable = false;
+                spec->roots.push_back(ra);
+                spec->views.push_back(noview);
+                continue;
+            }
             if (auto pool = poolfor(t)) {
                 auto &cls = poolclasses[pool];
                 if (!cls) cls = ++classes;

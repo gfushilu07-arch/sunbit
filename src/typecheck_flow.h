@@ -31,8 +31,7 @@ inline void TypeCheck::ResourceExit(int scope, int base, bool apply) {
                 v->reserved = nullptr;
                 v->cleanupscope = -1;
             }
-        } else if (i >= base && !(v->isparam && IsFileReader(v->type) && v->ownerspec &&
-                                     FileFunction(v->ownerspec->sf, "close"))) {
+        } else if (i >= base && !(v->isparam && v->ownerspec && ResourceClose(v->ownerspec->sf))) {
             Error(v->line, cat("resource ", v->name, " leaves its scope without being consumed or closed"));
         }
     }
@@ -2381,11 +2380,13 @@ inline void TypeCheck::CheckDefer(Defer *d) {
     PopScope();
     RestoreFlow(saved);
     if (take) {
-        if (!call->spec || !FileFunction(call->spec->sf, "close"))
+        if (!call->spec || !ResourceClose(call->spec->sf))
             Error(take, "deferred ownership transfer requires the standard resource close operation");
         auto v = d->closebinding = take->source;
-        v->reserved = d;
-        v->cleanupscope = (int)scopes.size() - 1;
+        if (v) {
+            v->reserved = d;
+            v->cleanupscope = (int)scopes.size() - 1;
+        }
     }
     d->exprtype = ast.voidtype;
 }
@@ -2524,7 +2525,10 @@ inline void TypeCheck::CheckDefers() {
                     };
                     if (auto it = defermentions.find(d); it != defermentions.end())
                         for (auto v : it->second) {
-                            if (IsResource(v->type) && d->closebinding != v)
+                            // The close driver's private parameter contains the original
+                            // locals. Their defer captures were checked in the source body.
+                            if (IsResource(v->type) && d->closebinding != v &&
+                                !(sp->sf->corodriver && v == sp->params.front()))
                                 Error(d, cat("a defer can only capture resource ", v->name,
                                              " for its registered close"));
                             if (isnamed(v)) Error(d, cat("defer body names ", why(v)));
@@ -2951,7 +2955,8 @@ inline void TypeCheck::CheckAssign(Assign *a) {
     }
     // Plain value assignment.
     auto target = lv.var ? lv.var->type : lv.type;
-    if (IsResource(target) && reachable && (!lv.var || (lv.var->assigned && !lv.var->moved)))
+    if (IsResource(target) && reachable && !DriverSlot(a->lval) &&
+        (!lv.var || (lv.var->assigned && !lv.var->moved)))
         Error(a, "cannot overwrite a live resource");
     if (lv.var && !lv.var->assigned) {
         // First assignment of an uninitialized local constructs it.

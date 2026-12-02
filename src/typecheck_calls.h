@@ -1445,6 +1445,14 @@ inline bool TypeCheck::HasView(Val &av, TypeExpr *pt, int reach, SFunction *sf) 
 // check its body (once) in call-graph order.
 
 inline FnSpec *TypeCheck::GetOrCreateSpec(MatchInfo &mi, vector<Val> &argvals, Node *callnode) {
+    if (mi.sf->yieldtype) {
+        for (size_t i = 0; i < mi.paramtypes.size(); ++i) {
+            auto t = mi.paramtypes[i];
+            if (CoroutineStaticSlice(t) && !CoroutineStaticSlice(t, argvals[i]))
+                Error(callnode, cat("coroutine slice argument ", mi.sf->params[i].name,
+                                    " must refer to read-only static data"));
+        }
+    }
     auto spec = GetBodySpec(mi, argvals, callnode);
     if (!mi.sf->yieldtype) return spec;
     MatchInfo ctor;
@@ -2642,7 +2650,7 @@ void TypeCheck::NeedOnPath(FnSpec *spec, FnSpec *t, Node *at, int n, F step) {
                       " (it does `return ... from ", t->sf->name, "`)"));
     if (step(found).second != t)
         Error(at, "recursive call changes the enclosing specialization of a long-distance return");
-    for (auto i = found + 1; i < n; i++) AddNeed(step(i).second, t);
+    for (auto i = found + 1; i < n; i++) AddNeed(step(i).second, t, at);
 }
 
 // `return from` targets recorded by a callee must be live on every
@@ -2659,8 +2667,11 @@ inline void TypeCheck::ValidateNeeds(FnSpec *spec, Node *callnode) {
 // it by before the target was known. The target needs nothing of itself: a
 // function value's body the target's own body calls stands on a path as the
 // target's specialization, which the return lands in.
-inline void TypeCheck::AddNeed(FnSpec *s, FnSpec *t) {
-    if (!s || s == t || !s->needs.insert(t).second) return;
+inline void TypeCheck::AddNeed(FnSpec *s, FnSpec *t, Node *site) {
+    if (!s || s == t) return;
+    if ((s->sf && (s->sf->yieldtype || s->sf->corodriver)) || t->sf->yieldtype || t->sf->corodriver)
+        Error(site, "a nonlocal return cannot cross a coroutine boundary");
+    if (!s->needs.insert(t).second) return;
     for (auto &e : s->neededges)
         NeedOnPath(s, t, e.first, (int)e.second.size(), [&](int i) { return e.second[i]; });
 }
@@ -3826,7 +3837,7 @@ inline void TypeCheck::CheckReturn(Return *r) {
     auto tspec = frames[tf].spec;
     r->target = frames[tf].sf;
     r->targetspec = tspec;
-    for (auto i = tf + 1; i < (int)frames.size(); i++) AddNeed(frames[i].spec, tspec);
+    for (auto i = tf + 1; i < (int)frames.size(); i++) AddNeed(frames[i].spec, tspec, r);
     // Values.
     vector<Val> vals;
     auto expectone = [&](size_t i) -> TypeExpr * {

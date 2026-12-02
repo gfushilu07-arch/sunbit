@@ -1607,6 +1607,7 @@ struct SStruct {
     string_view doc;            // As SFunction::doc.
     bool filereader = false;  // The standard library file resource declaration.
     bool coroframe = false;     // Private activation storage; only the constructor produces a value.
+    TypeExpr *driverref = nullptr; // Unique driver borrow of a frame with a close obligation.
     bool isroot = false;       // Explicit owning layout (docs/design/root_structs.md).
     vector<GenericParam> generics;
     vector<Field> fields;
@@ -1760,7 +1761,10 @@ inline bool IsFileReader(const TypeExpr *t) {
 inline bool IsOpenResult(const TypeExpr *t) {
     return t && t->kind == TY_ENUM && t->enu->en->openresult;
 }
-inline bool IsResource(const TypeExpr *t) { return IsFileReader(t) || IsOpenResult(t); }
+inline bool IsOwnedFrame(const TypeExpr *t) {
+    return t && IsCoroutineFrame(t) && t->struc->st->driverref;
+}
+inline bool IsResource(const TypeExpr *t) { return IsFileReader(t) || IsOpenResult(t) || IsOwnedFrame(t); }
 
 // One checked variable: a global, local, parameter, or binding (for/match/
 // function value). Created per specialization, so generic code has concrete
