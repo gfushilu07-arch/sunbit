@@ -1,0 +1,6 @@
+Yield { 1 }
+true
+5 local
+Yield { 2 }
+true
+Iteration.Done

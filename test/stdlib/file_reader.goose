@@ -30,7 +30,8 @@ fn scan(path: const u8[:], early: bool) -> i64 {
 }
 
 fn main() {
-    let path = "gs_owned_reader_fixture.tmp";
+    var path: u8[>..] = "gs_owned_reader_fixture_";
+    format_uint(path, random_seed());
     print(write_file(path, "ABCDE"));
     print(scan(path, false));
     print(scan(path, true));

@@ -681,6 +681,18 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
         tc.Error(this, "a yielded value must be fixed-size and contain no borrow");
     for (size_t i = tc.frames[frameindex].varbase; i < tc.vars.size(); ++i) {
         auto local = tc.vars[i];
+        if (tc.reachable && IsResource(local->type)) {
+            if (local->moved) continue;  // Its old bytes carry no cleanup obligation.
+            if (IsOpenResult(local->type))
+                tc.Error(this, cat("consume file open result ", local->name, " before yield"),
+                         {{LocOf(local->line), "open result acquired here"}});
+            if (!local->reserved)
+                tc.Error(this, cat("reader ", local->name, " has no registered close at yield"),
+                         {{LocOf(local->line), "reader acquired here"}});
+            tc.Error(this, "suspending with a pending file close requires a resource-owning coroutine frame",
+                     {{LocOf(local->line), "reader acquired here"},
+                      {LocOf(local->reserved), "close registered here"}});
+        }
         if (local->type && (tc.ClassOf(local->type) != SC_FIXED || !tc.IsFlat(local->type)))
             tc.Error(this, cat("cannot suspend while ", local->name, " is in scope: its type ",
                                tc.TypeStr(local->type), " requires storage or a borrow"));

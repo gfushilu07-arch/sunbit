@@ -156,9 +156,25 @@ async fn first_block() -> i64 {
 
 **防止漏唤醒和重复恢复。** 等待用 `(执行器, 槽号, 代数, 本次等待序号)` 标识。在所属循环中登记等待、复查就绪条件再挂起；已到的完成事件直接消费。跨线程通知只投送消息并唤醒循环，永远不直接调用用户帧。就绪位只允许同次等待入队一次；旧序号的事件不能命中新等待。槽重用须等待所有可能引用旧内存的宿主请求收尾，代数回绕前退役该槽。关闭执行器时先停止新提交，请求取消并排空完成及关闭回调，最后释放池。
 
-**I/O 的提交边界。** `io::read_at` 使用显式偏移和稳定的请求缓冲区，成功后把结果交给 Sunbit。readiness 后端要重试至取得数据或重新登记，处理 WouldBlock；completion 后端要持有请求、文件句柄和缓冲区至最终回调。取消尚未提交的操作可直接移除。已提交的写可能产生部分或全部副作用；`write_some` 一旦提交就等待并交付实际字节数或带进度的错误，再在后续检查点传播挂起的取消。不得把未确认的写重试为整条消息。`flush` 等需要报告的失败由用户显式 await。宿主无法撤销的后台文件请求允许延迟组退出，任务关闭期间保持缓冲区和句柄有效。[libuv 请求取消契约](https://docs.libuv.org/en/v1.x/request.html) · [Windows CancelIoEx](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelioex)
+**I/O 的提交边界。** `io::read_at` 使用显式偏移和稳定的请求缓冲区，成功后把结果交给 Sunbit。就绪通知后重试读取，遇到 WouldBlock 再登记。按完成通知工作的后端持有请求、句柄和缓冲区直至最终回调。尚未提交时可以取消并确认进度为零。已提交的写按下表交付成功字节数或带进度信息的错误，在后续检查点传播挂起的取消。宿主无法撤销的后台文件请求允许延迟组退出。需要报告刷盘失败时由用户显式 await。[libuv 1.51.0 请求契约](https://github.com/libuv/libuv/blob/v1.51.0/docs/src/request.rst) · [Windows CancelIoEx](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelioex)
 
 **通道与背压。** 同一执行器上的 `channel::bounded<T>(capacity)` 返回发送和接收端，capacity 必须是正数。队满时发送方等待，队空时接收方等待；最后一个发送端关闭后，接收方读完队列再得到 Closed；接收端关闭会唤醒等待的发送方并归还未提交的值。发送或接收只有在所属循环提交时才改变队列；取消与提交按循环接受事件的顺序裁决。拥有型消息需要已登记的放弃操作以处理关闭时未领取的值。首批验收用定长消息，同一套规则适用于资源消息。跨线程通信继续使用现有类型化队列，异步包装须有就绪通知或受限桥接线程，不能在循环线程直接调用阻塞的 qget。
+
+### C4 拟议的 TCP 接口
+
+网络地址是包含地址族、地址和端口的定长值。监听套接字与已连接套接字分别有名义类型 `own net::Listener` 和 `own net::Socket`。二者在所属执行器使用，沿用 Reader 的移交与登记关闭规则。下列调用供接口评审。
+
+| 调用 | 应用观察到的结果 |
+| --- | --- |
+| `await net::listen(addr, backlog)`、`net::local_addr(listener)` | 成功分支交付监听句柄。端口填 0 时由系统选择，随后可取实际地址启动客户端。 |
+| `await net::accept(listener)`、`await net::connect(addr)` | 成功分支交付一条连接。失败或取消时，完成回调和关闭回调由执行器收尾。已经建立且尚未交给业务的连接也须关闭。 |
+| `await net::read_some(socket, 4096)` | 依次可能得到带实际长度的 Data、Eof 或 ReadError。非空请求的宿主零字节就绪通知继续等待。读到对端半关闭才交付 Eof。 |
+| `await net::write_some(socket, block)` | 成功交付本次提交给本地传输层的字节数，部分成功时下次从该偏移继续。错误包含错误码和进度 `Known(n)` 或 `Unknown`。连接错误后的重试由应用协议判定，库不会重放字节。 |
+| `await net::shutdown_write(socket)`、`defer net::close(take socket);` | 半关闭等待先前提交的写完成，随后仍能读对端响应。消费式 close 将逻辑句柄交还执行器，组退出时必须排空关闭回调。Listener 使用同一关闭规则。 |
+
+同一 owner 的借用式操作由持有者直接 await。交给连接处理子任务时移交整个 socket。发送定长块时执行器保存请求所需的字节，至宿主完成才回收。针对 libuv 1.51.0，立即写可报告部分字节数，已排队的写在失败回调中只取得状态码。后者只有在能独立证明进度时才能返回 Known。这个版本的 `uv_cancel` 支持的请求表也不含 TCP 写。取消阻塞在 TCP 写的任务时，后端可以发起句柄关闭以解除等待，等待写与关闭回调，再交付一次结果并回收槽。登记的语言级 close 消费同一逻辑句柄，后端只发起一次物理关闭。[固定版本的流与回调](https://github.com/libuv/libuv/blob/v1.51.0/docs/src/stream.rst) · [请求取消](https://github.com/libuv/libuv/blob/v1.51.0/docs/src/request.rst) · [TCP 地址及连接](https://github.com/libuv/libuv/blob/v1.51.0/docs/src/tcp.rst)
+
+验收程序让服务端在回环地址监听临时端口，客户端分块发送并半关闭写端，服务端读到 EOF 后返回收到的字节数。第二轮让对端停止读取，在写已提交时取消。真实平台记录每端的结果、打开与关闭计数，可控后端另外注入部分成功、未知进度、迟到回调三种情况。每轮退出时检查请求与句柄计数归零。
 
 ## 5. 设计依据和实现成本
 
@@ -180,7 +196,7 @@ async fn first_block() -> i64 {
 | C2 · 资源与清理 | 与 Reader 的线性状态检查合流，生成每个暂停点的清理。 | 计数句柄在冷态取消、每个暂停点停止、分支和循环 defer、正常完成后再释放帧时都只关一次。拒绝未预约的 owner、跨暂停的数据栈切片和越界非局部返回。JIT 与原生 -O0/-O2 比较输出、清理顺序、诊断和退出码。 |
 | C3 · 任务树与执行器 | `task::run` 驱动真实帧；先以虚拟时钟和可控事件源实现 await、作用域、join、超时、select、通道与异步流。 | 两个子任务交错输出合计 42；检查嵌套调用、提前 return、未领取结果、未启动 stream、失败传播、期限、队满、读半个流后的关闭。枚举通知先到/后到、完成与取消同轮、重复通知和槽复用，断言每个操作至多交付一次，测试结束没有在途请求或未清理帧。 |
 | C4 · 平台 I/O 与发行 | 打包平台后端，加入文件读取、回环 TCP 收发和单调计时器。在 Linux x64、Windows x64、macOS arm64/x64 从解包工具链构建并运行。 | 异步文件扫描与同步读取逐字节比对；消费者只取第一项也须关闭一次。回环测试覆盖分段读写、半关闭、写入后收到取消、超时与迟到回调；可控后端稳定重现真实 OS 难以强制的竞态。记录队列上限、RSS、高水位、吞吐及延迟分布，与同机手写事件循环比较。 |
-| C5 · 语言验收 | 示例工程在仓库外离线构建，工具链能报告异步后端的有无与版本，同批交付规范、诊断、标准库和调试映射。 | 任务诊断可定位创建点、挂起点和失败根因。保留旧导入、`thread_fn`、队列和 `logq`、`packidx` 的原测试。完整协程支持以 C1–C5 共同通过为准。 |
+| C5 · 仓库外离线构建和发行验收 | 每个目标从同一提交的归档解包。把异步文件扫描和 TCP 回环示例复制到仓库外，在空包缓存下用随包的 `bit build --offline -O2` 重建。将产物及声明的运行库移到独立目录运行，记录后端版本、目标架构和归档校验和。 | 对比 JIT 与独立进程的输出和退出码。任务诊断可定位创建点、挂起点和失败根因。保留旧导入、`thread_fn`、队列和 `logq`、`packidx` 的原测试。沿用[既有归档验收](sunbit-direction.md#m4-首项交付--两个应用的版本与发行包验收)。 |
 
 **兼容和启用。** 新语法按声明前缀及上下文解析，`await`、`yield` 仅在相应函数体中有新含义；同名标识符和旧模块名用旧源码做对照。有歧义的程序通过显式语言版本选择启用新语义。协程帧不进入公开 C ABI，C 只能通过宿主适配层提交完成通知。当前 `bit` 的标准库、同步 I/O、线程和队列可继续独立使用。修改运行时后用本次编译器重生成运行时头；JIT 若遇到现有宿主线程能力限制，须单独记录平台和后端，不以原生通过替代 JIT 结果。[实现说明](../implementation.md) · [测试指南](../testing.md)
 
@@ -207,5 +223,9 @@ build/coroutine-counter/compare 10000000
 
 
 ### C2 已实现的作用域清理
+
+同步 Reader 可以在同一次恢复中打开、借用并关闭。可执行用例先交付 1，调用方才创建输入文件；第二次恢复读出五字节 `local`，离开匹配分支时关闭文件，再交付 2。仍持有 Reader 就暂停时，检查器在 `yield` 处区分尚未登记关闭和已有待执行关闭，并指出取得 Reader 的位置。[两个暂停点之间读取文件](../../test/codegen/coroutine_local_reader.goose) · [未登记关闭的暂停](../../test/errors_tc/coroutine_reader_unregistered.goose)
+
+macOS arm64 上，此例经 TinyCC JIT 和原生 Clang 各跑了 `-O0`、`-O2`。这四次都得到相同的 Yield、文件内容和 Done。2,425 个前端用例通过了类型、错误预期及适用的语法往返检查。诊断协议用例还分别核对未匹配的打开结果、未登记和已登记关闭的 Reader，确保 `yield`、取得和登记的位置能传给编辑器。[结构化诊断测试](../../test/diagnostics_json.py)
 
 在一次恢复调用内，临时作用域可以使用同步 `defer`。控制流已登记的清理在离开块时倒序执行。`continue` 和 `break` 只清理离开的循环作用域，显式或隐式返回先构造 `Done` 值，再清理其余作用域并将帧标记为完成。清理期间帧仍处于运行态。清理体内的 `yield` 会在源码位置报错。当前编译器也会拒绝仍有待执行 defer 的暂停，并指向最近的一处登记。跨暂停持有的 `own Reader`、冷态移交和从暂停点提前关闭的实现与验收仍在 C2 内。[控制流与清理次序](../../test/codegen/coroutine_lexical_cleanup.goose) · [清理期间替换活动帧](../../test/runtime/coroutine_cleanup_reentrant.goose) · [清理体内暂停](../../test/errors_tc/coroutine_defer_suspend.goose) · [跨暂停的清理登记](../../test/errors_tc/coroutine_defer_live.goose) · [文件读取实测](sunbit-linear-resources-and-coroutines.md#r0-文件读取实测)

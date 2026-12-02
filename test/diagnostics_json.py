@@ -174,6 +174,15 @@ def check_diagnostics_json(exe, base):
                     "this cleanup is still registered" in r["message"] for r in diags[0]["related"]) and
                 name + ":3:5" in err, "pending defer points to the suspension and registration", err)
 
+        for name, suspension, notes in (
+                ("coroutine_reader_unregistered.goose", 7, {"reader acquired here": 6}),
+                ("coroutine_reader_deferred.goose", 8, {"reader acquired here": 6, "close registered here": 7}),
+                ("coroutine_open_result.goose", 6, {"open result acquired here": 5})):
+            diags, err = both(name, (fixtures / name).read_text(encoding="utf-8"))
+            require(len(diags) == 1 and diags[0]["line"] == suspension and
+                    {(r["message"], r["line"]) for r in diags[0].get("related", []) if r["file"] == name}
+                    >= set(notes.items()), f"{name} locates the suspension and outstanding resource", err)
+
         # A temporary has no variable declaration. A store through a merged
         # reference cannot identify which of the possible destinations owns it.
         for name, labels in (
