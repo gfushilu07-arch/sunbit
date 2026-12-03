@@ -33,6 +33,9 @@ struct PublishedDiagnostic {
 struct Root {
     string path, key;               // CanonicalPath and PathKey.
     bool configured = false;        // An entry file the editor configured, else an open file.
+    bool project = false;           // path identifies a workspace folder's manifest.
+    string entrykey;                // Actual entry of the last project analysis.
+    bool incomplete = false;        // Retry on file creation when a dependency was missing.
     unique_ptr<Analysis> analysis;  // The latest that got past resolution, which queries read.
     set<string> files;              // Keys of the files the latest attempt reached.
     // The diagnostics the latest attempt gave each file it reached, by
@@ -42,7 +45,7 @@ struct Root {
     chrono::steady_clock::time_point due;
 
     // Whether the root is the file or its latest attempt reached it.
-    bool Reaches(const string &k) const { return k == key || files.count(k) > 0; }
+    bool Reaches(const string &k) const { return k == key || k == entrykey || files.count(k) > 0; }
 };
 
 struct Workspace {
@@ -51,6 +54,8 @@ struct Workspace {
     vector<string> stdlibdirs;
     map<string, Document> open;     // By PathKey.
     vector<unique_ptr<Root>> roots;
+    map<string, string> manifests;  // Candidate manifest paths in explicitly selected folders.
+    map<string, string> entries;    // Explicit source entries, including ones a project already checks.
     // The commands the client runs itself, which code lenses may name: the
     // protocol has no way to ask, so its initialization options list them
     // (`commands`).
@@ -114,17 +119,14 @@ struct Workspace {
         if (!options || options->kind != Json::OBJECT) return;
         if (auto lib = options->Get("stdlib"); lib && lib->kind == Json::STRING && !lib->str.empty())
             stdlibdirs = StdlibDirs(lib->str, exe);
-        if (auto entries = options->Get("entryFiles"); entries && entries->kind == Json::ARRAY) {
-            set<string> keep;
-            for (auto &e : entries->arr) {
+        if (auto paths = options->Get("entryFiles"); paths && paths->kind == Json::ARRAY) {
+            entries.clear();
+            for (auto &e : paths->arr) {
                 if (e.kind != Json::STRING || e.str.empty()) continue;
-                auto key = PathKey(e.str);
-                keep.insert(key);
-                if (auto r = FindRoot(key)) r->configured = true;
-                else AddRoot(e.str, true);
+                entries.emplace(PathKey(e.str), e.str);
             }
             for (auto &r : roots)
-                if (r->configured && !keep.count(r->key)) r->configured = false;
+                r->configured = entries.count(r->key) != 0;
             PruneUnreached();
         }
         for (auto &r : roots) Dirty(*r, 0);
@@ -143,6 +145,20 @@ struct Workspace {
         Dirty(*r, 0);
         roots.push_back(std::move(r));
         return roots.back().get();
+    }
+
+    void Folder(const string &uri, bool add) {
+        if (!sunbit_driver || uri.rfind("file://", 0) != 0) return;
+        auto path = (filesystem::path(PathOfUri(uri)) / "bit.project").generic_string();
+        auto key = PathKey(path);
+        if (add) {
+            manifests[key] = path;
+            Touch(key);
+        } else {
+            manifests.erase(key);
+            if (auto r = FindRoot(key); r && r->project) RemoveRoot(r);
+            PruneUnreached();
+        }
     }
 
     // A root goes; the files it reached keep the diagnostics the other
@@ -164,7 +180,16 @@ struct Workspace {
     // Every open file no root reaches becomes a root of its own: one just
     // opened, or one whose root went or stopped reaching it.
     void RootOpenFiles() {
-        for (auto &[key, doc] : open) if (!Reached(key)) AddRoot(doc.path, false);
+        for (auto &[key, path] : entries)
+            if (!FindRoot(key) && !IsProjectEntry(key)) AddRoot(path, true);
+        for (auto &[key, doc] : open)
+            if (!(sunbit_driver && BaseName(doc.path) == "bit.project") && !Reached(key))
+                AddRoot(doc.path, false);
+    }
+
+    bool IsProjectEntry(const string &key) const {
+        for (auto &r : roots) if (r->project && r->entrykey == key) return true;
+        return false;
     }
 
     // An open-file root is dropped where a root reaches its file, which is
@@ -176,7 +201,8 @@ struct Workspace {
             auto &r = *roots[i];
             auto reached = false;
             for (auto &o : roots) if (o.get() != &r && o->Reaches(r.key)) reached = true;
-            if (!r.configured && (reached || !open.count(r.key))) RemoveRoot(&r);
+            if (!r.project && (IsProjectEntry(r.key) || (!r.configured && (reached || !open.count(r.key)))))
+                RemoveRoot(&r);
             else i++;
         }
         RootOpenFiles();
@@ -190,6 +216,16 @@ struct Workspace {
     // A file changed: every root reaching it is analyzed again; an open
     // file no root reaches becomes a root of its own.
     void Touch(const string &key) {
+        if (auto it = manifests.find(key); it != manifests.end()) {
+            auto root = FindRoot(key);
+            if (TextOf(it->second) || PathExists(it->second)) {
+                if (!root) root = AddRoot(it->second, false);
+                root->project = true;
+            } else if (root) {
+                RemoveRoot(root);
+                PruneUnreached();
+            }
+        }
         for (auto &r : roots) if (r->Reaches(key)) Dirty(*r, DEBOUNCE_MS);
         RootOpenFiles();
     }
@@ -240,7 +276,7 @@ struct Workspace {
     void Close(const string &uri) {
         auto key = PathKey(PathOfUri(uri));
         open.erase(key);
-        if (auto r = FindRoot(key); r && !r->configured) {
+        if (auto r = FindRoot(key); r && !r->configured && !r->project) {
             RemoveRoot(r);
             RootOpenFiles();
         } else {
@@ -305,7 +341,12 @@ struct Workspace {
                 // The parser and the checker go on past the errors they
                 // recover from, which the sink collects; the passes after
                 // the check want a program without any.
-                ParseProgram(ast, r.path, stdlibdirs, DirOf(exe), sources);
+                if (r.project) {
+                    r.entrykey.clear();
+                    auto project = ReadProject(r.path, sources);
+                    r.entrykey = PathKey(project.entry);
+                    ParseProgram(ast, project.entry, stdlibdirs, DirOf(exe), sources, &project);
+                } else ParseProgram(ast, r.path, stdlibdirs, DirOf(exe), sources);
                 ResolveTypeNames(ast);
                 an->parsed = true;
                 // The source's indexes stand on the tree as written, which
@@ -338,11 +379,13 @@ struct Workspace {
             return;
         }
         r.dirty = false;
+        r.incomplete = std::any_of(an->diags.begin(), an->diags.end(),
+                                   [](const Diagnostic &d) { return !d.warning; });
         r.files.clear();
         for (auto &[path, text] : ast.sources) r.files.insert(PathKey(path));
         if (!an->indexed) an->IndexFiles();
         Publish(r, *an);
-        if (an->parsed || !r.analysis) {
+        if (r.project || an->parsed || !r.analysis) {
             if (!an->built) an->Build();
             Reap(std::move(r.analysis));
             r.analysis = std::move(an);
@@ -505,13 +548,22 @@ struct Workspace {
             if (i == 0) for (auto d : nowhere) diags.push_back(RenderDiagnostic(*d, an, 0));
         }
         if (ast.sources.empty() && !nowhere.empty()) {
-            // The root itself could not be read: its message, at its first line.
             auto &diags = published[UriOfPath(r.path)];
+            string contents;
+            TextIndex index;
+            if (r.project) {
+                if (auto text = TextOf(r.path)) contents = *text;
+                else LoadSource(r.path, contents);
+                index.Index(contents);
+            }
             for (auto d : nowhere) {
                 JsonOut j;
                 j.BeginObject();
-                j.Key("range");
-                j.Raw("{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}}");
+                if (r.project) WriteRangeOf(j, d->where, index);
+                else {
+                    j.Key("range");
+                    j.Raw("{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}}");
+                }
                 j.Member("severity", (int64_t)(d->warning ? 2 : 1));
                 j.Member("source", "goose");
                 j.Member("message", d->message);

@@ -256,7 +256,7 @@ inline string FetchPackage(const PackageSource &s, const string &name) {
     auto have = filesystem::is_directory(filesystem::path(dir), ec);
     if (!have && package_nofetch)
         throw CompileError { cat("the package ", name, " from ", s.text, " is not fetched, and "
-                                 "--offline fetches nothing: `goose fetch` fetches it") };
+                                 "--offline fetches nothing: `", DriverName(), " fetch` fetches it") };
     auto update = have && package_update && !IsCommitHash(s.ref) && !package_nofetch;
     if (!have || update) {
         auto parent = filesystem::path(dir).parent_path();

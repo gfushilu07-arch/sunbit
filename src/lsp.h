@@ -60,6 +60,16 @@ struct Server {
         j.Member("renameProvider", true);
         j.Member("documentSymbolProvider", true);
         j.Member("workspaceSymbolProvider", true);
+        if (sunbit_driver) {
+            j.Key("workspace");
+            j.BeginObject();
+            j.Key("workspaceFolders");
+            j.BeginObject();
+            j.Member("supported", true);
+            j.Member("changeNotifications", true);
+            j.EndObject();
+            j.EndObject();
+        }
         j.Member("callHierarchyProvider", true);
         j.Member("inlayHintProvider", true);
         j.Member("foldingRangeProvider", true);
@@ -140,6 +150,9 @@ struct Server {
         }
         if (!m.id.empty() && AsksAboutDocuments(method)) ws.Settle();
         if (method == "initialize") {
+            if (auto folders = p.Get("workspaceFolders"); folders && folders->kind == Json::ARRAY) {
+                for (auto &folder : folders->arr) ws.Folder(JsonStr(folder.Get("uri")), true);
+            } else ws.Folder(JsonStr(p.Get("rootUri")), true);
             auto options = p.Get("initializationOptions");
             ws.Configure(options);
             if (auto commands = options ? options->Get("commands") : nullptr; commands && commands->kind == Json::ARRAY)
@@ -175,6 +188,13 @@ struct Server {
             if (td && changes) ws.ChangeEdits(JsonStr(td->Get("uri")), *changes);
         } else if (method == "textDocument/didClose") {
             if (auto td = p.Get("textDocument")) ws.Close(JsonStr(td->Get("uri")));
+        } else if (method == "workspace/didChangeWorkspaceFolders") {
+            if (auto event = p.Get("event")) {
+                for (auto action : { "removed", "added" })
+                    if (auto folders = event->Get(action); folders && folders->kind == Json::ARRAY)
+                        for (auto &folder : folders->arr)
+                            ws.Folder(JsonStr(folder.Get("uri")), string_view(action) == "added");
+            }
         } else if (method == "workspace/didChangeConfiguration") {
             auto settings = p.Get("settings");
             ws.Configure(settings ? settings->Get("goose") : nullptr);
@@ -183,6 +203,11 @@ struct Server {
                 for (auto &c : changes->arr) {
                     auto key = PathKey(PathOfUri(JsonStr(c.Get("uri"))));
                     if (!ws.open.count(key)) ws.Touch(key);
+                    // A previously missing dependency was never part of the
+                    // reached-file set. A newly created source can resolve it.
+                    if (JsonInt(c.Get("type")) == 1)
+                        for (auto &root : ws.roots)
+                            if (root->project && root->incomplete) ws.Dirty(*root, Workspace::DEBOUNCE_MS);
                 }
         } else if (method == "textDocument/hover") {
             Respond(m, [&](JsonOut &j) { return Hover(ws, p, j); });

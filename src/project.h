@@ -13,12 +13,16 @@ struct ProjectManifest {
     map<string, ProjectPackage> packages;
 };
 
-inline ProjectManifest ReadProject(const string &path) {
+inline ProjectManifest ReadProject(const string &path, const SourceProvider &sources = {}) {
     ProjectManifest project;
     project.path = ForwardSlashes(AbsolutePath(path));
-    bool found;
-    auto file = LoadBuildFile(project.path, found);
-    if (!found) throw CompileError { cat("cannot read project manifest: ", project.path) };
+    string source;
+    if (auto overlay = sources ? sources(project.path) : nullptr) {
+        source = *overlay;
+        StripBom(source);
+    } else if (!LoadSource(project.path, source))
+        throw CompileError { cat("cannot read project manifest: ", project.path) };
+    auto file = ParseBuildFile(project.path, source);
     file.CheckKeys({ "format", "name", "entry", "paths" });
     auto required = [&](const string &key) -> const BuildValue & {
         auto value = file.Get(key);
@@ -50,7 +54,7 @@ inline ProjectManifest ReadProject(const string &path) {
     auto &entry = required("entry");
     project.entry = (dir / relative(entry, "entry")).lexically_normal().generic_string();
     std::error_code ec;
-    if (!filesystem::is_regular_file(project.entry, ec))
+    if (!(sources && sources(project.entry)) && !filesystem::is_regular_file(project.entry, ec))
         throw problem(entry, cat("entry is not a source file: ", project.entry));
     if (auto paths = file.Get("paths")) {
         if (paths->kind != BuildValue::LIST) throw problem(*paths, "paths must be a list");

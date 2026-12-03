@@ -34,6 +34,11 @@ declares the source can be used as long as both paths resolve to the same
 directory. The compiler only opens packages reached by an import.
 The running program resolves data files from the caller's working directory.
 Passing an explicit source file selects the original file mode.
+`bit lsp` reads the manifest directly inside each workspace folder supplied
+by the editor. Go to Definition follows the same path packages as the CLI.
+Changing the manifest or creating a missing package source refreshes the
+analysis when the client sends a watched-file notification. The editor reads
+Git dependencies from the local cache and reports missing packages at the import.
 
 ## 1. Running and building
 
