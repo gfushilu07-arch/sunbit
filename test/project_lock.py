@@ -62,6 +62,30 @@ def check(bit, work):
     run([bit, "lock", "--offline"], project)
     run([bit, "lock"], project)
     assert lock.read_bytes() == original
+    # Two independent consumers can still fetch the old commit after the
+    # remote ref moved. Their native executables must actually run A.
+    for i in (1, 2):
+        env["SUNBIT_HOME"] = str(work / f"cold cache {i}")
+        missing = run([bit, "fetch", "--offline"], project, ok=False)
+        assert all(s in missing.stderr for s in (b"leaf", url.encode(), a.encode(), b"bit fetch")), missing
+        if i == 1:
+            run([bit, "fetch", "--project", manifest], work)
+        args = [bit, "build", "--locked"]
+        if i == 1:
+            args.append("--offline")
+        exe = work / f"rebuilt-{i}{'.exe' if os.name == 'nt' else ''}"
+        run([*args, "-o", exe], project)
+        assert run([exe], work).stdout == b"1\n"
+        assert run([bit, "run", "--offline"], project).stdout == b"1\n"
+        assert lock.read_bytes() == original
+    old_manifest = manifest.read_text(encoding="utf-8")
+    manifest.write_text(old_manifest.replace('"absent"', '"moved-but-unused"'), encoding="utf-8")
+    run([bit, "check", "--locked", "--offline"], project)
+    assert lock.read_bytes() == original
+    manifest.write_text(old_manifest.replace('"v1"', '"alias"'), encoding="utf-8")
+    changed = run([bit, "fetch", "--offline"], project, ok=False)
+    assert b"stale" in changed.stderr and b"leaf" in changed.stderr and lock.read_bytes() == original
+    manifest.write_text(old_manifest, encoding="utf-8")
     # A malformed or conflicting old lock must survive the failed command.
     for bad in (original.replace(b'"format": 1', b'"format": 1, "format": 1'),
                 original.replace(b'"roots": ["mid"]', b'"roots": ["missing"]'),
@@ -98,6 +122,8 @@ def check(bit, work):
     lock.write_bytes(snapshot)
 
     (project / "main.goose").write_text("fn main() {}\n", encoding="utf-8")
+    stale = run([bit, "check"], project, ok=False)
+    assert b"stale" in stale.stderr and lock.read_bytes() == snapshot, stale
     run([bit, "lock", "--offline"], project)
     empty = json.loads(lock.read_bytes())
     assert empty["roots"] == [] and empty["packages"] == [], empty

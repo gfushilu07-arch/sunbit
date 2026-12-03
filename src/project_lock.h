@@ -12,6 +12,7 @@ struct LockRequirement {
 struct LockedPackage {
     string path, url, ref, commit;
     set<LockRequirement> requires_packages;
+    bool operator==(const LockedPackage &) const = default;
 };
 
 struct ProjectLock {
@@ -169,11 +170,13 @@ struct ProjectLock {
 };
 
 struct ProjectResolution {
+    enum Mode { WriteLock, UseLock };
     const ProjectManifest &project;
+    Mode mode;
     ProjectLock previous, current;
     string lockfile;
 
-    explicit ProjectResolution(const ProjectManifest &manifest) : project(manifest) {
+    ProjectResolution(const ProjectManifest &manifest, Mode mode) : project(manifest), mode(mode) {
         lockfile = cat(DirOf(project.path), "bit.lock");
         current.name = project.name;
         current.entry = Relative(project.entry);
@@ -189,11 +192,25 @@ struct ProjectResolution {
     }
 
     void Read() {
-        if (!PathExists(lockfile)) return;
+        if (!PathExists(lockfile)) {
+            if (mode == UseLock) throw CompileError { cat("missing ", lockfile, ": run bit lock") };
+            return;
+        }
         string contents;
         if (!LoadFile(lockfile, contents)) throw CompileError { cat("cannot read ", lockfile) };
         try { previous = ProjectLock::Decode(contents); }
         catch (CompileError &e) { throw CompileError { cat(lockfile, ": ", e.msg) }; }
+        if (mode == UseLock && (previous.name != current.name || previous.entry != current.entry))
+            Stale("project name or entry");
+    }
+
+    [[noreturn]] void Stale(const string &what) const {
+        throw CompileError { cat(lockfile, " is stale (", what, "): run bit lock") };
+    }
+
+    void VerifyGraph() const {
+        if (previous.roots != current.roots || previous.packages != current.packages)
+            Stale("reachable packages or import requirements changed");
     }
 
     void Write(const Ast &ast) const {
@@ -210,17 +227,23 @@ struct ProjectResolution {
 
     string Load(const PackageSource &s, const string &name, string &cachekey) {
         auto &node = current.packages[name];
+        auto old = previous.packages.find(name);
         if (s.ispath) {
             if (IsAbsoluteSource(s.text)) throw CompileError { cat("absolute path for ", name, " cannot be locked") };
             node.path = Relative(s.dir);
+            if (mode == UseLock && (old == previous.packages.end() || old->second.path != node.path))
+                Stale(name);
             return PackageRoot(s, name);
         }
         if (ProjectUrlHasCredentials(s.url)) throw CompileError { cat("embedded credentials for ", name) };
         node.url = s.url;
         node.ref = s.ref;
-        auto old = previous.packages.find(name);
-        node.commit = old != previous.packages.end() && old->second.url == s.url && old->second.ref == s.ref
-                      ? old->second.commit : ResolveGitCommit(s);
+        if (old != previous.packages.end() && old->second.url == s.url && old->second.ref == s.ref)
+            node.commit = old->second.commit;
+        else {
+            if (mode == UseLock) Stale(name);
+            node.commit = ResolveGitCommit(s);
+        }
         return LockedGitRoot(s, name, node.commit, cachekey);
     }
 
@@ -256,6 +279,7 @@ struct ProjectResolution {
         if (old != previous.packages.end() && old->second.commit == target->second.commit &&
             (parent.empty() ? previous.roots.count(edge) :
              consumer != previous.packages.end() && consumer->second.requires_packages.count(edge))) return;
+        if (mode == UseLock) Stale(cat("new ref ", request.ref, " for ", name));
         if (ResolveGitCommit(request) != target->second.commit)
             throw CompileError { cat("conflicting commits for ", name, " at ", request.ref, " and ", target->second.ref) };
     }

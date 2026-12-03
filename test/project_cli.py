@@ -52,6 +52,9 @@ def check(bit, work):
         path = root / "bit.project"
         config = manifest(name) + paths
         path.write_text(config, encoding="utf-8")
+        missing = run("check", "--project", path, status=1)
+        assert "bit.lock" in missing.stderr and "run bit lock" in missing.stderr, missing
+        run("lock", "--offline", "--project", path)
         run("check", "--offline", "--project", path.relative_to(work))
         run_process([bit, "check", "--offline"], cwd=root, env=env)
         run("check", "--offline", root / "main.goose")
@@ -84,6 +87,9 @@ def check(bit, work):
     (root / "packindex").rename(work / "package source")
     config = config.replace('"packindex", "packindex"', '"packindex", "../package source"')
     path.write_text(config, encoding="utf-8")
+    stale = run("check", "--project", path, status=1)
+    assert "stale" in stale.stderr and "packindex" in stale.stderr, stale
+    run("lock", "--project", path)
     run("check", "--roundtrip", "--project", path)
     mixed = run("check", "--project", path, entry, status=1)
     assert "--project" in mixed.stderr and "input files" in mixed.stderr, mixed
@@ -130,7 +136,8 @@ def check(bit, work):
     git_config = manifest("gitapp") + f'git = [["greet", "{url}", "edition@1"]];\n'
     path.write_text(git_config, encoding="utf-8")
     missing = run("check", "--project", path, "--offline", status=1)
-    assert "not fetched" in missing.stderr, missing
+    assert "stale" in missing.stderr, missing
+    run("lock", "--project", path)
     assert run("run", "--project", path).stdout == "19\n"
     assert run("run", "--project", path, "--offline").stdout == "19\n"
     invalid(git_config + 'paths = [["greet", "dep"]];', "duplicate package", path, 5)

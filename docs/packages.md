@@ -52,6 +52,12 @@ Changing the manifest or creating a missing package source refreshes the
 analysis when the client sends a watched-file notification. The editor reads
 Git dependencies from the local cache and reports missing packages at the import.
 
+Run `bit lock` once before using the project CLI, including for a project
+with only path dependencies. `bit fetch`, `bit check`, `bit build` and
+`bit run` read the lock. They report a missing or stale lock with the
+command to regenerate it. After `bit fetch`, `bit build --locked --offline`
+can use the pinned Git objects without querying tags or branches.
+
 ## 1. Running and building
 
 `goose foo.goose` (or `goose run foo.goose`) compiles the program into the

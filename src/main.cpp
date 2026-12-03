@@ -809,7 +809,8 @@ R"(  --debug               Overflow, range and tag checks that name the source
 static string HelpTemplate(const string &topic) {
     auto input = sunbit_driver ? "[file.goose | --project FILE]" : "file.goose";
     auto projectoption = sunbit_driver
-        ? "  --project FILE        Use this manifest. With no input, read ./bit.project.\n" : "";
+        ? "  --project FILE        Use this manifest. With no input, read ./bit.project.\n"
+          "  --locked              Require bit.lock in project mode (the default).\n" : "";
     if (topic.empty() || topic == "help") return
 R"(usage: @cmd@ <command> file.goose [options]
        @cmd@ file.goose [options] [-- program args...]
@@ -913,16 +914,15 @@ Options:
   --project FILE        Read this manifest (default ./bit.project).
   --offline             Use only cached commits and existing selections.
 )";
-    if (topic == "fetch") return
-R"(usage: @cmd@ fetch [--update] file.goose
+    if (topic == "fetch") return cat("usage: @cmd@ fetch ", input, R"( [options]
 
 Fetches the packages the program declares from git into @home@, and
 compiles nothing. A run or a build fetches what is missing as well.
 
 Options:
-  --update              Fetch packages at a tag or branch again (a commit is
-                        never fetched again).
-)";
+)", projectoption, R"(  --offline             Use packages already present in the cache.
+  --update              In file mode, fetch packages at a tag or branch again.
+)");
     if (topic == "format") return
 R"(usage: @cmd@ format [--check] file.goose|dir...
        @cmd@ format [-]
@@ -1527,7 +1527,9 @@ int Main(int argc, char **argv) {
     if (verb == "lsp") return RunLsp(exe, vector<string>(argv + firstarg, argv + argc));
     if (verb == "format") return RunFormat(vector<string>(argv + firstarg, argv + argc));
     string outname, headername, stdlibdir, shaderfile, shadersource, dumpfile, projectpath;
-    bool projectcommand = sunbit_driver && (verb == "check" || verb == "build" || verb == "run" || verb == "lock");
+    bool projectcommand = sunbit_driver && (verb == "check" || verb == "build" || verb == "run" ||
+                                            verb == "lock" || verb == "fetch");
+    bool locked = false;
     auto dump = false, dumpdocs = false, tokens = false, parseonly = false, specs = false;
     auto nocgen = false;
     auto roundtrip = false, multitest = false;
@@ -1582,6 +1584,7 @@ int Main(int argc, char **argv) {
             cdefines.push_back(cat("GS_STACK_RESERVE=", size, "ull"));
         }
         else if (arg == "--check") nocgen = true;
+        else if (sunbit_driver && arg == "--locked") locked = true;
         else if (sunbit_driver && arg == "--project") {
             if (!projectcommand || !projectpath.empty() || i + 1 == argc || !argv[i + 1][0] ||
                 argv[i + 1][0] == '-') {
@@ -1749,9 +1752,17 @@ int Main(int argc, char **argv) {
     }
     ProjectManifest project;
     if (projectcommand && projectpath.empty() && files.empty() && !multitest) projectpath = "bit.project";
+    if (locked && projectpath.empty()) {
+        fprintf(stderr, "--locked requires a Sunbit project\n");
+        return 1;
+    }
     if (!projectpath.empty()) {
         if (!files.empty() || multitest) {
             fprintf(stderr, "--project cannot be combined with input files or --multi-test\n");
+            return 1;
+        }
+        if (package_update) {
+            fprintf(stderr, "project dependencies are updated by bit lock\n");
             return 1;
         }
         try {
@@ -1813,7 +1824,7 @@ int Main(int argc, char **argv) {
     // as they come, then the error's.
     vector<Diagnostic> found;
     auto compile = [&]() -> int {
-        if (tokens) {
+        if (tokens && projectpath.empty()) {
             DumpTokens(filename);
             return 0;
         }
@@ -1823,14 +1834,23 @@ int Main(int argc, char **argv) {
         auto stdlibdirs = StdlibDirs(stdlibdir, exe);
         if (verb == "lock") {
             FileLock writer(cat(DirOf(project.path), ".bit.lock.guard"), "waiting for bit lock");
-            ProjectResolution resolution(project);
+            ProjectResolution resolution(project, ProjectResolution::WriteLock);
             resolution.Read();
             ParseProgram(ast, filename, stdlibdirs, DirOf(exe), {}, &project, &resolution);
             if (!ast.errors.empty()) return 1;
             resolution.Write(ast);
             return 0;
         }
-        ParseProgram(ast, filename, stdlibdirs, DirOf(exe), {}, projectpath.empty() ? nullptr : &project);
+        if (projectpath.empty()) ParseProgram(ast, filename, stdlibdirs, DirOf(exe));
+        else {
+            ProjectResolution resolution(project, ProjectResolution::UseLock);
+            resolution.Read();
+            ParseProgram(ast, filename, stdlibdirs, DirOf(exe), {}, &project, &resolution);
+            if (!ast.errors.empty()) return 1;
+            resolution.VerifyGraph();
+            if (verb == "fetch") return 0;
+            if (tokens) { DumpTokens(filename); return 0; }
+        }
         // The parser reported what it recovered from as it went; nothing
         // further is asked of a program with a syntax error.
         if (!ast.errors.empty()) return 1;
