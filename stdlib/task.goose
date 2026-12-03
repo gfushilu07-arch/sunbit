@@ -1,9 +1,10 @@
 // A cold task is consumed by its root executor or discarded before entry.
 namespace task;
 
-enum Wait { Checkpoint, Ticket { id: u64 }, GroupEnd { id: u64 }, Failure { code: i64 } }
+enum Wait { Checkpoint, Ticket { id: u64 }, GroupEnd { id: u64 }, StreamNext { id: u64 }, StreamClose { id: u64 }, StreamItem { id: u64 }, Failure { code: i64 } }
 enum Unit { Value }
 struct Group { ticket: u64 }
+struct Stream<Y, R> { ticket: u64 }
 struct Join<R> { ticket: u64 }
 enum Outcome<R> { Completed { value: R }, Failed { code: i64 }, Cancelled { reason: i64 } }
 
@@ -72,11 +73,29 @@ extern fn failure_pending() -> bool = "gs_task_failed";
 extern fn failure_code() -> i64 = "gs_task_error";
 fn interrupted() -> bool { return cancellation_pending() || failure_pending(); }
 
+extern fn new_stream(group: u64) -> u64 = "gs_task_stream";
+extern fn current_ticket() -> u64 = "gs_task_current";
+extern fn save_item<T>(id: u64, value: T) = "gs_task_item_save";
+extern fn take_item<T>(id: u64) -> T = "gs_task_item_take";
+extern fn deliver_item(id: u64) = "gs_task_deliver_item";
+extern fn wait_stream(id: u64, closing: bool) = "gs_task_stream_wait";
+extern fn stream_done(id: u64) -> bool = "gs_task_stream_done";
+extern fn release_stream(id: u64) = "gs_task_release_stream";
+
+fn emit_item<Y>(value: Y) -> Wait {
+    let id = current_ticket();
+    save_item(id, value);
+    return Wait.StreamItem { id: id };
+}
+
 fn schedule(wait: Wait) {
     match wait {
         Checkpoint => requeue(),
         Ticket ticket => park(ticket.id),
         GroupEnd group => park(group.id),
+        StreamNext stream => wait_stream(stream.id, false),
+        StreamClose stream => wait_stream(stream.id, true),
+        StreamItem stream => deliver_item(stream.id),
         Failure => abort("cannot schedule a failed task"),
     }
 }
@@ -109,7 +128,11 @@ fn service<T>(id: u64, mode: i64) {
         Yield signal => {
             match signal.value {
                 Failure e => { dispose(take op); finish_job(1, e.code); },
-                _ => { save_box(id, take op); schedule(signal.value); },
+                _ => {
+                    save_box(id, take op);
+                    if interrupted() { requeue(); }
+                    else { schedule(signal.value); }
+                },
             }
         },
     }
@@ -124,6 +147,30 @@ fn spawn<T, R>(g: Group, operation: T) -> Join<R> {
     save_box(id, take operation);
     service<T>(id, 0);
     return Join<R> { ticket: id };
+}
+
+fn stream<T, Y, R>(g: Group, operation: T) -> Stream<Y, R> {
+    let id = new_stream(g.ticket);
+    if id == 0 {
+        discard(take operation);
+        return Stream<Y, R> { ticket: 0 };
+    }
+    save_box(id, take operation);
+    service<T>(id, 0);
+    return Stream<Y, R> { ticket: id };
+}
+
+async fn next_stream<Y, R>(id: u64) -> coro::Step<Y, R> {
+    let demand: Wait = Wait.StreamNext { id: id };
+    await demand;
+    if stream_done(id) { return coro::Step<Y, R>.Done { value: take_box<R>(id) }; }
+    return coro::Step<Y, R>.Yield { value: take_item<Y>(id) };
+}
+
+async fn close_stream(id: u64) {
+    let closing: Wait = Wait.StreamClose { id: id };
+    await closing;
+    release_stream(id);
 }
 
 fn wait_for(id: u64) -> Wait { return Wait.Ticket { id: id }; }

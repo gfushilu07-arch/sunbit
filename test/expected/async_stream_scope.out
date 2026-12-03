@@ -1,0 +1,14 @@
+A entered
+Yield { 1 }
+A closed
+B entered
+Yield { 1 }
+B resumed
+B closed
+Done { Unit.Value }
+Completed { 2 }
+held entered
+held resumed
+held closed
+Done { Unit.Value }
+Failed { -2 }

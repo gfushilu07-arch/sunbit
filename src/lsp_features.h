@@ -138,7 +138,7 @@ inline string FnHeader(const SFunction *sf) {
     if (sf->isinline) s += "inline ";
     if (sf->issimd) s += "simd ";
     if (sf->isrec) s += "recursive ";
-    if (sf->yieldtype) s += sf->isasync ? "async " : "coro ";
+    if (sf->yieldtype) s += sf->streamitem ? "async coro " : sf->isasync ? "async " : "coro ";
     s += sf->isthread ? "thread_fn " : "fn ";
     Append(s, sf->qname, GenericsText(sf->generics), "(");
     for (size_t i = 0; i < sf->params.size(); i++) {
@@ -150,7 +150,7 @@ inline string FnHeader(const SFunction *sf) {
         if (p.defaultval) s += " = ...";
     }
     s += ")";
-    if (sf->yieldtype && !sf->isasync) Append(s, " yields ", TypeText(sf->yieldtype));
+    if (sf->streamitem || (sf->yieldtype && !sf->isasync)) Append(s, " yields ", TypeText(sf->streamitem ? sf->streamitem : sf->yieldtype));
     if (sf->receivetype) Append(s, " receives ", TypeText(sf->receivetype));
     if (sf->has_rets && !sf->rets.empty()) {
         s += " -> ";

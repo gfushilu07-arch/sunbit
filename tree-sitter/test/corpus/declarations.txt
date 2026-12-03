@@ -510,3 +510,41 @@ fn async() -> i64 { return await(1); }
             (identifier)
             (argument_list
               (int_literal))))))))
+
+================================================================================
+Pull stream with an async suspension and a yielded item
+================================================================================
+
+async coro fn events() yields i64 {
+  let n = await f();
+  yield n;
+  fn nested() { let await = 1; let yield = await; }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (async_stream_declaration
+    (identifier)
+    (parameters)
+    (primitive_type)
+    (block
+      (variable_declaration
+        (identifier)
+        (await_expression
+          (call_expression
+            (identifier)
+            (argument_list))))
+      (expression_statement
+        (yield_expression
+          (identifier)))
+      (function_declaration
+        (identifier)
+        (parameters)
+        (block
+          (variable_declaration
+            (identifier)
+            (int_literal))
+          (variable_declaration
+            (identifier)
+            (identifier)))))))

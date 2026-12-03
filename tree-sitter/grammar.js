@@ -99,7 +99,7 @@ module.exports = grammar({
   extras: $ => [/\s/, /﻿/, $.line_comment, $.block_comment],
 
   // Block comments nest, which a regular token cannot match.
-  externals: $ => [$.block_comment, $._coro_open, $._fn_open, $._fn_close, $._yield, $._async_open, $._await],
+  externals: $ => [$.block_comment, $._coro_open, $._fn_open, $._fn_close, $._yield, $._async_open, $._await, $._stream_open],
 
   supertypes: $ => [$._expression, $._type],
 
@@ -135,6 +135,7 @@ module.exports = grammar({
       $.function_declaration,
       $.coroutine_declaration,
       $.async_declaration,
+      $.async_stream_declaration,
       $.extern_block,
       $.variable_declaration,
     ),
@@ -226,6 +227,15 @@ module.exports = grammar({
       field('parameters', $.parameters),
       optional(seq('->', field('result', $._type))),
       field('body', alias($._async_body, $.block)),
+    ),
+
+    async_stream_declaration: $ => seq(
+      'async', 'coro', 'fn', field('name', $._qualified_name),
+      optional(field('type_parameters', $.type_parameters)),
+      field('parameters', $.parameters),
+      'yields', field('yield_type', $._type),
+      optional(seq('->', field('result', $._type))),
+      field('body', alias($._stream_body, $.block)),
     ),
 
     coroutine_declaration: $ => seq(
@@ -417,6 +427,7 @@ module.exports = grammar({
     block: $ => seq('{', optional($._block_body), '}'),
     _function_body: $ => seq(alias($._fn_open, '{'), optional($._block_body), alias($._fn_close, '}')),
     _coroutine_body: $ => seq(alias($._coro_open, '{'), optional($._block_body), alias($._fn_close, '}')),
+    _stream_body: $ => seq(alias($._stream_open, '{'), optional($._block_body), alias($._fn_close, '}')),
     _async_body: $ => seq(alias($._async_open, '{'), optional($._block_body), alias($._fn_close, '}')),
 
     _block_body: $ => choice(

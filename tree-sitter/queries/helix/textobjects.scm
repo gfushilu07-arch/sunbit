@@ -3,6 +3,7 @@
   body: (block)? @function.inside) @function.around
 (coroutine_declaration body: (block) @function.inside) @function.around
 (async_declaration body: (block) @function.inside) @function.around
+(async_stream_declaration body: (block) @function.inside) @function.around
 (extern_member) @function.around
 (function_value) @function.inside @function.around
 

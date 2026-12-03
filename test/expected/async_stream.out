@@ -1,0 +1,25 @@
+Completed { 0 }
+first
+item20
+closed
+Completed { 20 }
+first
+item20
+second7
+item22
+closed
+Completed { -1 }
+first
+item20
+second7
+item22
+closed
+done42
+Completed { 42 }
+first
+item20
+second7
+item22
+closed
+done42
+Failed { -1 }

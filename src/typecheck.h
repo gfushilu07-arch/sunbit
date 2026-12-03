@@ -2514,7 +2514,7 @@ struct TypeCheck {
         return sf && ast.IsTaskModule(sf->line.fileidx) && sf->name == "fail";
     }
     bool TaskSpawn(SFunction *sf) const {
-        return sf && ast.IsTaskModule(sf->line.fileidx) && sf->name == "spawn";
+        return sf && ast.IsTaskModule(sf->line.fileidx) && (sf->name == "spawn" || sf->name == "stream");
     }
     bool DriverSlot(Node *n) const {
         auto dot = Is<Dot>(n);
@@ -3153,6 +3153,7 @@ struct TypeCheck {
         for (auto sf : ast.functions) {
             SignatureNames(sf->params, sf->rets, sf->generics);
             if (sf->yieldtype) SignatureNames(sf->params, {sf->yieldtype}, sf->generics);
+            if (sf->streamitem) SignatureNames(sf->params, {sf->streamitem}, sf->generics);
             if (sf->receivetype) SignatureNames(sf->params, {sf->receivetype}, sf->generics);
         }
         for (auto st : ast.structs)

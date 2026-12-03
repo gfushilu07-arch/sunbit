@@ -321,10 +321,13 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
     auto t = tc.Subst(type);
     if (t->kind == TY_VARIANT && t->var->adt->kind == TY_ENUM && t->var->adt->enu->en->qname == "task::Wait" &&
         tc.ast.IsTaskModule(t->var->adt->enu->en->line.fileidx) && !tc.ast.IsTaskModule(line.fileidx) &&
-        (t->var->variant->name == "Ticket" || t->var->variant->name == "GroupEnd"))
+        (t->var->variant->name == "Ticket" || t->var->variant->name == "GroupEnd" || t->var->variant->name == "StreamNext" ||
+         t->var->variant->name == "StreamClose" || t->var->variant->name == "StreamItem"))
         tc.Error(this, "task wait tickets are created by the executor");
     if ((IsFileReader(t) || IsOpenResult(t) || (t->kind == TY_VARIANT && IsOpenResult(t->var->adt))) &&
         !tc.ast.IsFileModule(line.fileidx)) tc.Error(this, "file resources can only be constructed by file::open_reader");
+    if (IsStream(t) && !tc.ast.IsTaskModule(line.fileidx))
+        tc.Error(this, "a stream handle is created by g.stream");
     if ((IsGroup(t) || IsJoin(t)) && !tc.ast.IsTaskModule(line.fileidx))
         tc.Error(this, "task groups and join handles are created by async scope and spawn");
     if (IsCoroutineFrame(t) && (tc.frames.empty() || !tc.frames.back().sf || !tc.frames.back().sf->corosource))
@@ -512,6 +515,13 @@ inline Val Dot::Check(TypeCheck &tc, TypeExpr *) {
     lv.SetProv(ov);
     lv.intemp = tc.TempContents(ov, lv.contents);
     tc.ResolveMemberLValue(lv, this);
+    if (literalparam) {
+        Val v;
+        v.type = tc.LoadType(lv.type);
+        v.unsized = true;
+        v.unsizedparam = literalparam;
+        return v;
+    }
     if (lv.intemp) tc.NoRelRefTempRead(obj, t, lv.type);
     return tc.ContainerRead(lv);
 }
@@ -682,11 +692,13 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
         tc.Error(this, "yield must suspend its enclosing coroutine directly");
     if (tc.InDeferBody())
         tc.Error(this, "a defer body cannot suspend");
-    auto output = tc.Subst(sf->yieldtype);
+    auto output = tc.Subst(!awaits && sf->streamitem ? sf->streamitem : sf->yieldtype);
     Val v = tc.VoidVal();
     if (awaits) {
         auto operand = tc.CheckValue(value, nullptr);
         if (IsCoroutineFrame(operand.type) && operand.type->struc->st->coroframe->sf->isasync) {
+            if (operand.type->struc->st->coroframe->sf->streamitem)
+                tc.Error(this, "register an async producer with g.stream before reading it");
             tc.NoRelRefCopy(value, operand.type);
             auto child = operand.type->struc->st->coroframe;
             if (tc.coroutines.at(child).checking)
@@ -704,7 +716,7 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
     for (size_t i = tc.frames[frameindex].varbase; i < tc.vars.size(); ++i) {
         auto local = tc.vars[i];
         if (tc.reachable && IsResource(local->type)) {
-            if (IsJoin(local->type)) continue;
+            if (IsGroupHandle(local->type)) continue;
             if (local->moved) continue;  // Its old bytes carry no cleanup obligation.
             if (IsOpenResult(local->type))
                 tc.Error(this, cat("consume file open result ", local->name, " before yield"),

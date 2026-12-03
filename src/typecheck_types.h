@@ -632,7 +632,7 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
         Error(l, "a task group must remain in its enclosing async scope");
     if (IsResource(t) && (pos == VT_FIELD || pos == VT_ELEM || pos == VT_GLOBAL ||
         (pos == VT_POINTEE && !IsOwnedFrame(t) && !ast.IsFileModule(l.fileidx) &&
-         !(IsJoin(t) && ast.IsTaskModule(l.fileidx)))))
+         !(IsGroupHandle(t) && (ast.IsTaskModule(l.fileidx) || ast.IsStreamModule(l.fileidx))))))
         Error(l, "a resource cannot be stored in this location or borrowed by ordinary reference");
     switch (t->kind) {
         case TY_GENERIC:

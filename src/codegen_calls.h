@@ -150,18 +150,19 @@ inline vector<string> CodeGen::EmitExternCall(Call *c, FnSpec *sp) {
     auto op = sp->sf->cname;
     if (ast.IsTaskModule(sp->sf->line.fileidx) && op.starts_with("gs_task_")) {
         auto an = CallArgNodes(c, sp->argtypes.size());
-        if (op == "gs_task_box_save" || op == "gs_task_box_take") {
+        if (op == "gs_task_box_save" || op == "gs_task_box_take" ||
+               op == "gs_task_item_save" || op == "gs_task_item_take") {
             auto id = Snapshot(sp->argtypes[0], GenXD(an[0], sp->argtypes[0]));
             auto v = T();
-            if (op == "gs_task_box_save") {
+            if (op == "gs_task_box_save" || op == "gs_task_item_save") {
                 auto t = sp->argtypes[1];
                 auto value = GenXD(an[1], t);
                 FixedLocal(t, v, value);
-                L("gs_task_save_bytes(", id, ", &", v, ", sizeof(", v, "));");
+                L(op == "gs_task_box_save" ? "gs_task_save_bytes(" : "gs_task_save_item(", id, ", &", v, ", sizeof(", v, "));");
                 return {};
             }
             FixedLocal(sp->rets[0], v);
-            L("gs_task_take_bytes(", id, ", &", v, ", sizeof(", v, "));");
+            L(op == "gs_task_box_take" ? "gs_task_take_bytes(" : "gs_task_take_item(", id, ", &", v, ", sizeof(", v, "));");
             return {v};
         }
         if (op == "gs_task_install") {

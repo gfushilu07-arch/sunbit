@@ -1,0 +1,21 @@
+true
+Completed { 0 }
+Completed { 1 }
+opened
+1
+Yield { 65 }
+producer closed
+Completed { 2 }
+opened
+1
+Yield { 65 }
+waiting again
+producer closed
+Failed { 73 }
+Failed { -2 }
+opened
+1
+Yield { 65 }
+producer closed
+Cancelled { 1 }
+true

@@ -108,7 +108,7 @@ inline Val TypeCheck::CheckNamedCall(Call *c, Ident *id, TypeExpr *expected) {
     if (cands.empty()) {
         DefaultScopeName(id->name, c, false);
         cands = ast.LookupFunctions(id->name, id->ns);
-        if (ast.IsTaskModule(c->line.fileidx) || c->scopeop) {
+        if (ast.IsTaskModule(c->line.fileidx) || ast.IsStreamModule(c->line.fileidx) || c->scopeop) {
             // The executor dispatches its own protocol. An application may
             // extend the namespace without replacing an internal overload.
             erase_if(cands, [&](SFunction *sf) {
@@ -498,14 +498,16 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
         auto t = best.paramtypes.empty() ? nullptr : best.paramtypes.front();
         if (!t || !IsCoroutineFrame(t) || !t->struc->st->coroframe->sf->isasync)
             Error(c, "expected a cold operation produced by async fn");
+        if (best.sf->name == "run" && t->struc->st->coroframe->sf->streamitem)
+            Error(c, "register an async producer with g.stream before reading it");
     }
     if (!c->scopeop && ast.IsTaskModule(best.sf->line.fileidx) &&
         (best.sf->name == "open_group" || best.sf->name == "close_group" || best.sf->name == "end_group"))
         Error(c, "only an async scope can open or close its task group");
-    if (!c->scopeop && !c->taskdriver && !ast.IsTaskModule(c->line.fileidx) && ast.IsTaskModule(best.sf->line.fileidx) &&
+    if (!c->scopeop && !c->taskdriver && !ast.IsTaskModule(c->line.fileidx) && !ast.IsStreamModule(c->line.fileidx) && ast.IsTaskModule(best.sf->line.fileidx) &&
         best.sf->name != "run" && best.sf->name != "discard" && best.sf->name != "checkpoint" &&
         best.sf->name != "fail" && best.sf->name != "join" && best.sf->name != "cancel" &&
-        best.sf->name != "request_cancel" && best.sf->name != "spawn")
+        best.sf->name != "request_cancel" && !TaskSpawn(best.sf))
         Error(c, "the task executor driver is private");
     if (!c->scopeop && !c->taskdriver && !ast.IsTaskModule(c->line.fileidx) &&
         ((best.sf->corodriver && best.sf->corodriver->sf->isasync) ||
@@ -548,7 +550,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
         // At that point the other live owners need the same exit coverage
         // as at an explicit task::fail.
         if (!frames.back().sf->isasync || frames.back().isfunval)
-            Error(c, "spawn must report admission failure in its enclosing async fn");
+            Error(c, cat(best.sf->name, " must report admission failure in its enclosing async fn"));
         ResourceExit(frames.back().scopebase, frames.back().varbase, false, c);
     }
     ApplyCalleeFlow(spec);
@@ -909,8 +911,9 @@ inline bool TypeCheck::TryMatch(SFunction *sf, Call *c, vector<Val> &argvals, Ma
     if (!paramsok) return false;
     if (TaskSpawn(sf)) {
         auto t = K == 2 ? argvals[1].type : nullptr;
-        if (!t || !IsCoroutineFrame(t) || !t->struc->st->coroframe->sf->isasync || sf->generics.size() != 2) {
-            why = "spawn requires a cold async operation";
+        if (!t || !IsCoroutineFrame(t) || !t->struc->st->coroframe->sf->isasync ||
+            (t->struc->st->coroframe->sf->streamitem != nullptr) != (sf->name == "stream")) {
+            why = sf->name == "stream" ? "stream requires a cold async producer" : "spawn requires a cold async operation";
             return false;
         }
         auto child = t->struc->st->coroframe;
@@ -918,9 +921,20 @@ inline bool TypeCheck::TryMatch(SFunction *sf, Call *c, vector<Val> &argvals, Ma
         auto unit = ast.LookupEnum("task::Unit", {});
         if (!unit) Error(c, "spawn requires the standard task::Unit type");
         auto result = child->rets.empty() ? ast.EnumOf(unit, {}, false, c->line) : child->rets.front();
-        if (c->tyargs.size() == 2) {
-            if (!TypeEq(mi.bindings[1].second, result)) { why = "spawn result differs from the task result"; return false; }
-        } else mi.bindings.push_back({sf->generics[1].name, result});
+        vector<TypeExpr *> inferred;
+        if (auto item = child->sf->streamitem) {
+            WithBindings(child->bindings, [&] { inferred.push_back(Subst(item)); });
+        }
+        inferred.push_back(result);
+        for (size_t i = 0; i < inferred.size(); ++i) {
+            auto name = sf->generics.at(i + 1).name;
+            auto bound = find_if(mi.bindings.begin(), mi.bindings.end(), [&](auto &p) { return p.first == name; });
+            if (bound == mi.bindings.end()) mi.bindings.push_back({name, inferred[i]});
+            else if (!TypeEq(bound->second, inferred[i])) {
+                why = sf->name == "spawn" ? "spawn result differs from the task result" : "stream protocol differs from the producer";
+                return false;
+            }
+        }
     }
     // Leftover generics bind function values, in order (§7.6).
     vector<string_view> unbound;
@@ -2813,7 +2827,8 @@ inline bool IsCKeyword(string_view n) {
 inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
     auto sf = spec->sf;
     bool box = ast.IsTaskModule(sf->line.fileidx) &&
-               (sf->cname == "gs_task_box_save" || sf->cname == "gs_task_box_take");
+               (sf->cname == "gs_task_box_save" || sf->cname == "gs_task_box_take" ||
+               sf->cname == "gs_task_item_save" || sf->cname == "gs_task_item_take");
     if (!box && !sf->generics.empty())
         Error(sf->line, cat("extern fn ", sf->name, " cannot be generic"));
     // The symbol is written into the C as a name, the prototype's or the
@@ -2864,7 +2879,7 @@ inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
         spec->rets.push_back(t);
     }
     if (box) {
-        bool save = sf->cname == "gs_task_box_save";
+        bool save = sf->cname == "gs_task_box_save" || sf->cname == "gs_task_item_save";
         if (spec->argtypes.size() != size_t(save ? 2 : 1) || spec->rets.size() != size_t(save ? 0 : 1) ||
             !TypeEq(spec->argtypes[0], ast.inttypes[IS_U64]) || spec->bindings.size() != 1 ||
             !TypeEq(save ? spec->argtypes[1] : spec->rets[0], spec->bindings[0].second))
@@ -3429,7 +3444,7 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
         }
         spec->retsknown = true;
     }
-    for (auto raw : {sf->yieldtype, sf->receivetype}) if (raw) {
+    for (auto raw : {sf->yieldtype, sf->receivetype, sf->streamitem}) if (raw) {
         auto t = Subst(raw);
         ValidateType(t, raw->line, VT_RET);
         if (ClassOf(t) != SC_FIXED || !IsFlat(t))
@@ -3933,6 +3948,8 @@ inline void TypeCheck::CheckReturn(Return *r) {
                 v = tspec->retsknown ? CheckValue(r->vals[0], one)
                                      : CheckInferredResult(r->vals[0], tspec);
             }
+            if (IsStream(v.type) && !ast.IsTaskModule(r->line.fileidx))
+                Error(r, "a stream handle cannot escape its task group");
             if (auto call = Is<Call>(r->vals[0]); call && call->rettypes.size() > 1) {
                 vals = lastcallrets;  // Forward a multi-value call.
                 // Each value meets its return type as a value of its own

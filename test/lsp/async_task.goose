@@ -23,3 +23,9 @@ async fn grouped() -> i64 {
 // lsp: definition 18:18 -> 17:17
 // lsp: hover 18:18 "jobs: task::Group"
 // lsp: rename 17:17 team -> 2
+
+async coro fn pieces(n: i64) yields i64 -> i64 { yield n; return n; }
+fn producer() { task::discard(pieces(3)); }
+
+// lsp: hover 28:32 "async coro fn pieces(n: i64) yields i64 -> i64"
+// lsp: definition 28:32 -> 27:15

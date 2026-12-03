@@ -727,7 +727,7 @@ inline void FnDecl::Dump(string &s, int ind) const {
     if (sf->issimd) s += "simd ";
     if (sf->isinline) s += "inline ";
     if (sf->isrec) s += "recursive ";
-    if (sf->yieldtype) s += sf->isasync ? "async " : "coro ";
+    if (sf->yieldtype) s += sf->streamitem ? "async coro " : sf->isasync ? "async " : "coro ";
     s += sf->isthread ? "thread_fn " : "fn ";
     s += sf->isnested ? sf->name : sf->qname;   // See VarDecl::Dump.
     DumpGenerics(s, sf->generics);
@@ -743,7 +743,7 @@ inline void FnDecl::Dump(string &s, int ind) const {
         }
     }
     s += ")";
-    if (sf->yieldtype && !sf->isasync) { s += " yields "; sf->yieldtype->Dump(s); }
+    if (sf->streamitem || (sf->yieldtype && !sf->isasync)) { s += " yields "; (sf->streamitem ? sf->streamitem : sf->yieldtype)->Dump(s); }
     if (sf->receivetype) { s += " receives "; sf->receivetype->Dump(s); }
     if (sf->has_rets) {
         s += " -> ";

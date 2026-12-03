@@ -1074,6 +1074,7 @@ NODE(Binary)
 NODE_END
 
 NODE(Dot)
+    VarDef *literalparam = nullptr;  // Original unsized parameter read through a coroutine frame.
     TypeExpr *accessorowner = nullptr; // The concrete struct declaring a bound selector.
     BCE_MARK
     Node *obj;
@@ -1547,6 +1548,7 @@ struct SFunction {
     vector<Param> params;
     vector<TypeExpr *> rets;    // Empty + !has_rets = inferred/none.
     bool isasync = false;           // Driven by the task executor.
+    TypeExpr *streamitem = nullptr;  // Public item type of an async producer; driver yields task waits.
     TypeExpr *yieldtype = nullptr;   // Non-null for a coroutine, the type sent to its driver.
     TypeExpr *receivetype = nullptr; // Value of a yield expression on resumption, if declared.
     bool has_rets = false;
@@ -1612,6 +1614,7 @@ struct SStruct {
     string_view doc;            // As SFunction::doc.
     bool filereader = false;  // The standard library file resource declaration.
     bool taskgroup = false;   // A capability introduced by an async scope.
+    bool taskstream = false;         // A single consumer of a group-owned producer.
     bool taskjoin = false;    // One claim on a result owned by a group.
     FnSpec *coroframe = nullptr; // Specialization that owns this private activation layout.
     TypeExpr *driverref = nullptr; // Unique driver borrow of a frame with a close obligation.
@@ -1772,8 +1775,10 @@ inline bool IsOwnedFrame(const TypeExpr *t) {
     return t && IsCoroutineFrame(t) && t->struc->st->driverref;
 }
 inline bool IsJoin(const TypeExpr *t) { return t && t->kind == TY_STRUCT && t->struc->st->taskjoin; }
+inline bool IsStream(const TypeExpr *t) { return t && t->kind == TY_STRUCT && t->struc->st->taskstream; }
+inline bool IsGroupHandle(const TypeExpr *t) { return IsJoin(t) || IsStream(t); }
 inline bool IsGroup(const TypeExpr *t) { return t && t->kind == TY_STRUCT && t->struc->st->taskgroup; }
-inline bool IsResource(const TypeExpr *t) { return IsFileReader(t) || IsOpenResult(t) || IsOwnedFrame(t) || IsJoin(t); }
+inline bool IsResource(const TypeExpr *t) { return IsFileReader(t) || IsOpenResult(t) || IsOwnedFrame(t) || IsGroupHandle(t); }
 
 // One checked variable: a global, local, parameter, or binding (for/match/
 // function value). Created per specialization, so generic code has concrete
@@ -2698,6 +2703,8 @@ struct Ast {
     vector<Package> packages;
     vector<int> filepkg;                                // Per source, its package.
     int filemodule = -1;       // The configured stdlib/file.goose, including when opened as the entry file.
+    int streammodule = -1;
+    bool IsStreamModule(int fileidx) const { return fileidx >= 0 && fileidx == streammodule; }
     int taskmodule = -1;
     bool IsTaskModule(int fileidx) const { return fileidx >= 0 && fileidx == taskmodule; }
     bool IsFileModule(int fileidx) const { return fileidx >= 0 && fileidx == filemodule; }

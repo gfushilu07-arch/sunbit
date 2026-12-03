@@ -49,7 +49,50 @@ static void branch(uint64_t id, int64_t mode, int64_t sp, const gs_loc *at) {
     else gs_task_requeue();
 }
 
+/* Drive demand separately from completion. On the second incarnation the
+   consumer closes with an item still queued, as a cancelled consumer can. */
+static void stream_tick(uint64_t id, int64_t mode, int64_t sp, const gs_loc *at) {
+    (void)sp;
+    (void)at;
+    if (mode == 2) { gs_task_finish(2, 0); return; }
+    gs_task_save_item(id, &id, sizeof id);
+    gs_task_deliver_item(id);
+}
+
+static void stream_slots(void) {
+    check(gs_task_enter(1), "stream budget");
+    uint64_t root = gs_task_next(), group = gs_task_group_open(), old = 0;
+    for (int i = 0; i < 2; ++i) {
+        uint64_t id = gs_task_stream(group);
+        check(id && !gs_tasks.head, "registering a stream runs no producer");
+        if (old) check((uint32_t)id == (uint32_t)old && !gs_task_request_cancel(old), "old stream ticket retired");
+        gs_task_bind_callback(id, stream_tick);
+        for (int n = 0; n < 2; ++n) {
+            gs_task_stream_wait(id, 0);
+            check(gs_task_next() == id, "one producer admitted by demand");
+            gs_task_drive_current(0, NULL);
+            check(gs_task_next() == root && !gs_tasks.head, "one item wakes one consumer");
+            if (!i || !n) {
+                uint64_t item = 0;
+                gs_task_take_item(id, &item, sizeof item);
+                check(item == id, "item belongs to current stream");
+            }
+        }
+        gs_task_stream_wait(id, 1);
+        check(gs_task_next() == id, "close schedules cleanup");
+        gs_task_drive_current(0, NULL);
+        check(gs_task_next() == root && !gs_task_cancelled(), "close preserves consumer");
+        gs_task_release_stream(id);
+        old = id;
+    }
+    gs_task_stream_wait(old, 0);
+    check(gs_task_next() == root && gs_task_error() == GS_TASK_CLOSED, "retired stream cannot wake new occupant");
+    gs_task_drain_close(group, 0, NULL);
+    gs_task_leave();
+}
+
 int main(void) {
+    stream_slots();
     uint64_t previous = 0;
     for (int run = 0; run < 2; ++run) {
         check(gs_task_enter(1), "root admitted");

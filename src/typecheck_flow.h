@@ -27,7 +27,7 @@ inline void TypeCheck::ResourceExit(int scope, int base, bool apply, const Call 
         base = frames.back().varbase;  // Cancellation can also leave the enclosing function.
     for (int i = 0; i < (int)vars.size(); ++i) {
         auto v = vars[i];
-        if (!IsResource(v->type) || IsJoin(v->type) || !v->assigned || v->moved) continue;
+        if (!IsResource(v->type) || IsGroupHandle(v->type) || !v->assigned || v->moved) continue;
         if (v->reserved) {
             if (apply && v->cleanupscope >= scope) {
                 v->moved = v->reserved;
@@ -36,7 +36,7 @@ inline void TypeCheck::ResourceExit(int scope, int base, bool apply, const Call 
             }
         } else if (i >= base && !(v->isparam && v->ownerspec && ResourceClose(v->ownerspec->sf))) {
             if (admission)
-                Error(admission, cat("resource ", v->name, " has no cleanup if spawn fails"),
+                Error(admission, cat("resource ", v->name, " has no cleanup if ", admission->spec->sf->name, " fails"),
                       {{LocOf(v->line), "resource acquired here"}});
             Error(v->line, cat("resource ", v->name, " leaves its scope without being consumed or closed"));
         }

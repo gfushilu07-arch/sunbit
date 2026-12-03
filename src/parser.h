@@ -302,7 +302,12 @@ struct Parser {
     }
 
     bool AtCoro() {
-        return lex.tok == T_IDENT && (lex.attr == "coro" || lex.attr == "async") && lex.PeekTok() == T_FN;
+        if (lex.tok != T_IDENT || (lex.attr != "async" && lex.attr != "coro")) return false;
+        if (lex.PeekTok() == T_FN) return true;
+        if (lex.attr != "async" || lex.PeekTok() != T_IDENT) return false;
+        auto probe = lex;
+        probe.Next();
+        return probe.attr == "coro" && probe.PeekTok() == T_FN;
     }
 
     // `inline` is a keyword only before a function declaration (§7.13): it
@@ -879,12 +884,14 @@ struct Parser {
             lex.Next();
         }
         bool coroutine = AtCoro();
+        bool stream = false;
         if (coroutine) {
             sf->isasync = lex.attr == "async";
             if (nested || sf->isextern || sf->isexport || sf->issimd || sf->isinline)
                 Error(sf->isasync ? "async fn requires a top-level Sunbit function body" :
                                     "coro fn requires a top-level Sunbit function body");
             lex.Next();
+            if (sf->isasync && lex.tok == T_IDENT && lex.attr == "coro") { stream = true; lex.Next(); }
         }
         sf->isrec = IsNext(T_RECURSIVE);
         if (sf->isinline && sf->isrec) Error("recursive fn cannot be inline");
@@ -942,12 +949,14 @@ struct Parser {
             Expect(T_RPAREN, "function declaration");
             if (sf->isasync) {
                 sf->yieldtype = NewUnresolvedType("task::Wait", sf->line);
-            } else if (coroutine) {
+            }
+            if (stream || (coroutine && !sf->isasync)) {
                 if (lex.tok != T_IDENT || lex.attr != "yields")
                     Error("expected yields and the coroutine's output type");
                 lex.Next();
-                sf->yieldtype = ParseType();
+                (stream ? sf->streamitem : sf->yieldtype) = ParseType();
                 if (lex.tok == T_IDENT && lex.attr == "receives") {
+                    if (stream) Error("an async stream receives demand through stream::next");
                     lex.Next();
                     sf->receivetype = ParseType();
                 }
@@ -1326,10 +1335,12 @@ struct Parser {
 
     Node *ParseExpr() {
         auto line = CurLine();
-        if (curfn && curfn->yieldtype && lex.tok == T_IDENT && lex.attr == (curfn->isasync ? "await" : "yield")) {
+        if (curfn && curfn->yieldtype && lex.tok == T_IDENT && (lex.attr == (curfn->isasync ? "await" : "yield") ||
+            (curfn->streamitem && lex.attr == "yield"))) {
+            bool awaits = lex.attr == "await";
             lex.Next();
             auto sub = Sub(no_struct_lit);
-            return Finish(New<Yield>(line, ParseExpr(), curfn->isasync));
+            return Finish(New<Yield>(line, ParseExpr(), awaits));
         }
         switch (lex.tok) {
             case T_IF: {

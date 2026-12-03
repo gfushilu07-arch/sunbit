@@ -126,7 +126,7 @@ struct CoroutineLowering {
             if (tc.coroutines.at(child).checking)
                 tc.Error(v->line, "recursive task storage requires an indirect task frame");
             tc.FinishCoroutine(child);
-        } else if (!IsFileReader(v->type) && !IsOpenResult(v->type) && !IsJoin(v->type) &&
+        } else if (!IsFileReader(v->type) && !IsOpenResult(v->type) && !IsGroupHandle(v->type) &&
                    !tc.CoroutineStaticSlice(v->type, v->ref)) CheckStored(v->type, v->line);
         auto name = ast.Intern(cat("#slot", fields.size()));
         fields.emplace(v, name);
@@ -349,6 +349,19 @@ struct CoroutineLowering {
             tc.Error(y, "this specialization needs a coroutine frame with registered cleanup");
         }
         continuations.insert(next);
+        if (source->sf->streamitem && !y->awaits) {
+            auto emit = ast.New<Call>(y->line, Id(y->line, "task::emit_item"));
+            emit->scopeop = true;
+            emit->tyargs.push_back(tc.Subst(source->sf->streamitem));
+            auto child = Is<Yield>(y->value);
+            if (AwaitsChild(child)) {
+                auto slot = Scratch(child->exprtype, y->line);
+                emit->args.push_back(FieldAt(y->line, slot));
+                return AwaitChild(child, FieldAt(y->line, slot), Deliver(y->line, 0, emit, next));
+            }
+            emit->args.push_back(y->value);
+            return Deliver(y->line, 0, emit, next);
+        }
         return Deliver(y->line, 0, y->value, next);
     }
     int Finish(Line l, Node *value) {
@@ -454,7 +467,15 @@ struct CoroutineLowering {
 
     int LowerMatch(MatchExpr *m, int next, int onbreak, int oncontinue) {
         int k = State(m->line);
-        auto dispatch = ast.New<MatchExpr>(m->line, Copy(m->scrutinee));
+        auto awaiting = Is<Yield>(m->scrutinee);
+        int entry = k;
+        Node *scrutinee;
+        if (AwaitsChild(awaiting)) {
+            auto slot = Scratch(awaiting->exprtype, m->line);
+            entry = AwaitChild(awaiting, FieldAt(m->line, slot), k);
+            scrutinee = FieldAt(m->line, slot);
+        } else scrutinee = Copy(m->scrutinee);
+        auto dispatch = ast.New<MatchExpr>(m->line, scrutinee);
         for (auto &arm : m->arms) {
             auto original = arm;
             original.body = nullptr;
@@ -473,7 +494,7 @@ struct CoroutineLowering {
         }
         states[k]->stmts.push_back(Transition(m->line, next));
         states[k]->stmts.push_back(dispatch);
-        return k;
+        return entry;
     }
 
     int FailTask(Line l, Node *code) {

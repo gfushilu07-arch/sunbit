@@ -116,8 +116,11 @@ inline Node *Ident::Clone1(Ast &ast) const {
     if (ast.coroclone && vdef) {
         auto &fields = ast.coroclone->fields;
         auto it = fields.find(vdef);
-        if (it != fields.end())
-            return ast.New<Dot>(line, ast.New<Ident>(line, "#frame"), it->second);
+        if (it != fields.end()) {
+            auto slot = ast.New<Dot>(line, ast.New<Ident>(line, "#frame"), it->second);
+            if (vdef->unsized) slot->literalparam = vdef->unsizedorigin ? vdef->unsizedorigin : vdef;
+            return slot;
+        }
     }
     auto n = ast.New<Ident>(line, name, ns);
     n->expansionerror = expansionerror;
@@ -157,6 +160,7 @@ inline Node *Dot::Clone1(Ast &ast) const {
     auto d = ast.New<Dot>(line, obj->Clone(ast), name, ns);
     if (enumtype) d->enumtype = ast.CloneExpansionType(enumtype);
     d->accessorowner = accessorowner;
+    d->literalparam = literalparam;
     d->incomplete = incomplete;
     return d;
 }

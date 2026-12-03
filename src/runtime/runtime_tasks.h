@@ -2,7 +2,7 @@
    its incarnation. The ready list uses indices so growing the table cannot
    invalidate a link. Code that drives a frame can allocate more slots. */
 enum gs_task_kind { GS_TASK_FREE, GS_TASK_JOB, GS_TASK_GROUP };
-enum gs_task_state { GS_TASK_READY, GS_TASK_RUNNING, GS_TASK_WAITING, GS_TASK_ENDED };
+enum gs_task_state { GS_TASK_READY, GS_TASK_RUNNING, GS_TASK_WAITING, GS_TASK_IDLE, GS_TASK_ENDED };
 /* Codes exposed as task::CLOSED and task::CAPACITY. */
 enum gs_task_error_code { GS_TASK_CLOSED = -1, GS_TASK_CAPACITY = -2 };
 
@@ -10,6 +10,9 @@ typedef struct {
     uint64_t id, parent, owner, scope, waiting;
     uint32_t next;
     uint8_t kind, state, cancelled, failed, live_box, terminal, dropping;
+    uint8_t stream, closing, consumed, item_ready;
+    void *item;
+    size_t item_size;
     uint32_t children;
     int64_t error;
     void *box;
@@ -61,8 +64,10 @@ static gs_task_slot *gs_task_allocate(uint8_t kind) {
 static void gs_task_release(gs_task_slot *s) {
     uint32_t index = (uint32_t)s->id;
     free(s->box);
+    free(s->item);
     if (s->kind == GS_TASK_JOB && s->parent) --gs_tasks.jobs;
     s->box = NULL;
+    s->item = NULL;
     s->id = 0;
     s->kind = GS_TASK_FREE;
     s->next = gs_tasks.free_head;
@@ -90,7 +95,10 @@ GS_API uint8_t gs_task_enter(uint32_t job_limit) {
 }
 
 GS_API void gs_task_leave(void) {
-    for (uint32_t i = 0; i < gs_tasks.used; ++i) free(gs_tasks.slots[i].box);
+    for (uint32_t i = 0; i < gs_tasks.used; ++i) {
+        free(gs_tasks.slots[i].box);
+        free(gs_tasks.slots[i].item);
+    }
     free(gs_tasks.slots);
     memset(&gs_tasks, 0, sizeof gs_tasks);
 }
@@ -145,7 +153,7 @@ static uint8_t gs_task_group_close(uint64_t id) {
 static void gs_task_cancel_job(gs_task_slot *job) {
     if (job->state == GS_TASK_ENDED) return;
     job->cancelled = 1;
-    if (job->state == GS_TASK_WAITING) gs_task_enqueue(job);
+    if (job->state == GS_TASK_WAITING || job->state == GS_TASK_IDLE) gs_task_enqueue(job);
 }
 
 static void gs_task_cancel_descendants(uint64_t group) {
@@ -176,6 +184,7 @@ GS_API uint8_t gs_task_request_cancel(uint64_t id) {
     gs_task_slot *g = gs_task_lookup(s->parent);
     if (!g || g->owner != gs_tasks.current) return 0;
     gs_task_cancel_job(s);
+    if (s->scope == s->parent) return 1;  /* No private group to cancel. */
     for (uint32_t i = 0; i < gs_tasks.used; ++i) {
         gs_task_slot *scope = &gs_tasks.slots[i];
         if (scope->kind == GS_TASK_GROUP && scope->owner == id) gs_task_cancel_descendants(scope->id);
@@ -195,7 +204,7 @@ GS_API uint8_t gs_task_failed(void) {
 GS_API int64_t gs_task_error(void) { return gs_task_lookup(gs_tasks.current)->error; }
 GS_API uint8_t gs_task_is_root(void) { return gs_tasks.current == gs_tasks.root; }
 
-GS_API uint64_t gs_task_spawn(uint64_t group) {
+static uint64_t gs_task_admit(uint64_t group, uint8_t stream) {
     gs_task_slot *owner = gs_task_lookup(gs_tasks.current);
     gs_task_slot *g = gs_task_lookup(group);
     if (!owner) abort();
@@ -212,8 +221,54 @@ GS_API uint64_t gs_task_spawn(uint64_t group) {
     s->scope = s->parent = group;
     s->cancelled = gs_task_lookup(gs_tasks.current)->cancelled;
     ++gs_task_lookup(group)->children;
-    gs_task_enqueue(s);
+    s->stream = stream;
+    if (stream && !s->cancelled) s->state = GS_TASK_IDLE;
+    else gs_task_enqueue(s);
     return s->id;
+}
+
+GS_API uint64_t gs_task_spawn(uint64_t group) { return gs_task_admit(group, 0); }
+GS_API uint64_t gs_task_stream(uint64_t group) { return gs_task_admit(group, 1); }
+GS_API uint64_t gs_task_current(void) { return gs_tasks.current; }
+
+GS_API void gs_task_save_item(uint64_t id, const void *p, size_t size) {
+    gs_task_slot *s = gs_task_lookup(id);
+    if (!s || !s->stream || id != gs_tasks.current || s->item_ready) abort();
+    if (!s->item) {
+        s->item = malloc(size ? size : 1);
+        if (!s->item) abort();
+        s->item_size = size;
+    }
+    if (s->item_size != size) abort();
+    memcpy(s->item, p, size);
+    s->item_ready = 1;
+}
+
+GS_API void gs_task_take_item(uint64_t id, void *p, size_t size) {
+    gs_task_slot *s = gs_task_lookup(id);
+    if (!s || !s->item_ready || s->item_size != size || gs_task_lookup(s->parent)->owner != gs_tasks.current) abort();
+    memcpy(p, s->item, size);
+    s->item_ready = 0;
+}
+
+GS_API void gs_task_deliver_item(uint64_t id) {
+    gs_task_slot *s = gs_task_lookup(id);
+    if (!s || id != gs_tasks.current || !s->stream || !s->item_ready) abort();
+    gs_task_slot *owner = gs_task_lookup(gs_task_lookup(s->parent)->owner);
+    if (owner->state == GS_TASK_WAITING && owner->waiting == id) gs_task_enqueue(owner);
+    s->state = GS_TASK_IDLE;
+    gs_tasks.current = 0;
+}
+
+GS_API uint8_t gs_task_stream_done(uint64_t id) {
+    gs_task_slot *s = gs_task_lookup(id);
+    return s && s->state == GS_TASK_ENDED;
+}
+
+GS_API void gs_task_release_stream(uint64_t id) {
+    gs_task_slot *s = gs_task_lookup(id);
+    if (!s || !s->stream || s->state != GS_TASK_ENDED || gs_task_lookup(s->parent)->owner != gs_tasks.current) abort();
+    gs_task_release(s);
 }
 
 GS_API void gs_task_save_bytes(uint64_t id, const void *p, size_t size) {
@@ -234,7 +289,13 @@ GS_API void gs_task_take_bytes(uint64_t id, void *p, size_t size) {
     if (!s || !s->live_box || s->size != size) abort();
     memcpy(p, s->box, size);
     s->live_box = 0;
-    if (s->state == GS_TASK_ENDED) gs_task_release(s);
+    if (s->state == GS_TASK_ENDED) {
+        if (s->stream) {
+            s->consumed = 1;
+            free(s->box);
+            s->box = NULL;
+        } else gs_task_release(s);
+    }
 }
 
 GS_API void gs_task_bind_callback(uint64_t id, gs_task_callback callback) {
@@ -259,7 +320,16 @@ GS_API void gs_task_wait(uint64_t target) {
         gs_task_requeue();
         return;
     }
-    if (t->kind == GS_TASK_JOB && t->state == GS_TASK_ENDED && t->terminal == 2)
+    if (t->kind == GS_TASK_GROUP) {
+        for (uint32_t i = 0; i < gs_tasks.used; ++i) {
+            gs_task_slot *child = &gs_tasks.slots[i];
+            if (child->kind == GS_TASK_JOB && child->stream && child->parent == target && child->state != GS_TASK_ENDED) {
+                child->closing = 1;
+                gs_task_request_cancel(child->id);
+            }
+        }
+    }
+    if (t->kind == GS_TASK_JOB && !t->closing && t->state == GS_TASK_ENDED && t->terminal == 2)
         gs_task_cancel_job(s);
     if (s->failed || s->cancelled || (t->kind == GS_TASK_GROUP ? !t->children : t->state == GS_TASK_ENDED)) {
         gs_task_requeue();
@@ -270,11 +340,32 @@ GS_API void gs_task_wait(uint64_t target) {
     gs_tasks.current = 0;
 }
 
+GS_API void gs_task_stream_wait(uint64_t id, uint8_t close) {
+    gs_task_slot *s = gs_task_lookup(id);
+    gs_task_slot *group = s && s->stream ? gs_task_lookup(s->parent) : NULL;
+    if (!group || group->owner != gs_tasks.current || (!close && (s->closing || s->consumed))) {
+        gs_task_slot *owner = gs_task_lookup(gs_tasks.current);
+        if (!owner->failed) { owner->failed = 1; owner->error = GS_TASK_CLOSED; }
+        gs_task_requeue();
+        return;
+    }
+    if (close) {
+        s->closing = 1;
+        gs_task_request_cancel(id);
+    } else if (s->state == GS_TASK_IDLE && !s->item_ready) {
+        gs_task_enqueue(s);
+    }
+    gs_task_wait(id);
+}
+
 GS_API void gs_task_finish(int64_t status, int64_t code) {
     gs_task_slot *s = gs_task_lookup(gs_tasks.current);
     if (!s || s->state != GS_TASK_RUNNING || !s->parent) abort();
     gs_task_slot *g = gs_task_lookup(s->parent);
     if (!g || !g->children) abort();
+    free(s->item);
+    s->item = NULL;
+    s->item_ready = 0;
     s->state = GS_TASK_ENDED;
     s->terminal = s->failed || status == 1 ? 1 : s->cancelled ? 2 : (uint8_t)status;
     --g->children;
@@ -287,7 +378,7 @@ GS_API void gs_task_finish(int64_t status, int64_t code) {
     for (uint32_t i = 0; i < gs_tasks.used; ++i) {
         gs_task_slot *w = &gs_tasks.slots[i];
         if (w->state == GS_TASK_WAITING && (w->waiting == s->id || (!g->children && w->waiting == g->id))) {
-            if (w->waiting == s->id && s->terminal == 2) w->cancelled = 1;
+            if (w->waiting == s->id && s->terminal == 2 && !s->closing) w->cancelled = 1;
             gs_task_enqueue(w);
         }
     }

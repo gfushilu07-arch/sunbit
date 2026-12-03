@@ -1,0 +1,7 @@
+Completed { 15 }
+producer started
+producer cleanup
+consumer cleanup
+Cancelled { 1 }
+self cleanup
+Cancelled { 1 }

@@ -27,7 +27,11 @@ Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调
 
 导入标准库 `task` 后，顶层 `async fn f(...) -> R` 的调用构造冷任务。可以将它交给 `task::run(f())`，也可以在另一个异步函数里写 `let n = await f();` 或 `return await f();`。具名任务通过 `take` 转移。等待子任务时，检查点返回根执行器；恢复后从同一子帧继续。`task::discard(take op)` 消费尚未进入的冷任务。`task::fail(code)` 退出异步调用链，各层依次清理，调用方收到 `Failed { code }`。普通返回交付 `Completed { value }`，无返回值时 value 为 `task::Unit.Value`。同一线程一次运行一个根。当前工作区使用内嵌子帧，递归 await 会在编译期报错。[嵌套等待](../test/codegen/async_await.goose) · [持有 Reader 的失败路径](../test/codegen/async_reader_failure.goose)
 
-在异步函数内写 `async scope g { … }` 可以建立任务组。`let h = g.spawn(f());` 登记冷任务，`await task::join(take h)` 领取一次结果。正常走到组尾会等待未领取的子任务，提前 return、break 或 continue 会清理离开组的后代。`g.cancel()` 请求整组取消，`task::request_cancel(h)` 只向该子任务及其后代发请求。根收到取消时返回 `Cancelled { reason: 1 }`。可用 `task::run(f(), max_children)` 限制该树的子任务槽数。当前任务失败报告第一份错误码，期限、多个失败的聚合与异步流按完整方案继续开发。[可运行的两个子任务](../test/codegen/async_sibling_join.goose) · [任务组契约](design/sunbit-coroutines.md#c3-任务组与取消)
+在异步函数内写 `async scope g { … }` 可以建立任务组。`let h = g.spawn(f());` 登记冷任务，`await task::join(take h)` 领取一次结果。正常走到组尾会等待未领取的子任务，提前 return、break 或 continue 会清理离开组的后代。`g.cancel()` 请求整组取消，`task::request_cancel(h)` 只向该子任务及其后代发请求。根收到取消时返回 `Cancelled { reason: 1 }`。可用 `task::run(f(), max_children)` 限制该树的子任务槽数。当前任务失败报告第一份错误码，期限与多个失败的聚合按完整方案继续开发。[可运行的两个子任务](../test/codegen/async_sibling_join.goose) · [任务组契约](design/sunbit-coroutines.md#c3-任务组与取消)
+
+顶层异步流声明为 `async coro fn f(...) yields Y -> R`。调用只构造冷生产者。任务组的 `g.stream(f())` 登记该生产者，并与子任务共用 `max_children` 容量。导入 `stream` 后，创建流的任务可以直接 `await stream::next(s)`。每次请求交付一个 `Yield { value: Y }` 或唯一的 `Done { value: R }`。省略完成值时，Done 携带 `task::Unit.Value`。当前 Y 和 R 支持固定大小且不含借用或资源的值。两个请求之间生产者保持暂停，已交付 Done 后再请求会以 `task::CLOSED` 结束当前任务。[逐项读取、提前关闭与重复请求](../test/codegen/async_stream.goose)
+
+`await stream::close(take s)` 等待本流清理完成并归还容量，父任务及同组兄弟可继续运行。组正常退出时也会关闭仍登记的流。生产者失败向所属组传播，父任务取消会关闭仍在等待的生产者。生产者可以持有已登记关闭的 Reader，并在两次 yield 之间等待其他任务。句柄须留在所属任务组。异步文件和网络操作仍按平台 I/O 阶段验收。[真实文件句柄观测](../test/codegen/async_stream_reader.goose) · [大数据项、取消和容量复用](../test/codegen/async_stream_storage.goose)
 
 ## 已知失败与修复顺序
 
