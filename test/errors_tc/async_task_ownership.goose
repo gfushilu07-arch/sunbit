@@ -33,4 +33,10 @@ async fn fail_cleanup() { defer task::fail(1); await task::checkpoint(); }
 // error: the task executor driver is private
 extern fn unlock() = "gs_task_leave";
 
+// error: expected a cold operation produced by async fn
+fn wrong_report() { let out, records = task::run_report(manual()); }
+
+// error: the task executor driver is private
+fn forge_report() { task::observe_error(41); }
+
 fn main() {}

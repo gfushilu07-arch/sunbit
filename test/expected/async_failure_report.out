@@ -1,0 +1,14 @@
+Failed { -1 } / 2
+1 -1 true 35 wait 16 true 16
+2 -1 true 36 wait 16 true 16
+Failed { -1 } / 2
+1 -1 true 35 wait 16 true 16
+2 -1 true 36 wait 16 true 16
+Failed { 41 } / 1
+0 41 true 59 wait 7 true 8
+Failed { -2 } / 1
+0 -2 true 65 wait 0 true 43
+Cancelled { 2 } / 0
+joined 42
+Failed { 41 } / 1
+2 41 true 80 wait 7 true 8

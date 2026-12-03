@@ -9,6 +9,8 @@ struct Group { ticket: u64 }
 struct Stream<Y, R> { ticket: u64 }
 struct Join<R> { ticket: u64 }
 enum Outcome<R> { Completed { value: R }, Failed { code: i64 }, Cancelled { reason: i64 } }
+struct SourceSite { file: u8[], line: i64 }
+struct Failure { sequence: u64, code: i64, created: SourceSite, suspended: SourceSite, failed: SourceSite }
 
 const REQUESTED: i64 = 1;
 const DEADLINE: i64 = 2;
@@ -18,6 +20,13 @@ const STALLED: i64 = -3;
 
 extern fn enter(max_children: u32) -> bool = "gs_task_enter";
 extern fn leave() = "gs_task_leave";
+extern fn report_begin() = "gs_task_report_begin";
+extern fn source_site() = "gs_task_source_site";
+extern fn note_wait() = "gs_task_note_wait";
+extern fn observe_error(code: i64) -> i64 = "gs_task_observe_error";
+extern fn report_next() -> bool = "gs_task_report_next";
+extern fn report_codes(sequence: u64&, code: i64&) = "gs_task_report_codes";
+extern fn report_site(kind: u8, file: u8[>..]&) -> i64 = "gs_task_report_site";
 extern fn next_ready() -> u64 = "gs_task_next";
 extern fn requeue() = "gs_task_requeue";
 extern fn new_group() -> u64 = "gs_task_group_open";
@@ -150,6 +159,7 @@ fn emit_item<Y>(value: Y) -> Wait {
 }
 
 fn schedule(wait: Wait) {
+    note_wait();
     match wait {
         Checkpoint => requeue(),
         Selection registration => select_wait(registration.ticket),
@@ -252,10 +262,39 @@ fn run_virtual<T>(operation: T, max_children: u32 = 4294967295) {
     return drive(take operation, max_children, true);
 }
 
-fn drive<T>(var operation: T, max_children: u32, use_virtual: bool) {
+fn start_root(max_children: u32, use_virtual: bool) {
     if !enter(max_children) { abort("cannot start root executor; task::run cannot nest on the same thread"); }
     if use_virtual { virtual_clock(); }
+}
+
+fn drive<T>(operation: T, max_children: u32, use_virtual: bool) {
+    start_root(max_children, use_virtual);
     defer leave();
+    return drive_entered(take operation);
+}
+
+fn copy_site(kind: u8) -> SourceSite {
+    var file: u8[>..] = [];
+    let line = report_site(kind, file);
+    return SourceSite { file: file, line: line };
+}
+
+fn run_report<T>(operation: T, max_children: u32 = 4294967295, virtual_time: bool = false) {
+    start_root(max_children, virtual_time);
+    defer leave();
+    report_begin();
+    let outcome = drive_entered(take operation);
+    var failures: Failure[>..] = [];
+    while report_next() {
+        var sequence: u64 = 0;
+        var code: i64 = 0;
+        report_codes(sequence, code);
+        failures.push(Failure { sequence: sequence, code: code, created: copy_site(0), suspended: copy_site(1), failed: copy_site(2) });
+    }
+    return outcome, failures;
+}
+
+fn drive_entered<T>(var operation: T) {
     defer dispose(take operation);
     assert(next_ready() != 0 && is_root());
     var event = poll(operation);

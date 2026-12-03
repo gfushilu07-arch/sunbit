@@ -42,7 +42,7 @@ static void branch(uint64_t id, int64_t mode, int64_t sp, const gs_loc *at) {
     uint64_t group = 0;
     if (++entered < tree_depth) {
         group = gs_task_group_open();
-        uint64_t child = gs_task_spawn(group);
+        uint64_t child = gs_task_spawn(group, NULL);
         check(child != 0, "descendant admitted");
         gs_task_bind_callback(child, branch);
     }
@@ -65,7 +65,7 @@ static void stream_slots(void) {
     check(gs_task_enter(1), "stream budget");
     uint64_t root = gs_task_next(), group = gs_task_group_open(), old = 0;
     for (int i = 0; i < 2; ++i) {
-        uint64_t id = gs_task_stream(group);
+        uint64_t id = gs_task_stream(group, NULL);
         check(id && !gs_tasks.head, "registering a stream runs no producer");
         if (old) check((uint32_t)id == (uint32_t)old && !gs_task_request_cancel(old), "old stream ticket retired");
         gs_task_bind_callback(id, stream_tick);
@@ -99,7 +99,7 @@ static void selection_lifetime(void) {
         check(gs_task_enter(1), "selection root");
         gs_task_use_virtual_clock();
         uint64_t root = gs_task_next(), group = gs_task_group_open();
-        uint64_t domain = gs_task_domain(), child = gs_task_spawn(group);
+        uint64_t domain = gs_task_domain(), child = gs_task_spawn(group, NULL);
         gs_task_bind_callback(child, complete);
         check(gs_task_select_begin(2), "two readiness registrations");
         gs_task_select_add(0, GS_READY_TIMER, domain, 0, 40);
@@ -142,7 +142,7 @@ static void channel_requests(void) {
     gs_channel_stage_send(domain, tx, &first, sizeof first);
     gs_channel_park(root);
     check(gs_task_next() == root && gs_channel_delivered(), "buffered first item");
-    uint64_t group = gs_task_group_open(), child = gs_task_spawn(group);
+    uint64_t group = gs_task_group_open(), child = gs_task_spawn(group, NULL);
     gs_channel_stage_send(domain, tx, &second, sizeof second);
     gs_channel_park(root);
     check(gs_task_lookup(root)->transfer.linked && gs_task_next() == child, "full ring parks sender");
@@ -231,7 +231,47 @@ static void channel_requests(void) {
     gs_task_leave();
 }
 
+static void finish_interrupted(uint64_t id, int64_t mode, int64_t sp, const gs_loc *at) {
+    (void)id; (void)sp; (void)at;
+    check(mode == 2, "interrupted job runs cleanup");
+    gs_task_finish(2, 0);
+}
+
+static void check_failure_report(void) {
+    static const gs_loc origin = { "main.goose", 5 }, a = { "a.goose", 8 }, b = { "b.goose", 13 };
+    for (int reverse = 0; reverse < 2; ++reverse) {
+        check(gs_task_enter(3), "start reporting root");
+        gs_task_report_begin(&origin);
+        uint64_t root = gs_task_next(), group = gs_task_group_open();
+        uint64_t first = gs_task_spawn(group, &a), second = gs_task_spawn(group, &b);
+        uint64_t cancelled = gs_task_spawn(group, &origin);
+        gs_task_bind_callback(first, finish_interrupted);
+        gs_task_bind_callback(second, finish_interrupted);
+        gs_task_bind_callback(cancelled, finish_interrupted);
+        /* Two independent completions have arrived before either callback
+           propagates its error or cancels the third job. */
+        gs_task_set_error(gs_task_lookup(reverse ? second : first), reverse ? 22 : 20);
+        gs_task_set_error(gs_task_lookup(reverse ? first : second), reverse ? 20 : 22);
+        gs_task_wait(group);
+        while (gs_task_next() != root) gs_task_drive_current(0, &origin);
+        check(gs_task_failed() && gs_task_error() == 20, "first delivered failure remains primary");
+        gs_task_drain_close(group, 0, &origin);
+        check(!gs_tasks.jobs && !gs_task_lookup(first) && !gs_task_lookup(second), "failed slots retired");
+        for (int i = 0; i < 2; ++i) {
+            uint64_t sequence;
+            int64_t code;
+            check(gs_task_report_next(), "failure survives frame release");
+            gs_task_report_codes(&sequence, &code);
+            check(sequence == (uint64_t)i + 1 && code == (i ? 22 : 20), "report follows creation order");
+            check(gs_tasks.report_cursor->created == (i ? &b : &a), "creation source survives cleanup");
+        }
+        check(!gs_task_report_next(), "neither sibling cancellation nor parent forwarding adds an error");
+        gs_task_leave();
+    }
+}
+
 int main(void) {
+    check_failure_report();
     channel_requests();
     selection_lifetime();
     stream_slots();
@@ -241,7 +281,7 @@ int main(void) {
         uint64_t root = gs_task_next(), group = gs_task_group_open();
         check(root && group, "root and group live");
         for (int i = 0; i < 3; ++i) {
-            uint64_t id = gs_task_spawn(group), result = 0;
+            uint64_t id = gs_task_spawn(group, NULL), result = 0;
             check(id != 0, "capacity available after claim");
             if (previous) {
                 check((uint32_t)id == (uint32_t)previous && id != previous, "new slot generation");
@@ -264,7 +304,7 @@ int main(void) {
     }
     check(gs_task_enter(tree_depth), "tree admitted");
     uint64_t root = gs_task_next(), group = gs_task_group_open();
-    gs_task_bind_callback(gs_task_spawn(group), branch);
+    gs_task_bind_callback(gs_task_spawn(group, NULL), branch);
     gs_task_requeue();
     for (;;) {
         uint64_t id = gs_task_next();

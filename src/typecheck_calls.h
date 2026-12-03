@@ -515,7 +515,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
         denv = ParamDefaultEnv(best);
         AddParamDefaults(c, best, argnodes, argvals, prenode != nullptr, denv);
     }
-    if (ast.IsTaskModule(best.sf->line.fileidx) && (best.sf->name == "run" || best.sf->name == "run_virtual" || best.sf->name == "discard")) {
+    if (TaskRoot(best.sf) || (ast.IsTaskModule(best.sf->line.fileidx) && best.sf->name == "discard")) {
         auto t = best.paramtypes.empty() ? nullptr : best.paramtypes.front();
         if (!t || !IsCoroutineFrame(t) || !t->struc->st->coroframe->sf->isasync)
             Error(c, "expected a cold operation produced by async fn");
@@ -543,7 +543,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
         (best.sf->name == "open_group" || best.sf->name == "close_group" || best.sf->name == "end_group"))
         Error(c, "only an async scope can open or close its task group");
     if (!c->scopeop && !c->taskdriver && !ast.IsTaskModule(c->line.fileidx) && !ast.IsStreamModule(c->line.fileidx) && !ast.IsTimeModule(c->line.fileidx) && !ast.IsChannelModule(c->line.fileidx) && ast.IsTaskModule(best.sf->line.fileidx) &&
-        best.sf->name != "run" && best.sf->name != "run_virtual" && best.sf->name != "discard" && best.sf->name != "checkpoint" &&
+        !TaskRoot(best.sf) && best.sf->name != "discard" && best.sf->name != "checkpoint" &&
         best.sf->name != "fail" && best.sf->name != "join" && best.sf->name != "cancel" &&
         best.sf->name != "request_cancel" && best.sf->name != "finished" && best.sf->name != "select" && !TaskSpawn(best.sf))
         Error(c, "the task executor driver is private");

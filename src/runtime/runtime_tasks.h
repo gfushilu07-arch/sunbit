@@ -29,9 +29,20 @@ typedef struct {
     uint8_t sending, linked, result;
 } gs_channel_request;
 
+/* Only reporting roots keep task creation order. A failed record survives
+   release of its frame and slot, up to the caller's copy of the report. */
+typedef struct gs_task_trace {
+    struct gs_task_trace *prev, *next;
+    const gs_loc *created, *suspended, *site;
+    uint64_t sequence;
+    int64_t code;
+    uint8_t recorded;
+} gs_task_trace;
+
 typedef struct {
     gs_task_selection selection;
     gs_channel_request transfer;
+    gs_task_trace *trace;
     uint64_t id, parent, owner, scope, waiting;
     uint32_t next, timer_prev, timer_next;
     int64_t due;
@@ -49,6 +60,8 @@ typedef struct {
 
 typedef struct {
     gs_task_slot *slots;
+    gs_task_trace root_trace, *last_trace, *report_cursor;
+    uint64_t last_sequence;
     uint32_t used, capacity, free_head, head, tail, jobs, job_limit;
     uint64_t root, current, domain;
     uint32_t first_timer, last_timer, channel_observers;
@@ -69,6 +82,71 @@ static gs_task_slot *gs_task_lookup(uint64_t id) {
     if (!index || index > gs_tasks.used) return NULL;
     gs_task_slot *s = &gs_tasks.slots[index - 1];
     return s->id == id ? s : NULL;
+}
+
+GS_API void gs_task_report_begin(const gs_loc *at) {
+    gs_task_slot *root = gs_task_lookup(gs_tasks.root);
+    if (!root || gs_tasks.last_trace) abort();
+    root->trace = gs_tasks.last_trace = &gs_tasks.root_trace;
+    root->trace->created = root->trace->site = at;
+}
+
+GS_API void gs_task_source_site(const gs_loc *at) {
+    if (!gs_tasks.last_trace) return;
+    gs_task_trace *trace = gs_task_lookup(gs_tasks.current)->trace;
+    if (!trace->recorded) trace->site = at;
+}
+
+GS_API void gs_task_note_wait(void) {
+    if (gs_tasks.last_trace) {
+        gs_task_trace *trace = gs_task_lookup(gs_tasks.current)->trace;
+        trace->suspended = trace->site;
+    }
+}
+
+static void gs_task_record_error(gs_task_slot *s, int64_t code, const gs_loc *at) {
+    if (s->trace && !s->trace->recorded) {
+        s->trace->recorded = 1;
+        s->trace->code = code;
+        if (at) s->trace->site = at;
+    }
+}
+
+static void gs_task_set_error(gs_task_slot *s, int64_t code) {
+    if (!s->failed) {
+        gs_task_record_error(s, code, NULL);
+        s->failed = 1;
+        s->error = code;
+    }
+}
+
+GS_API int64_t gs_task_observe_error(int64_t code, const gs_loc *at) {
+    if (gs_tasks.last_trace) {
+        gs_task_slot *s = gs_task_lookup(gs_tasks.current);
+        if (!s->failed) gs_task_record_error(s, code, at);
+    }
+    return code;
+}
+
+GS_API uint8_t gs_task_report_next(void) {
+    gs_task_trace *t = gs_tasks.report_cursor ? gs_tasks.report_cursor->next : &gs_tasks.root_trace;
+    while (t && !t->recorded) t = t->next;
+    gs_tasks.report_cursor = t;
+    return t != NULL;
+}
+
+GS_API void gs_task_report_codes(gs_u64 *sequence, gs_i64 *code) {
+    gs_task_trace *t = gs_tasks.report_cursor;
+    *sequence = t->sequence;
+    *code = t->code;
+}
+
+GS_API int64_t gs_task_report_site(uint8_t kind, gs_rref file) {
+    gs_task_trace *t = gs_tasks.report_cursor;
+    const gs_loc *at = kind == 0 ? t->created : kind == 1 ? t->suspended : t->site;
+    if (!at) return 0;
+    gs_bld_append(file, at->file, (int64_t)strlen(at->file));
+    return at->line;
 }
 
 static gs_task_slot *gs_task_allocate(uint8_t kind) {
@@ -154,6 +232,14 @@ static void gs_task_clear_choices(gs_task_slot *s) {
 }
 
 static void gs_task_release(gs_task_slot *s) {
+    gs_task_trace *trace = s->trace;
+    if (trace && !trace->recorded) {
+        trace->prev->next = trace->next;
+        if (trace->next) trace->next->prev = trace->prev;
+        else gs_tasks.last_trace = trace->prev;
+        free(trace);
+    }
+    s->trace = NULL;
     if (s->transfer.endpoint) gs_channel_drop_request(s);
     gs_task_clear_choices(s);
     gs_task_disarm(s);
@@ -202,6 +288,11 @@ GS_API uint8_t gs_task_enter(uint32_t job_limit) {
 }
 
 GS_API void gs_task_leave(void) {
+    for (gs_task_trace *t = gs_tasks.root_trace.next; t;) {
+        gs_task_trace *next = t->next;
+        free(t);
+        t = next;
+    }
     for (uint32_t i = 0; i < gs_tasks.used; ++i) {
         free(gs_tasks.slots[i].box);
         free(gs_tasks.slots[i].item);
@@ -232,7 +323,7 @@ GS_API uint64_t gs_task_next(void) {
            through its normal failure path so suspended frames get cleaned. */
         gs_task_slot *root = gs_task_lookup(gs_tasks.root);
         if (!root || root->state != GS_TASK_WAITING) return 0;
-        if (!root->failed) { root->failed = 1; root->error = GS_TASK_STALLED; }
+        gs_task_set_error(root, GS_TASK_STALLED);
         gs_task_enqueue(root);
     }
     gs_task_slot *s = &gs_tasks.slots[gs_tasks.head - 1];
@@ -370,7 +461,7 @@ static void gs_task_probe_choices(gs_task_slot *s, int64_t now) {
             ready = c->kind == GS_READY_FINISHED && group && group->owner == s->id ? job->state == GS_TASK_ENDED : -1;
         }
         if (ready < 0) {
-            if (!s->failed) { s->failed = 1; s->error = GS_TASK_CLOSED; }
+            gs_task_set_error(s, GS_TASK_CLOSED);
             gs_task_enqueue(s);
             return;
         }
@@ -442,18 +533,25 @@ GS_API uint8_t gs_task_failed(void) {
 GS_API int64_t gs_task_error(void) { return gs_task_lookup(gs_tasks.current)->error; }
 GS_API uint8_t gs_task_is_root(void) { return gs_tasks.current == gs_tasks.root; }
 
-static uint64_t gs_task_admit(uint64_t group, uint8_t stream) {
+static uint64_t gs_task_admit(uint64_t group, uint8_t stream, const gs_loc *at) {
     gs_task_slot *owner = gs_task_lookup(gs_tasks.current);
     gs_task_slot *g = gs_task_lookup(group);
     if (!owner) abort();
     int closed = owner->dropping || !g || g->kind != GS_TASK_GROUP || g->owner != owner->id;
-    gs_task_slot *s = !closed && gs_tasks.jobs < gs_tasks.job_limit ? gs_task_allocate(GS_TASK_JOB) : NULL;
+    int capacity = !closed && gs_tasks.jobs < gs_tasks.job_limit;
+    gs_task_trace *trace = capacity && gs_tasks.last_trace ? (gs_task_trace *)calloc(1, sizeof *trace) : NULL;
+    gs_task_slot *s = capacity && (!gs_tasks.last_trace || trace) ? gs_task_allocate(GS_TASK_JOB) : NULL;
     if (!s) {
-        if (!owner->failed) {
-            owner->failed = 1;
-            owner->error = closed ? GS_TASK_CLOSED : GS_TASK_CAPACITY;
-        }
+        free(trace);
+        gs_task_set_error(owner, closed ? GS_TASK_CLOSED : GS_TASK_CAPACITY);
         return 0;
+    }
+    if (trace) {
+        trace->sequence = ++gs_tasks.last_sequence;
+        trace->created = trace->site = at;
+        trace->prev = gs_tasks.last_trace;
+        trace->prev->next = trace;
+        s->trace = gs_tasks.last_trace = trace;
     }
     ++gs_tasks.jobs;
     s->scope = s->parent = group;
@@ -465,8 +563,8 @@ static uint64_t gs_task_admit(uint64_t group, uint8_t stream) {
     return s->id;
 }
 
-GS_API uint64_t gs_task_spawn(uint64_t group) { return gs_task_admit(group, 0); }
-GS_API uint64_t gs_task_stream(uint64_t group) { return gs_task_admit(group, 1); }
+GS_API uint64_t gs_task_spawn(uint64_t group, const gs_loc *at) { return gs_task_admit(group, 0, at); }
+GS_API uint64_t gs_task_stream(uint64_t group, const gs_loc *at) { return gs_task_admit(group, 1, at); }
 GS_API uint64_t gs_task_current(void) { return gs_tasks.current; }
 
 GS_API void gs_task_save_item(uint64_t id, const void *p, size_t size) {
@@ -555,7 +653,7 @@ GS_API void gs_task_wait(uint64_t target) {
     if (!s) abort();
     gs_task_slot *group = t && t->kind == GS_TASK_JOB ? gs_task_lookup(t->parent) : t;
     if (!group || group->kind != GS_TASK_GROUP || group->owner != s->id) {
-        if (!s->failed) { s->failed = 1; s->error = GS_TASK_CLOSED; }
+        gs_task_set_error(s, GS_TASK_CLOSED);
         gs_task_requeue();
         return;
     }
@@ -584,7 +682,7 @@ GS_API void gs_task_stream_wait(uint64_t id, uint8_t close) {
     gs_task_slot *group = s && s->stream ? gs_task_lookup(s->parent) : NULL;
     if (!group || group->owner != gs_tasks.current || (!close && (s->closing || s->consumed))) {
         gs_task_slot *owner = gs_task_lookup(gs_tasks.current);
-        if (!owner->failed) { owner->failed = 1; owner->error = GS_TASK_CLOSED; }
+        gs_task_set_error(owner, GS_TASK_CLOSED);
         gs_task_requeue();
         return;
     }
@@ -609,6 +707,7 @@ GS_API void gs_task_finish(int64_t status, int64_t code) {
     s->terminal = s->failed || status == 1 ? 1 : s->cancelled ? 2 : (uint8_t)status;
     --g->children;
     if (status == 1 || s->failed) {
+        if (!s->failed) gs_task_record_error(s, code, NULL);
         gs_task_slot *owner = gs_task_lookup(g->owner);
         if (!owner->failed) { owner->failed = 1; owner->error = s->failed ? s->error : code; }
         gs_task_cancel_descendants(g->id, GS_CANCEL_REQUESTED);

@@ -254,9 +254,18 @@ struct CoroutineLowering {
         return k;
     }
 
+    void MarkTaskSite(Block *b, Line l) {
+        // Adapters in the standard library preserve the user's await site.
+        if (!source->sf->isasync || l.fileidx < 0 || ast.StdlibFile(l.fileidx)) return;
+        auto c = ast.New<Call>(l, Id(l, "task::source_site"));
+        c->scopeop = true;
+        b->stmts.push_back(c);
+    }
+
     int Deliver(Line l, int tag, Node *value, int continuation) {
         int k = State(l);
         auto b = states[k];
+        if (tag == 0 && continuation != CoroutineDone) MarkTaskSite(b, l);
         // User code evaluating the result may call back into this driver.
         // Publish the suspended/done state only when the result exists.
         auto result = ast.New<VarDecl>(l, false);
@@ -324,6 +333,7 @@ struct CoroutineLowering {
         if (target) done->stmts.push_back(Write(l, target, ast.New<Dot>(l, Id(l, "#completed"), "value")));
         done->stmts.push_back(drive(child.close, true));
         done->stmts.push_back(Transition(l, next));
+        MarkTaskSite(states[poll], l);
         states[poll]->stmts.push_back(StopAtWait(l, poll));
         states[poll]->stmts.push_back(match);
         continuations.insert(poll);
@@ -507,8 +517,12 @@ struct CoroutineLowering {
     }
     int Lower(Node *n, int next, int onbreak, int oncontinue) {
         auto l = n->line;
-        if (auto c = Is<Call>(n); c && c->spec && tc.TaskFailure(c->spec->sf))
-            return FailTask(l, Copy(c->args.front()));
+        if (auto c = Is<Call>(n); c && c->spec && tc.TaskFailure(c->spec->sf)) {
+            auto observed = ast.New<Call>(l, Id(l, "task::observe_error"));
+            observed->scopeop = true;
+            observed->args.push_back(Copy(c->args.front()));
+            return FailTask(l, observed);
+        }
         if (IsSynchRegion(n)) {
             int k = State(l);
             states[k]->stmts.push_back(Copy(n));
@@ -564,6 +578,8 @@ struct CoroutineLowering {
         int k = State(l);
         auto b = states[k];
         Node *target = nullptr, *rhs = nullptr;
+        bool admission = ContainsTransfer(n, true);
+        if (admission) MarkTaskSite(b, l);
         if (vd && vd->defs.size() > 1) {
             // Receive all results of one call before moving them to their
             // frame slots. The ordinary declaration preserves its return ABI.
@@ -593,7 +609,7 @@ struct CoroutineLowering {
         if (AwaitsChild(y)) return AwaitChild(y, target, next);
         if (y && !input) tc.Error(y, "a yield used as a value requires a receives type");
         if (rhs) b->stmts.push_back(Write(l, target, y ? Id(l, "#input") : Copy(rhs)));
-        if (!y && ContainsTransfer(n, true)) {
+        if (!y && admission) {
             // A rejected spawn has already disposed its cold arguments.
             // Leave before executing the next statement or using its ticket.
             auto failed = ast.New<Call>(l, Id(l, "task::failure_pending"));

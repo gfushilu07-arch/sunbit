@@ -2529,6 +2529,10 @@ struct TypeCheck {
         return FileFunction(sf, "close") || ChannelFunction(sf, "close") || (sf && ast.IsTaskModule(sf->line.fileidx) && sf->name == "discard") ||
                (sf && sf->corodriver && (sf->name == "close" || sf->name == "dispose"));
     }
+    bool TaskRoot(SFunction *sf) const {
+        return sf && ast.IsTaskModule(sf->line.fileidx) &&
+               (sf->name == "run" || sf->name == "run_virtual" || sf->name == "run_report");
+    }
     bool TaskFailure(SFunction *sf) const {
         return sf && ast.IsTaskModule(sf->line.fileidx) && sf->name == "fail";
     }

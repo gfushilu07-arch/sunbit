@@ -41,6 +41,8 @@ Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调
 
 若根任务已挂起、所有任务都在等待，且执行器没有可交付的事件或定时器，根结果为 `Failed { code: task::STALLED }`（−3）。任务组先清理子任务和已登记的资源。尚有期限时照常等待期限，返回相应的取消原因。[互等、清理顺序与期限用例](../test/codegen/async_channel_stalled.goose)
 
+`let outcome, failures = task::run_report(op());` 返回 `Outcome<R>` 和 `task::Failure[>..]`。两个可选参数分别为子任务数量上限和是否使用虚拟时钟。每条记录含 `sequence`、`code` 及三个源码位置 `created`、`suspended`、`failed`，位置各含文件名和行号。根任务序号为 0，尚无等待的位置为空文件名和第 0 行。同一失败沿 await 链或父组传播只记一次，同轮已提交的独立失败按任务创建顺序排列。组清理结束后可在调用方遍历记录。[标准库](../stdlib/task.goose) · [完整示例](../test/codegen/async_failure_report.goose)
+
 ## 已知失败与修复顺序
 
 按固定提交的夹具首行计数，共 **19** 个：11 个应拒绝却被接受，5 个合法程序在类型检查阶段遭拒，2 个合法程序在 C 生成阶段报错，1 个程序在特定优化级别产生错误输出。同一夹具可以在多个后端或优化级别各记录一次 XFAIL。表中条款是正确行为的依据，分级是 Sunbit 对候选包的处置建议。[上游测试判定规则](testing.md#known-fixture-failures)

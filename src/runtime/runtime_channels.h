@@ -33,7 +33,7 @@ static uint64_t gs_channel_add_endpoint(uint64_t channel, uint8_t kind) {
 
 static uint64_t gs_channel_fail(int64_t code) {
     gs_task_slot *s = gs_task_lookup(gs_tasks.current);
-    if (s && !s->failed) { s->failed = 1; s->error = code; }
+    if (s) gs_task_set_error(s, code);
     return 0;
 }
 

@@ -993,7 +993,10 @@ struct Parser {
                 sf->takesloc = sf->cname == "gs_slice_pool_place" ||
                                sf->cname == "gs_slice_pool_free" ||
                                sf->cname == "gs_slice_pool_regrow" ||
-                               sf->cname == "gs_slice_pool_trim";
+                               sf->cname == "gs_slice_pool_trim" ||
+                               sf->cname == "gs_task_spawn" || sf->cname == "gs_task_stream" ||
+                               sf->cname == "gs_task_report_begin" || sf->cname == "gs_task_source_site" ||
+                               sf->cname == "gs_task_observe_error";
                 Expect(T_SEMI, "extern declaration");
             } else if (lex.tok == T_ASSIGN) {
                 Error("only an extern fn takes a symbol after its signature: = \"symbol\" (§7.10)");
