@@ -267,7 +267,10 @@ struct TypeCheck {
         bool operator==(const FlowEntry &) const = default;
     };
     struct FlowState {
-        small_vector<FlowEntry, 16> locals;
+        // Several snapshots stay live while specializing a callee. Four entries
+        // keep small scopes inline without reserving sixteen ownership records
+        // per snapshot on every level of the native compiler stack.
+        small_vector<FlowEntry, 4> locals;
         // The narrowed globals only, in ast.globals order: the others are
         // not narrowed.
         vector<pair<VarDef *, TypeExpr *>> globals;
@@ -2349,6 +2352,7 @@ struct TypeCheck {
     Val ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *env, string_view name, Val *preval,
                     Node *&prenode, const FlowState &entry, bool *nomatch = nullptr,
                     TypeExpr *expected = nullptr);
+    void CheckCallProtocol(Call *c, const MatchInfo &best);
     void MatchCandidates(Call *c, vector<SFunction *> &cands, FnSpec *env, vector<Val> &argvals,
                          vector<MatchInfo> &tied, vector<MatchInfo> &converting, string *failures,
                          string_view name);

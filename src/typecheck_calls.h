@@ -403,6 +403,58 @@ inline void TypeCheck::AddParamDefaults(Call *c, MatchInfo &best, vector<Node *>
     }
 }
 
+// The protocol diagnostics are finished before specialization recurses into
+// the callee, so their temporaries stay off the ordinary call chain.
+inline void TypeCheck::CheckCallProtocol(Call *c, const MatchInfo &best) {
+    if (TaskRoot(best.sf) || (ast.IsTaskModule(best.sf->line.fileidx) && best.sf->name == "discard")) {
+        auto t = best.paramtypes.empty() ? nullptr : best.paramtypes.front();
+        if (!t || !IsCoroutineFrame(t) || !t->struc->st->coroframe->sf->isasync)
+            Error(c, "expected a cold operation produced by async fn");
+        if (best.sf->name != "discard" && t->struc->st->coroframe->sf->streamitem)
+            Error(c, "register an async producer with g.stream before reading it");
+    }
+    if (NetFunction(best.sf) && !ast.IsNetModule(c->line.fileidx) && !c->scopeop) {
+        static const set<string_view> api = { "listen", "accept", "connect", "local_addr", "close", "read_some",
+                                              "write_some", "shutdown_write", "ipv4", "ipv6", "loopback" };
+        if (!api.count(best.sf->name)) Error(c, "the network driver is private");
+    }
+    if (IOFunction(best.sf) && !ast.IsIOModule(c->line.fileidx) && best.sf->name != "read_at" && best.sf->name != "open_reader")
+        Error(c, "the asynchronous I/O driver is private");
+    if (ChannelFunction(best.sf) && !c->scopeop && !ast.IsChannelModule(c->line.fileidx) &&
+        best.sf->name != "bounded" && best.sf->name != "clone" && best.sf->name != "close" &&
+        best.sf->name != "send" && best.sf->name != "recv" && best.sf->name != "readable")
+        Error(c, "the channel driver is private");
+    if (ChannelFunction(best.sf) && TaskAdmission(best.sf) && InDeferBody())
+        Error(c, "a deferred cleanup cannot open or clone channel endpoints");
+    if (ChannelFunction(best.sf, "bounded")) {
+        auto t = best.bindings.front().second;
+        if (!IsFileReader(t) && (ClassOf(t) != SC_FIXED || !IsFlat(t) || IsResource(t) || HoldsRelRef(t) || HoldsIndexT(t) || ZeroSizeKind(t)))
+            Error(c, "a channel message must be a nonempty fixed value without owners, indices or references, or an owned file::Reader");
+    }
+    if (ast.IsTaskModule(best.sf->line.fileidx) && best.sf->name == "select") {
+        auto t = best.paramtypes.front();
+        if (IsArrayKind(t, A_FIXED)) t = t->arr->sub;
+        if (!IsTaskReady(t))
+            Error(c, "task::select requires readiness tickets or a fixed array of tickets");
+    }
+    if (!c->scopeop && !ast.IsTaskModule(c->line.fileidx) && ast.IsTaskModule(best.sf->line.fileidx) &&
+        (best.sf->name == "open_group" || best.sf->name == "close_group" || best.sf->name == "end_group"))
+        Error(c, "only an async scope can open or close its task group");
+    if (!c->scopeop && !c->taskdriver && !ast.IsTaskModule(c->line.fileidx) && !ast.IsStreamModule(c->line.fileidx) && !ast.IsTimeModule(c->line.fileidx) && !ast.IsIOModule(c->line.fileidx) && !ast.IsNetModule(c->line.fileidx) && !ast.IsChannelModule(c->line.fileidx) && ast.IsTaskModule(best.sf->line.fileidx) &&
+        !TaskRoot(best.sf) && best.sf->name != "discard" && best.sf->name != "checkpoint" &&
+        best.sf->name != "fail" && best.sf->name != "join" && best.sf->name != "cancel" &&
+        best.sf->name != "request_cancel" && best.sf->name != "finished" && best.sf->name != "select" && !TaskSpawn(best.sf))
+        Error(c, "the task executor driver is private");
+    if (!c->scopeop && !c->taskdriver && !ast.IsTaskModule(c->line.fileidx) && !ast.IsTimeModule(c->line.fileidx) && !ast.IsIOModule(c->line.fileidx) && !ast.IsNetModule(c->line.fileidx) && !ast.IsChannelModule(c->line.fileidx) &&
+        ((best.sf->corodriver && best.sf->corodriver->sf->isasync) ||
+         (best.sf->isextern && ast.IsTaskModule(best.sf->line.fileidx))))
+        Error(c, "the task executor driver is private");
+    if (FileFunction(best.sf, "finish_open") && !c->scopeop)
+        Error(c, "the asynchronous I/O driver is private");
+    if (best.sf->isextern && FileFunction(best.sf) && !ast.IsFileModule(c->line.fileidx))
+        Error(c, "the native file resource bridge is private");
+}
+
 // Phase 1 checks arguments bottom-up for resolution; phase 2 re-checks
 // each against its concrete parameter type (adapting literals etc.).
 inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *env,
@@ -519,53 +571,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
         denv = ParamDefaultEnv(best);
         AddParamDefaults(c, best, argnodes, argvals, prenode != nullptr, denv);
     }
-    if (TaskRoot(best.sf) || (ast.IsTaskModule(best.sf->line.fileidx) && best.sf->name == "discard")) {
-        auto t = best.paramtypes.empty() ? nullptr : best.paramtypes.front();
-        if (!t || !IsCoroutineFrame(t) || !t->struc->st->coroframe->sf->isasync)
-            Error(c, "expected a cold operation produced by async fn");
-        if (best.sf->name != "discard" && t->struc->st->coroframe->sf->streamitem)
-            Error(c, "register an async producer with g.stream before reading it");
-    }
-    if (NetFunction(best.sf) && !ast.IsNetModule(c->line.fileidx) && !c->scopeop) {
-        static const set<string_view> api = { "listen", "accept", "connect", "local_addr", "close", "read_some",
-                                              "write_some", "shutdown_write", "ipv4", "ipv6", "loopback" };
-        if (!api.count(best.sf->name)) Error(c, "the network driver is private");
-    }
-    if (IOFunction(best.sf) && !ast.IsIOModule(c->line.fileidx) && best.sf->name != "read_at" && best.sf->name != "open_reader")
-        Error(c, "the asynchronous I/O driver is private");
-    if (ChannelFunction(best.sf) && !c->scopeop && !ast.IsChannelModule(c->line.fileidx) &&
-        best.sf->name != "bounded" && best.sf->name != "clone" && best.sf->name != "close" &&
-        best.sf->name != "send" && best.sf->name != "recv" && best.sf->name != "readable")
-        Error(c, "the channel driver is private");
-    if (ChannelFunction(best.sf) && TaskAdmission(best.sf) && InDeferBody())
-        Error(c, "a deferred cleanup cannot open or clone channel endpoints");
-    if (ChannelFunction(best.sf, "bounded")) {
-        auto t = best.bindings.front().second;
-        if (!IsFileReader(t) && (ClassOf(t) != SC_FIXED || !IsFlat(t) || IsResource(t) || HoldsRelRef(t) || HoldsIndexT(t) || ZeroSizeKind(t)))
-            Error(c, "a channel message must be a nonempty fixed value without owners, indices or references, or an owned file::Reader");
-    }
-    if (ast.IsTaskModule(best.sf->line.fileidx) && best.sf->name == "select") {
-        auto t = best.paramtypes.front();
-        if (IsArrayKind(t, A_FIXED)) t = t->arr->sub;
-        if (!IsTaskReady(t))
-            Error(c, "task::select requires readiness tickets or a fixed array of tickets");
-    }
-    if (!c->scopeop && !ast.IsTaskModule(c->line.fileidx) && ast.IsTaskModule(best.sf->line.fileidx) &&
-        (best.sf->name == "open_group" || best.sf->name == "close_group" || best.sf->name == "end_group"))
-        Error(c, "only an async scope can open or close its task group");
-    if (!c->scopeop && !c->taskdriver && !ast.IsTaskModule(c->line.fileidx) && !ast.IsStreamModule(c->line.fileidx) && !ast.IsTimeModule(c->line.fileidx) && !ast.IsIOModule(c->line.fileidx) && !ast.IsNetModule(c->line.fileidx) && !ast.IsChannelModule(c->line.fileidx) && ast.IsTaskModule(best.sf->line.fileidx) &&
-        !TaskRoot(best.sf) && best.sf->name != "discard" && best.sf->name != "checkpoint" &&
-        best.sf->name != "fail" && best.sf->name != "join" && best.sf->name != "cancel" &&
-        best.sf->name != "request_cancel" && best.sf->name != "finished" && best.sf->name != "select" && !TaskSpawn(best.sf))
-        Error(c, "the task executor driver is private");
-    if (!c->scopeop && !c->taskdriver && !ast.IsTaskModule(c->line.fileidx) && !ast.IsTimeModule(c->line.fileidx) && !ast.IsIOModule(c->line.fileidx) && !ast.IsNetModule(c->line.fileidx) && !ast.IsChannelModule(c->line.fileidx) &&
-        ((best.sf->corodriver && best.sf->corodriver->sf->isasync) ||
-         (best.sf->isextern && ast.IsTaskModule(best.sf->line.fileidx))))
-        Error(c, "the task executor driver is private");
-    if (FileFunction(best.sf, "finish_open") && !c->scopeop)
-        Error(c, "the asynchronous I/O driver is private");
-    if (best.sf->isextern && FileFunction(best.sf) && !ast.IsFileModule(c->line.fileidx))
-        Error(c, "the native file resource bridge is private");
+    CheckCallProtocol(c, best);
     RecheckArgs(c, cands, best, denv, argnodes, argvals, entry);
     LoadSliceArgs(argvals, best.paramtypes);
     RefSliceArgs(argvals, best.paramtypes, c->line);
