@@ -98,7 +98,7 @@ inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
             Error(st->line, "root structs have no packed byte layout; padding belongs inside a component");
         if (st->fields[i].ispad) continue;
         auto ft = inst->ftypes[i];
-        ValidateType(ft, st->line, st->coroframe && IsResource(ft) ? VT_LOCAL : VT_FIELD);
+        ValidateType(ft, st->line, st->coroframe && (IsResource(ft) || IsGroup(ft)) ? VT_LOCAL : VT_FIELD);
         if (auto zs = ZeroSizeKind(ft))
             Error(st->line, cat("field ", st->fields[i].name, " of struct ", st->name,
                                 " cannot be ", zs, ": ", TypeStr(ft), " (§3.4)"));
@@ -628,8 +628,11 @@ inline void TypeCheck::RequireComplete(TypeExpr *t, Line l) {
 inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
     if (IsOpenResult(t) && t->enu->varmode)
         Error(l, "the file open result is a fixed ownership value");
+    if (IsGroup(t) && pos != VT_LOCAL && !ast.IsTaskModule(l.fileidx))
+        Error(l, "a task group must remain in its enclosing async scope");
     if (IsResource(t) && (pos == VT_FIELD || pos == VT_ELEM || pos == VT_GLOBAL ||
-        (pos == VT_POINTEE && !IsOwnedFrame(t) && !ast.IsFileModule(l.fileidx))))
+        (pos == VT_POINTEE && !IsOwnedFrame(t) && !ast.IsFileModule(l.fileidx) &&
+         !(IsJoin(t) && ast.IsTaskModule(l.fileidx)))))
         Error(l, "a resource cannot be stored in this location or borrowed by ordinary reference");
     switch (t->kind) {
         case TY_GENERIC:
@@ -947,6 +950,8 @@ inline void TypeCheck::NoRelRefCopy(Node *n, TypeExpr *t, size_t result, const V
     if (IsCoroutineFrame(t)) {
         if (IsOwnedFrame(t) && (Is<Take>(n) || BuiltWhereReceived(n, result, RRU_COPY))) return;
         auto call = Is<Call>(n);
+        if (call && call->spec && ast.IsTaskModule(call->spec->sf->line.fileidx) &&
+            call->spec->sf->cname == "gs_task_box_take") return;
         if (!Is<StructLit>(n) && !(call && call->spec && call->spec->sf->corosource))
             Error(n, "a coroutine frame cannot be copied; resume the original frame");
         return;

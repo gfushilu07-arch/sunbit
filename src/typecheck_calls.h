@@ -108,7 +108,7 @@ inline Val TypeCheck::CheckNamedCall(Call *c, Ident *id, TypeExpr *expected) {
     if (cands.empty()) {
         DefaultScopeName(id->name, c, false);
         cands = ast.LookupFunctions(id->name, id->ns);
-        if (ast.IsTaskModule(c->line.fileidx)) {
+        if (ast.IsTaskModule(c->line.fileidx) || c->scopeop) {
             // The executor dispatches its own protocol. An application may
             // extend the namespace without replacing an internal overload.
             erase_if(cands, [&](SFunction *sf) {
@@ -495,11 +495,19 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
         AddParamDefaults(c, best, argnodes, argvals, prenode != nullptr, denv);
     }
     if (ast.IsTaskModule(best.sf->line.fileidx) && (best.sf->name == "run" || best.sf->name == "discard")) {
-        auto t = best.paramtypes.size() == 1 ? best.paramtypes.front() : nullptr;
+        auto t = best.paramtypes.empty() ? nullptr : best.paramtypes.front();
         if (!t || !IsCoroutineFrame(t) || !t->struc->st->coroframe->sf->isasync)
             Error(c, "expected a cold operation produced by async fn");
     }
-    if (!c->taskdriver && !ast.IsTaskModule(c->line.fileidx) &&
+    if (!c->scopeop && ast.IsTaskModule(best.sf->line.fileidx) &&
+        (best.sf->name == "open_group" || best.sf->name == "close_group" || best.sf->name == "end_group"))
+        Error(c, "only an async scope can open or close its task group");
+    if (!c->scopeop && !c->taskdriver && !ast.IsTaskModule(c->line.fileidx) && ast.IsTaskModule(best.sf->line.fileidx) &&
+        best.sf->name != "run" && best.sf->name != "discard" && best.sf->name != "checkpoint" &&
+        best.sf->name != "fail" && best.sf->name != "join" && best.sf->name != "cancel" &&
+        best.sf->name != "request_cancel" && best.sf->name != "spawn")
+        Error(c, "the task executor driver is private");
+    if (!c->scopeop && !c->taskdriver && !ast.IsTaskModule(c->line.fileidx) &&
         ((best.sf->corodriver && best.sf->corodriver->sf->isasync) ||
          (best.sf->isextern && ast.IsTaskModule(best.sf->line.fileidx))))
         Error(c, "the task executor driver is private");
@@ -891,6 +899,21 @@ inline bool TypeCheck::TryMatch(SFunction *sf, Call *c, vector<Val> &argvals, Ma
         return true;
     }();
     if (!paramsok) return false;
+    if (sf->name == "spawn" && ast.IsTaskModule(sf->line.fileidx)) {
+        auto t = K == 2 ? argvals[1].type : nullptr;
+        if (!t || !IsCoroutineFrame(t) || !t->struc->st->coroframe->sf->isasync || sf->generics.size() != 2) {
+            why = "spawn requires a cold async operation";
+            return false;
+        }
+        auto child = t->struc->st->coroframe;
+        FinishCoroutine(child);
+        auto unit = ast.LookupEnum("task::Unit", {});
+        if (!unit) Error(c, "spawn requires the standard task::Unit type");
+        auto result = child->rets.empty() ? ast.EnumOf(unit, {}, false, c->line) : child->rets.front();
+        if (c->tyargs.size() == 2) {
+            if (!TypeEq(mi.bindings[1].second, result)) { why = "spawn result differs from the task result"; return false; }
+        } else mi.bindings.push_back({sf->generics[1].name, result});
+    }
     // Leftover generics bind function values, in order (§7.6).
     vector<string_view> unbound;
     for (auto &g : sf->generics) {
@@ -2781,7 +2804,9 @@ inline bool IsCKeyword(string_view n) {
 // shapes, at most one fixed-size return, and no body to check.
 inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
     auto sf = spec->sf;
-    if (!sf->generics.empty())
+    bool box = ast.IsTaskModule(sf->line.fileidx) &&
+               (sf->cname == "gs_task_box_save" || sf->cname == "gs_task_box_take");
+    if (!box && !sf->generics.empty())
         Error(sf->line, cat("extern fn ", sf->name, " cannot be generic"));
     // The symbol is written into the C as a name, the prototype's or the
     // pointer's a dynamic extern is called through, so it is a C
@@ -2807,7 +2832,7 @@ inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
         auto pt = spec->argtypes[i];
         ValidateType(pt, sf->line, VT_PARAM);
         string why;
-        if (!ExternParamOk(pt, why) || !DylibValueOk(sf, pt, why))
+        if (!box && (!ExternParamOk(pt, why) || !DylibValueOk(sf, pt, why)))
             Error(sf->line, cat("extern fn ", sf->name, ": parameter ", p.name, " of type ",
                                 TypeStr(pt), " cannot cross to C: ", why));
         auto vd = ast.NewVarDef();
@@ -2822,13 +2847,20 @@ inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
         Error(sf->line, cat("extern fn ", sf->name, " returns at most one value"));
     spec->rets.clear();
     for (auto rt : sf->rets) {
-        auto t = Subst(rt);
+        auto t = box ? SubstOwn(rt, spec->bindings) : Subst(rt);
         ValidateType(t, sf->line, VT_LOCAL);
         string why;
-        if (!ExternValueOk(t, why) || !DylibValueOk(sf, t, why))
+        if (!box && (!ExternValueOk(t, why) || !DylibValueOk(sf, t, why)))
             Error(sf->line, cat("extern fn ", sf->name, " cannot return ", TypeStr(t), ": ",
                                 why));
         spec->rets.push_back(t);
+    }
+    if (box) {
+        bool save = sf->cname == "gs_task_box_save";
+        if (spec->argtypes.size() != size_t(save ? 2 : 1) || spec->rets.size() != size_t(save ? 0 : 1) ||
+            !TypeEq(spec->argtypes[0], ast.inttypes[IS_U64]) || spec->bindings.size() != 1 ||
+            !TypeEq(save ? spec->argtypes[1] : spec->rets[0], spec->bindings[0].second))
+            Error(sf->line, "the task storage bridge requires a u64 ticket and one specialized value");
     }
     spec->retsknown = true;
     spec->inprogress = false;

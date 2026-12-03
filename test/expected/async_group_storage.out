@@ -1,0 +1,12 @@
+drop 1
+drop 20
+branch 20
+Completed { 42 }
+drop 20
+branch 20
+drop 1
+Completed { 9 }
+drop 0
+drop 1
+drop 2
+Completed { 6 }

@@ -533,7 +533,7 @@ struct Optimizer {
             RunChildren(n, [&](Node *ch) { rec(ch, d + Around(n, ch)); });
         };
         rec(sp->body, 0);
-        info.noinline = noin || multiret;
+        info.noinline = noin || multiret || (ast.IsTaskModule(sp->sf->line.fileidx) && sp->sf->name == "service");
         info.c_inlinable = multiret && !noin;
     }
 

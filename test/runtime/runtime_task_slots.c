@@ -1,0 +1,97 @@
+/* A stale scheduler ticket and a live one can have the same slot index.
+   A language program cannot construct these tickets, so exercise the
+   backend boundary directly, including after a new root has started. */
+#define GS_SEPARATE_RUNTIME 1
+#define GS_RUNTIME_OBJECT 1
+#define GS_NEED_THREADS 1
+#include "../../src/runtime/runtime.h"
+#include "../../src/runtime/runtime_impl.h"
+#include "../../src/runtime/runtime_threads.h"
+#include "../../src/runtime/runtime_ext.h"
+#include "../../src/runtime/runtime_tasks.h"
+
+static void check(int ok, const char *what) {
+    if (!ok) { fprintf(stderr, "task slot check failed: %s\n", what); exit(2); }
+}
+
+static void complete(uint64_t id, int64_t mode, int64_t sp, const gs_loc *at) {
+    (void)sp;
+    (void)at;
+    check(mode == 1, "fresh job entered normally");
+    gs_task_save_bytes(id, &id, sizeof id);
+    gs_task_finish(0, 0);
+}
+
+enum { tree_depth = 192 };
+static int entered, dropped, closing;
+
+static void branch(uint64_t id, int64_t mode, int64_t sp, const gs_loc *at) {
+    if (mode == 2) {
+        uint64_t group;
+        check(!closing, "dropping an ancestor does not nest a child callback");
+        closing = 1;
+        gs_task_take_bytes(id, &group, sizeof group);
+        if (group) gs_task_drain_close(group, sp, at);
+        closing = 0;
+        ++dropped;
+        gs_task_finish(2, 0);
+        return;
+    }
+    uint64_t group = 0;
+    if (++entered < tree_depth) {
+        group = gs_task_group_open();
+        uint64_t child = gs_task_spawn(group);
+        check(child != 0, "descendant admitted");
+        gs_task_bind_callback(child, branch);
+    }
+    gs_task_save_bytes(id, &group, sizeof group);
+    if (group) gs_task_wait(group);
+    else gs_task_requeue();
+}
+
+int main(void) {
+    uint64_t previous = 0;
+    for (int run = 0; run < 2; ++run) {
+        check(gs_task_enter(1), "root admitted");
+        uint64_t root = gs_task_next(), group = gs_task_group_open();
+        check(root && group, "root and group live");
+        for (int i = 0; i < 3; ++i) {
+            uint64_t id = gs_task_spawn(group), result = 0;
+            check(id != 0, "capacity available after claim");
+            if (previous) {
+                check((uint32_t)id == (uint32_t)previous && id != previous, "new slot generation");
+                check(!gs_task_request_cancel(previous), "stale request ignored");
+            }
+            gs_task_bind_callback(id, complete);
+            gs_task_wait(id);
+            check(gs_task_next() == id, "one ready child");
+            gs_task_drive_current(0, NULL);
+            check(gs_task_next() == root && !gs_task_cancelled(), "one wakeup");
+            gs_task_take_bytes(id, &result, sizeof result);
+            check(result == id && !gs_task_lookup(id), "consumed result retires ticket");
+            previous = id;
+        }
+        gs_task_wait(previous);
+        check(gs_task_next() == root && gs_task_failed() && gs_task_error() == GS_TASK_CLOSED,
+              "stale wait leaves the task with a closed error");
+        gs_task_drain_close(group, 0, NULL);
+        gs_task_leave();
+    }
+    check(gs_task_enter(tree_depth), "tree admitted");
+    uint64_t root = gs_task_next(), group = gs_task_group_open();
+    gs_task_bind_callback(gs_task_spawn(group), branch);
+    gs_task_requeue();
+    for (;;) {
+        uint64_t id = gs_task_next();
+        check(id != 0, "tree has work");
+        if (id == root) {
+            if (entered == tree_depth) break;
+            gs_task_requeue();
+        } else gs_task_drive_current(0, NULL);
+    }
+    gs_task_drain_close(group, 0, NULL);
+    check(dropped == tree_depth && !gs_tasks.jobs && !gs_tasks.head, "entire tree drained once");
+    gs_task_leave();
+    puts("task slot generations and wakeups verified");
+    return 0;
+}

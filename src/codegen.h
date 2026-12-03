@@ -619,6 +619,8 @@ struct CodeGen {
         Line line;
     };
     unordered_map<FnSpec *, vector<StackCall>> stackcalls;
+    unordered_map<FnSpec *, string> taskcallbacks;
+    vector<pair<FnSpec *, StackCall>> taskdispatches;
     unordered_map<FnSpec *, int> stackown;
     // The most stacks a function can have in use at once, its callees
     // included (BoundStacks): a constant, since no call into a recursive

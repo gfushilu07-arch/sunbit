@@ -1,0 +1,16 @@
+true
+parent cleanup
+Completed { 9 }
+child entered
+child cleanup
+parent cleanup
+Cancelled { 1 }
+child entered
+child cleanup
+parent cleanup
+Completed { 2 }
+parent cleanup
+Cancelled { 1 }
+parent cleanup
+Failed { -2 }
+true

@@ -1,14 +1,35 @@
 // A cold task is consumed by its root executor or discarded before entry.
 namespace task;
 
-enum Wait { Checkpoint, Failure { code: i64 } }
+enum Wait { Checkpoint, Ticket { id: u64 }, GroupEnd { id: u64 }, Failure { code: i64 } }
 enum Unit { Value }
+struct Group { ticket: u64 }
+struct Join<R> { ticket: u64 }
 enum Outcome<R> { Completed { value: R }, Failed { code: i64 }, Cancelled { reason: i64 } }
 
-extern fn enter() -> bool = "gs_task_enter";
+const CLOSED: i64 = -1;
+const CAPACITY: i64 = -2;
+
+extern fn enter(max_children: u32) -> bool = "gs_task_enter";
 extern fn leave() = "gs_task_leave";
+extern fn next_ready() -> u64 = "gs_task_next";
+extern fn requeue() = "gs_task_requeue";
+extern fn new_group() -> u64 = "gs_task_group_open";
+extern fn close_scope(id: u64) = "gs_task_end_scope";
+extern fn cancel_group(id: u64) -> bool = "gs_task_group_cancel";
+extern fn cancel_job(id: u64) -> bool = "gs_task_request_cancel";
+extern fn cancellation_pending() -> bool = "gs_task_cancelled";
 
 fn checkpoint() -> Wait { return Wait.Checkpoint; }
+fn open_group() -> Group {
+    let id = new_group();
+    if id == 0 { abort("cannot allocate a task group"); }
+    return Group { ticket: id };
+}
+fn close_group(g: Group) { close_scope(g.ticket); }
+fn end_group(g: Group) -> Wait { return Wait.GroupEnd { id: g.ticket }; }
+fn cancel(g: Group) { cancel_group(g.ticket); }
+fn request_cancel<R>(h: const Join<R>&) { cancel_job(h.ticket); }
 
 // The compiler lowers this terminal call in its enclosing async frame.
 fn fail(code: i64) { abort("task::fail requires an enclosing async frame"); }
@@ -32,22 +53,118 @@ fn failed<R>(step: coro::Step<Wait, R>, code: i64) -> Outcome<R> {
 fn failed(step: coro::Iteration<Wait>, code: i64) -> Outcome<Unit> {
     return Outcome<Unit>.Failed { code: code };
 }
+fn cancelled<R>(step: coro::Step<Wait, R>) -> Outcome<R> {
+    return Outcome<R>.Cancelled { reason: 1 };
+}
+fn cancelled(step: coro::Iteration<Wait>) -> Outcome<Unit> {
+    return Outcome<Unit>.Cancelled { reason: 1 };
+}
 
-fn run<T>(var operation: T) {
-    if !enter() { abort("task::run cannot nest on the same thread"); }
+extern fn new_job(group: u64) -> u64 = "gs_task_spawn";
+extern fn is_root() -> bool = "gs_task_is_root";
+extern fn install(id: u64) = "gs_task_install";
+extern fn tick() = "gs_task_tick";
+extern fn save_box<T>(id: u64, value: T) = "gs_task_box_save";
+extern fn take_box<T>(id: u64) -> T = "gs_task_box_take";
+extern fn park(id: u64) = "gs_task_wait";
+extern fn finish_job(status: i64, code: i64) = "gs_task_finish";
+extern fn failure_pending() -> bool = "gs_task_failed";
+extern fn failure_code() -> i64 = "gs_task_error";
+fn interrupted() -> bool { return cancellation_pending() || failure_pending(); }
+
+fn schedule(wait: Wait) {
+    match wait {
+        Checkpoint => requeue(),
+        Ticket ticket => park(ticket.id),
+        GroupEnd group => park(group.id),
+        Failure => abort("cannot schedule a failed task"),
+    }
+}
+
+fn store_result<R>(id: u64, step: coro::Step<Wait, R>) {
+    match step {
+        Done result => save_box(id, result.value),
+        Yield => abort("task has no result"),
+    }
+}
+fn store_result(id: u64, step: coro::Iteration<Wait>) { save_box(id, Unit.Value); }
+
+// Mode 0 registers this specialization. Later ticks move its frame out of the
+// executor slot, then return exactly one result or one suspended frame to it.
+fn service<T>(id: u64, mode: i64) {
+    if mode == 0 { install(id); return; }
+    var op = take_box<T>(id);
+    if mode == 2 {
+        dispose(take op);
+        finish_job(2, 0);
+        return;
+    }
+    let event = poll(op);
+    match event {
+        Done => {
+            dispose(take op);
+            store_result(id, event);
+            finish_job(0, 0);
+        },
+        Yield signal => {
+            match signal.value {
+                Failure e => { dispose(take op); finish_job(1, e.code); },
+                _ => { save_box(id, take op); schedule(signal.value); },
+            }
+        },
+    }
+}
+
+fn spawn<T, R>(g: Group, operation: T) -> Join<R> {
+    let id = new_job(g.ticket);
+    if id == 0 {
+        discard(take operation);
+        return Join<R> { ticket: 0 };
+    }
+    save_box(id, take operation);
+    service<T>(id, 0);
+    return Join<R> { ticket: id };
+}
+
+fn wait_for(id: u64) -> Wait { return Wait.Ticket { id: id }; }
+async fn join_id<R>(id: u64) -> R {
+    await wait_for(id);
+    return take_box<R>(id);
+}
+fn join<R>(h: Join<R>) { return join_id<R>(h.ticket); }
+
+fn run<T>(var operation: T, max_children: u32 = 4294967295) {
+    if !enter(max_children) { abort("cannot start root executor; task::run cannot nest on the same thread"); }
     defer leave();
     defer dispose(take operation);
+    assert(next_ready() != 0 && is_root());
+    var event = poll(operation);
     loop {
-        let event = poll(operation);
         match event {
-            Done => { return completed(event); },
+            Done => {
+                if failure_pending() { return failed(event, failure_code()); }
+                if cancellation_pending() { return cancelled(event); }
+                return completed(event);
+            },
             Yield signal => {
                 match signal.value {
-                    Checkpoint => {},
                     Failure error => { return failed(event, error.code); },
+                    _ => {
+                        if failure_pending() { return failed(event, failure_code()); }
+                        if cancellation_pending() { return cancelled(event); }
+                        schedule(signal.value);
+                    },
                 }
             },
         }
+        loop {
+            assert(next_ready() != 0);
+            if is_root() { break; }
+            tick();
+        }
+        if failure_pending() { return failed(event, failure_code()); }
+        if cancellation_pending() { return cancelled(event); }
+        event = poll(operation);
     }
 }
 

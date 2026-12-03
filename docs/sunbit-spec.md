@@ -25,7 +25,9 @@ Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调
 
 当手动协程接收 Reader，或某个 `yield` 位于已登记的 `defer` 作用域内时，构造调用交付一个必须消费的帧。可用 `defer coro::close(take frame);` 登记关闭，再通过原变量调用 start 或 resume。`coro::close(take frame)` 在冷态逆序归还转入的 Reader，在暂停态逆序执行该路径仍有效的清理，在 Done 后只消费帧。沿分支或通过函数移交帧须维持唯一归属。越过协程边界的间接非局部返回在编译期报错。[可执行的文件用例](../test/codegen/coroutine_owned_reader.goose) · [双向恢复与条件清理](../test/codegen/coroutine_suspended_cleanup.goose) · [帧归属诊断](../test/errors_tc/coroutine_frame_ownership.goose)
 
-导入标准库 `task` 后，顶层 `async fn f(...) -> R` 的调用构造冷任务。可以将它交给 `task::run(f())`，也可以在另一个异步函数里写 `let n = await f();` 或 `return await f();`。具名任务通过 `take` 转移。等待子任务时，检查点返回根执行器；恢复后从同一子帧继续。`task::discard(take op)` 消费尚未进入的冷任务。`task::fail(code)` 退出异步调用链，各层依次清理，调用方收到 `Failed { code }`。普通返回交付 `Completed { value }`，无返回值时 value 为 `task::Unit.Value`。同一线程一次运行一个根。当前工作区使用内嵌子帧，递归 await 会在编译期报错。任务组、外部取消与异步流的完整契约见[协程方案](design/sunbit-coroutines.md)。[嵌套等待](../test/codegen/async_await.goose) · [持有 Reader 的失败路径](../test/codegen/async_reader_failure.goose)
+导入标准库 `task` 后，顶层 `async fn f(...) -> R` 的调用构造冷任务。可以将它交给 `task::run(f())`，也可以在另一个异步函数里写 `let n = await f();` 或 `return await f();`。具名任务通过 `take` 转移。等待子任务时，检查点返回根执行器；恢复后从同一子帧继续。`task::discard(take op)` 消费尚未进入的冷任务。`task::fail(code)` 退出异步调用链，各层依次清理，调用方收到 `Failed { code }`。普通返回交付 `Completed { value }`，无返回值时 value 为 `task::Unit.Value`。同一线程一次运行一个根。当前工作区使用内嵌子帧，递归 await 会在编译期报错。[嵌套等待](../test/codegen/async_await.goose) · [持有 Reader 的失败路径](../test/codegen/async_reader_failure.goose)
+
+在异步函数内写 `async scope g { … }` 可以建立任务组。`let h = g.spawn(f());` 登记冷任务，`await task::join(take h)` 领取一次结果。正常走到组尾会等待未领取的子任务，提前 return、break 或 continue 会清理离开组的后代。`g.cancel()` 请求整组取消，`task::request_cancel(h)` 只向该子任务及其后代发请求。根收到取消时返回 `Cancelled { reason: 1 }`。可用 `task::run(f(), max_children)` 限制该树的子任务槽数。当前任务失败报告第一份错误码，期限、多个失败的聚合与异步流按完整方案继续开发。[可运行的两个子任务](../test/codegen/async_sibling_join.goose) · [任务组契约](design/sunbit-coroutines.md#c3-任务组与取消)
 
 ## 已知失败与修复顺序
 

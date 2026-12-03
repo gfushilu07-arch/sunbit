@@ -5,8 +5,9 @@
 namespace goose {
 
 inline void TypeCheck::CheckResourceUses() {
-    enum Use { Ordinary, Consume, Borrow, Destination };
+    enum Use { Ordinary, Consume, Borrow, Destination, GroupReceiver, JoinBinding, JoinOperand, AwaitOperand };
     vector<VarDef *> borrowed;
+    unordered_set<VarDef *> groups;
     const Node *pending = nullptr;
     function<void(Node *, Use)> visit = [&](Node *n, Use use) {
         if (!n || Is<FunVal>(n) || Is<FnDecl>(n)) return;
@@ -14,8 +15,21 @@ inline void TypeCheck::CheckResourceUses() {
             Error(n, "evaluate the control-flow argument before transferring the resource",
                   {{LocOf(pending), "ownership would be in transit here"}});
         auto t = n->exprtype;
+        bool application = !ast.IsTaskModule(n->line.fileidx);
+        if (application && IsGroup(t) && use != GroupReceiver) {
+            auto opening = Is<Call>(n);
+            if (!opening || !opening->scopeop) Error(n, "a task group can only be used as its operation's receiver");
+        }
+        if (application && IsGroup(t) && use == GroupReceiver) {
+            auto id = Is<Ident>(n);
+            if (!id || !groups.count(id->vdef))
+                Error(n, "this operation requires its enclosing async scope binding");
+        }
         if (auto take = Is<Take>(n)) {
-            if (use != Consume) Error(n, "a resource move needs a consuming destination");
+            if (IsJoin(t) && application && use != JoinOperand)
+                Error(n, "a join handle can only be consumed by await task::join");
+            if (use != Consume && use != JoinOperand && use != AwaitOperand)
+                Error(n, "a resource move needs a consuming destination");
             if (find(borrowed.begin(), borrowed.end(), take->source) != borrowed.end())
                 Error(n, IsOwnedFrame(t) ? "cannot move a frame while the same call drives it"
                                          : "cannot move a reader while the same call borrows it");
@@ -26,13 +40,21 @@ inline void TypeCheck::CheckResourceUses() {
                 Error(id, cat("use take ", id->name, " to transfer ownership"));
             return;
         }
-        if (IsResource(t) && use != Consume && use != Destination)
+        if (IsResource(t) && use != Consume && use != Destination && use != AwaitOperand &&
+            !(IsJoin(t) && (use == JoinBinding || use == JoinOperand || use == Ordinary)))
             Error(n, "an owned result must be consumed");
         if (auto y = Is<Yield>(n); y && y->awaits) {
-            visit(y->value, IsOwnedFrame(y->value->exprtype) ? Consume : Ordinary);
+            visit(y->value, IsOwnedFrame(y->value->exprtype) ? AwaitOperand : Ordinary);
             return;
         }
         if (auto c = Is<Call>(n)) {
+            auto sf = c->spec ? c->spec->sf : nullptr;
+            bool taskapi = sf && ast.IsTaskModule(sf->line.fileidx);
+            if (application && taskapi && sf->name == "join" && use != AwaitOperand)
+                Error(n, "task::join must be awaited within its task group");
+            if (application && IsJoin(t) && (!taskapi || sf->name != "spawn" ||
+                (use != JoinBinding && use != JoinOperand && use != Ordinary)))
+                Error(n, "a join handle cannot escape its task group");
             if (pending && c->spec && !c->spec->needs.empty())
                 Error(c, "evaluate this possibly nonlocal call before transferring the resource",
                       {{LocOf(pending), "ownership would be in transit here"}});
@@ -47,25 +69,35 @@ inline void TypeCheck::CheckResourceUses() {
             for (size_t i = 0; i < an.size(); ++i) {
                 auto pt = c->spec && i < c->spec->argtypes.size() ? c->spec->argtypes[i] : nullptr;
                 auto arg = an[i];
-                if (i == 0 && (read || drive)) {
+                bool cancel = taskapi && sf->name == "request_cancel";
+                if (i == 0 && (read || drive || cancel)) {
                     if (auto ref = Is<Unary>(arg); ref && ref->synth) arg = ref->child;
                     auto id = Is<Ident>(arg);
-                    if (!id) Error(arg, drive ? "an owning frame must be driven through its binding"
+                    if (!id) Error(arg, cancel ? "task cancellation requires a named join handle"
+                                              : drive ? "an owning frame must be driven through its binding"
                                               : "a file read requires a short borrow of its binding");
                     visit(arg, Borrow);
                     borrowed.push_back(id->vdef);
-                } else visit(arg, IsResource(pt) ? Consume : Ordinary);
+                } else if (i == 0 && taskapi && (c->scopeop || sf->name == "spawn" || sf->name == "cancel"))
+                    visit(arg, GroupReceiver);
+                else if (i == 0 && taskapi && sf->name == "join") visit(arg, JoinOperand);
+                else visit(arg, IsResource(pt) ? Consume : Ordinary);
                 if (IsResource(pt)) pending = arg;
             }
             pending = outerpending;   // The call now owns its evaluated arguments.
             if (c->fvbody) visit(c->fvbody, use);
             if (c->defaultinit) visit(c->defaultinit, use);
-            if (read || drive) borrowed.pop_back();
+            if (read || drive || (taskapi && sf->name == "request_cancel")) borrowed.pop_back();
             return;
         }
         if (auto vd = Is<VarDecl>(n)) {
+            if (vd->defs.size() == 1 && vd->inits.size() == 1 && IsGroup(vd->defs[0]->type)) {
+                auto open = Is<Call>(vd->inits.front());
+                if (open && open->scopeop) groups.insert(vd->defs[0]);
+            }
             for (size_t i = 0; i < vd->inits.size(); ++i)
-                visit(vd->inits[i], i < vd->defs.size() && IsResource(vd->defs[i]->type) ? Consume : Ordinary);
+                visit(vd->inits[i], i < vd->defs.size() && IsJoin(vd->defs[i]->type) ? JoinBinding :
+                      i < vd->defs.size() && IsResource(vd->defs[i]->type) ? Consume : Ordinary);
             return;
         }
         if (auto a = Is<Assign>(n)) {
@@ -103,9 +135,10 @@ inline void TypeCheck::CheckResourceUses() {
         CheckItem([&] { visit(g, Ordinary); });
     }
     for (auto sp : ast.fnspecs) {
-        if (sp->failed || !sp->body || FileFunction(sp->sf) || sp->sf->isextern ||
+        if (sp->failed || !sp->body || FileFunction(sp->sf) || ast.IsTaskModule(sp->sf->line.fileidx) || sp->sf->isextern ||
             sp->sf->corosource || sp->sf->corodriver) continue;
         borrowed.clear();
+        groups.clear();
         CheckItem([&] {
             if (sp->rets.size() > 1 && any_of(sp->rets.begin(), sp->rets.end(), IsResource))
                 Error(sp->sf->line, "a resource must be the only function result");

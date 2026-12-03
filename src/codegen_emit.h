@@ -1051,6 +1051,19 @@ inline void CodeGen::EmitProgramInit() {
     // program's stacks, and the most regions it and any one worker hold.
     // The worker thunks follow, each opening its program's block.
     BoundStacks();
+    // A scheduler tick may poll one job. That job can leave a group and
+    // drop its children. The runtime drains descendants iteratively before
+    // entering a drop callback, so its own scope closes only release empty
+    // groups. Account for both callback levels above the caller's live
+    // regions without introducing a fictitious recursive language call.
+    for (int level = 0; !taskcallbacks.empty() && level < 2; ++level) {
+        int64_t callbackneed = 0;
+        for (auto &[service, name] : taskcallbacks)
+            callbackneed = std::max(callbackneed, stackneed[service]);
+        for (auto &[caller, site] : taskdispatches)
+            stackown[caller] = std::max(stackown[caller], site.offset + (int)callbackneed);
+        BoundStacks();
+    }
     auto mainstacks = ProgramStacks(MainRoots());
     auto mainsf = ast.MainFunction();
     CheckStackLimit("the main program", mainstacks, mainsf ? mainsf->line : Line {});

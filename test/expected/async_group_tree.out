@@ -1,0 +1,16 @@
+entered 1
+entered 20
+entered 21
+closed 1
+closed 20
+closed 21
+branch close
+Completed { 42 }
+entered 1
+closed 1
+branch close
+Cancelled { 1 }
+Unit.Value
+Unit.Value
+Unit.Value
+Completed { 39 }

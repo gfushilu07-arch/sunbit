@@ -412,6 +412,8 @@ inline void CodeGen::CollectSpecs() {
                 // Formatting a user type calls its format overload, and print
                 // and thread_spawn assemble their text or packet on a stack.
                 for (auto &fs : c->fmtspecs) add(fs.second);
+                if (c->spec && (c->spec->sf->cname == "gs_task_tick" || c->spec->sf->cname == "gs_task_end_scope"))
+                    si.needssp = si.readsalltops = true;
                 if (c->builtin == B_PRINT || c->builtin == B_THREAD_SPAWN ||
                     c->builtin == B_THREAD_SPAWN_CONTAINED)
                     si.needssp = true;

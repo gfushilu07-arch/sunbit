@@ -430,6 +430,7 @@ module.exports = grammar({
     _statement: $ => choice(
       $.variable_declaration,
       $.function_declaration,
+      $.async_scope_statement,
       $.const_for_statement,
       $.const_if_statement,
       $.guard_statement,
@@ -443,6 +444,8 @@ module.exports = grammar({
     ),
 
     expression_statement: $ => seq(choice($._value_expression, $._jump_expression), ';'),
+
+    async_scope_statement: $ => seq('async', 'scope', field('name', $.identifier), field('body', $.block)),
 
     empty_statement: _ => ';',
 

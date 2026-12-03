@@ -28,6 +28,9 @@ def check_reader_closes(exe, base, cc, extra=()):
     paired = ["+9", "+10", "-10", "-9", "+11", "+12", "-11", "-12"]
     cases = [
         ("stdlib/file_reader", [6, 5, 5], sequential(range(1, 6))),
+        ("codegen/async_group_reader", [11, 11, 11],
+         sequential((1,)) + [event for n in (2, 4, 6, 8, 10)
+                             for event in (f"+{n}", f"+{n+1}", f"-{n+1}", f"-{n}")]),
         ("codegen/async_reader_failure", [7, 7, 7],
          sequential((1,)) + ["+2", "+3", "-3", "-2", "+4", "+5", "-5", "-4", "+6", "+7", "-7", "-6"]),
         ("codegen/coroutine_owned_reader", [14, 14, 14],

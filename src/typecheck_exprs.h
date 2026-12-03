@@ -3295,6 +3295,23 @@ inline void TypeCheck::CheckSelfInit(Node *n, TypeExpr *ft, TypeExpr *selft) {
 // Statements.
 
 inline void TypeCheck::CheckStmts(Block *b) {
+    if (b->taskgroup) {
+        auto binding = Is<VarDecl>(b->stmts.front());
+        b->taskgroup = false;
+        auto call = [&](Line l, string_view name, bool withgroup) {
+            auto c = ast.New<Call>(l, ast.New<Ident>(l, name));
+            c->scopeop = true;
+            if (withgroup) c->args.push_back(ast.New<Ident>(binding->line, binding->names.front()));
+            return c;
+        };
+        binding->inits.push_back(call(b->line, "task::open_group", false));
+        auto cleanup = ast.New<Block>(b->line);
+        cleanup->stmts.push_back(call(b->line, "task::close_group", true));
+        b->stmts.insert(b->stmts.begin() + 1, ast.New<Defer>(b->line, cleanup));
+        if (b->brokenat >= 0) ++b->brokenat;
+        if (b->tail) { b->stmts.push_back(b->tail); b->tail = nullptr; }
+        b->stmts.push_back(ast.New<Yield>(b->closebrace, call(b->closebrace, "task::end_group", true), true));
+    }
     // The parser lost a statement here (Block::brokenat), which it reported:
     // what the block holds from there on was not what the program meant,
     // and the body ends silently.

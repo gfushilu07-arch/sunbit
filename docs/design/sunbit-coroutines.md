@@ -1,6 +1,6 @@
 # Sunbit 协程、异步 I/O 与结构化并发
 
-完整方案评审稿，2026-12-02，设计起点为 Sunbit 提交 `dc36935f`。手动恢复、带资源的暂停和顺序异步调用链已接入 `bit`，可分别核对 [C1 用例](#c1-工作区原型与对照方法)、[C2 清理规则](#c2-手动协程的资源清理)及 [C3 当前实现](#c3-已接通的异步调用链)。任务组、异步流、取消及宿主 I/O 各节给出后续实现和验收目标。既有线程、队列和数据栈的契约见[语言规范](../goose_spec.md)。
+完整方案评审稿，2026-12-02，设计起点为 Sunbit 提交 `dc36935f`。手动恢复、带资源的暂停和顺序异步调用链已接入 `bit`，可分别核对 [C1 用例](#c1-工作区原型与对照方法)、[C2 清理规则](#c2-手动协程的资源清理)及 [C3 当前实现](#c3-已接通的异步调用链)。同级任务调度、组退出、子树取消和有界任务槽已接入[任务组](#c3-任务组与取消)。异步流、计时器、通道及宿主 I/O 按下文逐项验收。既有线程、队列和数据栈的契约见[语言规范](../goose_spec.md)。
 
 ## 1. 程序员能用它做什么
 
@@ -240,17 +240,21 @@ C2 审计在 macOS arm64 完成。基线快照通过 6,069 项检查，包含原
 
 `task::fail(code)` 是当前异步函数的终结操作。先求值错误码、执行本层清理，再将失败沿等待链传回。根执行器消费剩余各层帧后，调用方才收到 `Failed`。实测冷任务放弃、子任务失败和成功返回三条路径各转入两个 Reader；连同创建测试输入，宿主 CRT 记录七次打开与七次关闭，每对子句柄均先于父句柄关闭。两个原生线程还用消息队列互相等待，以保证两个 `task::run` 同时存活；同线程嵌套调用仍在源码调用行报错。[文件与失败用例](../../test/codegen/async_reader_failure.goose) · [跨线程执行器隔离](../../test/threads/async_thread_roots.goose)
 
-当前一个根只有一条可运行的等待链。评审后续任务组时须加入同级任务交错执行、组出口等待、取消与失败竞态、按需消费异步流的证据。调度器可以直接沿用现在的“一次轮询交还一个事件”契约，再以 FIFO 就绪队列选择下一项。Trio 0.30.0 的重新调度入口与 Swift 已实施的 SE-0304 分别说明就绪任务回到队列及组退出前等待子任务的约束。[Trio 调度实现](https://github.com/python-trio/trio/blob/v0.30.0/src/trio/_core/_run.py) · [Swift 结构化并发提案](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0304-structured-concurrency.md)
+此段对应提交 `dbd42f5e` 的单条等待链。下一段的任务组沿用“一次轮询交还一个事件”的契约，由 FIFO 就绪队列选择下一项。Trio 0.30.0 的重新调度入口与 Swift 已实施的 SE-0304 分别说明就绪任务回到队列及组退出前等待子任务的约束。[Trio 调度实现](https://github.com/python-trio/trio/blob/v0.30.0/src/trio/_core/_run.py) · [Swift 结构化并发提案](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0304-structured-concurrency.md)
 
 本段审计在 macOS arm64 完成。完整基线通过 6,091 项，其中三阶段自举 21 项；另行验证 Tree-sitter 32 例、VS Code 43 例，以及 ASan 与 UBSan 下的文件句柄计数。原生双线程用例在两种优化级别各运行 50 次，均先输出 41 再输出 42。TinyCC JIT 验证单线程调用链；现有 JIT 无法运行声明宿主工作线程的程序。Linux、Windows 和发行归档按后续阶段分别验收。
 
-### C3 下一项实现与验收
+### C3 任务组与取消
 
-1. 给 `async scope g` 建立独立的词法作用域。成功的 `g.spawn(f())` 把冷帧转移到组持有的槽，在 FIFO 就绪队列尾部登记一次，调用方只取得一次性 join 句柄。每次登记保存槽号和代次，每次取出都核对代次与状态，已回收槽的迟到通知不能唤醒新任务。
-2. 让执行器每次从队首取得一个任务，轮询一次。checkpoint 将任务放回队尾；等待 join 的任务从队列移除，子任务完成清理后才唤醒它。计时器、通道及宿主 I/O 也通过这个登记入口报告就绪。每种帧由编译器生成类型匹配的轮询、关闭和领取结果入口，业务代码无法取得其 C 指针。
-3. 将组出口编译为可暂停的收尾状态。正常退出时先等子任务，提前离开时先请求取消。正在等待的子任务必须解除登记，清理完毕后组才发布结果并回收槽。用两个有检查点的子任务产生 `A1 B1 A2 B2` 并 join 得到 42；同一夹具在第一次交错后取消，检查不再运行业务语句、各层 defer 次数、句柄关闭顺序、槽复用后旧通知被忽略。异步流在此基础上增加消费者的逐项请求，未收到 next 时生产者保持暂停。
+`async scope g` 创建词法作用域。`g.spawn(op)` 将冷帧移入组，返回一次性领取权。检查点让同级任务回到队尾。正常离开组时等所有子任务结束，提前返回则先关闭后代。已登记的父级清理在后代清理后执行。单任务取消保留领取权，等待已取消的子任务会让调用方收到取消。类型检查禁止伪造组、导出句柄和领取两次。[标准库](../../stdlib/task.goose) · [编译期拒绝用例](../../test/errors_tc/async_group_ownership.goose)
 
-下面是任务组的首个端到端验收输入。它只依赖检查点，在文件和网络 I/O 接入前即可验证调度顺序。预期的五行输出依次为 `A1`、`B1`、`A2`、`B2`、`Completed { 42 }`。
+每个线程维护独立的任务槽表，票据同时记录槽号和代次。`task::run(op, max_children)` 的第二个参数是整棵树可保留的子任务槽数，根和组本身另计。领取成功值时立即归还该槽；未领取的值由组出口归还。容量为零仍可运行根任务和直接 await。超额提交会先消费冷帧，再沿任务失败路径报告 `task::CAPACITY`（−2）。组清理结束后的提交报告 `task::CLOSED`（−1）。[容量耗尽时的文件归还](../../test/codegen/async_group_reader.goose) · [清理阶段的提交](../../test/codegen/async_group_exits.goose)
+
+C 后端为每个特化帧生成有类型的驱动入口，大帧和大结果使用现有数据栈。提前退出时，运行时迭代遍历仍存活的后代，先关闭最内层，再调用拥有该组的帧的清理代码。一次轮询可以嵌入一次关闭回调，编译器据此给两层调用各自保留数据栈。回归用例让子任务跨暂停保存 600 个 i64，分别验证完整返回、祖先提前退出，以及单个槽连续领取三次。[运行时](../../src/runtime/runtime_tasks.h) · [大帧与取消](../../test/codegen/async_group_storage.goose) · [三层任务与槽复用](../../test/codegen/async_group_tree.goose)
+
+2026-12-03，macOS arm64 的完整基线通过 6,113 项，含三阶段自举 21 项。另用新构建的 `bit` 对 10 个用例执行语法往返检查，再分别经 TinyCC JIT 和原生 Clang 在 `-O0`、`-O2` 执行 40 次。任务组文件用例在 ASan 与 UBSan 下观测到 11 次成功打开、11 次关闭，每个子 Reader 均先于父 Reader 关闭。直接驱动 C 运行时验证了槽复用后的旧请求、跨根的代次和 192 层树的清理。原生双线程各自在等待队列中保留子任务，两种优化级别各运行 50 次。编辑器协议验证了任务组的定义跳转、悬停类型和重命名。[文件观测](../../test/runtime_io.py) · [票据和深层清理](../../test/runtime/runtime_task_slots.c) · [并行根](../../test/threads/async_thread_roots.goose) · [LSP](../../test/lsp/async_task.goose)
+
+下面是任务组的首个端到端验收输入。它只依赖检查点，在文件和网络 I/O 接入前即可验证调度顺序。实测的五行输出依次为 `A1`、`B1`、`A2`、`B2`、`Completed { 42 }`。
 
 ```text
 import task;
@@ -274,3 +278,39 @@ async fn total() -> i64 {
 
 fn main() { print(task::run(total())); }
 ```
+
+### C3 异步流的实现顺序
+
+下例是待实现的验收程序。第一次 next 输出 `first` 并交付 20。消费者随即关闭流，生产者执行一次 `closed`，第二个 print 和第二个 yield 都应保持未执行。若继续消费，第二次 next 经过一个调度检查点交付 22，第三次 next 执行清理并交付 Done(42)。
+
+```text
+import task;
+import stream;
+
+async coro fn pieces() yields i64 -> i64 {
+    defer print("closed");
+    print("first");
+    yield 20;
+    await task::checkpoint();
+    print("second");
+    yield 22;
+    return 42;
+}
+
+async fn first_only() -> i64 {
+    async scope g {
+        let s = g.stream(pieces());
+        match await stream::next(s) {
+            Yield item => { await stream::close(take s); return item.value; },
+            Done end => { return end.value; },
+        }
+    }
+}
+```
+
+1. 编译器解析 `async coro fn f(...) yields Y -> R`，分别检查 `yield Y`、`await operation` 和 `return R`。在私有驱动协议中区分等待、交付一项和完成。调用点只能把冷生产者移交给组或放弃它。消费者仍用现有的 Yield 和 Done 分支读取结果。
+2. `let s = g.stream(f())` 在所属组登记一个尚未排队的生产者。`await stream::next(s)` 登记唯一消费者并将生产者入队。生产者可以多次等待，仅在交付一项或终态时唤醒消费者。跨 yield 保留的帧和待领取的项有各自的存储位置，领取一项后生产者继续等待下一次请求。一次交付只唤醒一次，票据沿用任务槽的代次。
+3. `await stream::close(take s)` 消费句柄。正常组出口也要先关闭未消费完的流，避免等待一个没有下一次请求的生产者。请求关闭、业务失败和父组取消分别保存原因。任何退出都先清理已转入的 Reader 和嵌套任务，再公布终态。
+4. 用同一组用例覆盖零次 next、只取第一项、逐项取完、连续请求终态、生产者等待中取消、消费者提前返回及槽复用。用宿主文件计数核对关闭一次和清理先后，然后接虚拟计时器、有界通道与 select。C4 将真实 I/O 通知接到相同的等待入口。
+
+futures-rs 0.3.31 在 `futures-core/src/stream.rs` 区分等待、交付和结束。Swift 6.0 已实施的 SE-0421 说明了迭代器驱动者的隔离要求。Python 3.6 的 PEP 525 规定生成器提前退出时的异步关闭。Sunbit 借用这三项约束，把生产者归到已有词法组，复用 C 驱动入口和任务槽，无需额外语言运行时。[futures-rs 的 Stream](https://github.com/rust-lang/futures-rs/blob/0.3.31/futures-core/src/stream.rs) · [Swift SE-0421](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0421-generalize-async-sequence.md) · [PEP 525 的关闭协议](https://peps.python.org/pep-0525/#finalization)

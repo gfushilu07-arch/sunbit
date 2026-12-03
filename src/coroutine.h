@@ -108,7 +108,7 @@ struct CoroutineLowering {
     }
 
     void AddField(string_view name, TypeExpr *t, Line at) {
-        tc.ValidateType(t, at, IsResource(t) ? VT_LOCAL : VT_FIELD);
+        tc.ValidateType(t, at, IsResource(t) || IsGroup(t) ? VT_LOCAL : VT_FIELD);
         if (auto empty = tc.ZeroSizeKind(t))
             tc.Error(at, cat("a coroutine frame field cannot be ", empty, ": ", tc.TypeStr(t)));
         auto &field = layout->fields.emplace_back();
@@ -126,25 +126,29 @@ struct CoroutineLowering {
             if (tc.coroutines.at(child).checking)
                 tc.Error(v->line, "recursive task storage requires an indirect task frame");
             tc.FinishCoroutine(child);
-        } else if (!IsFileReader(v->type) && !IsOpenResult(v->type) &&
+        } else if (!IsFileReader(v->type) && !IsOpenResult(v->type) && !IsJoin(v->type) &&
                    !tc.CoroutineStaticSlice(v->type, v->ref)) CheckStored(v->type, v->line);
         auto name = ast.Intern(cat("#slot", fields.size()));
         fields.emplace(v, name);
         AddField(name, v->type, v->line);
     }
 
-    bool ContainsTransfer(Node *n) {
+    bool ContainsTransfer(Node *n, bool include_spawn = false) {
         if (!n || Is<FnDecl>(n) || Is<FunVal>(n)) return false;
-        if (auto c = Is<Call>(n); c && c->spec && tc.TaskFailure(c->spec->sf)) return true;
+        if (auto c = Is<Call>(n); c && c->spec) {
+            auto sf = c->spec->sf;
+            if (tc.TaskFailure(sf) || (include_spawn && sf->name == "spawn" && ast.IsTaskModule(sf->line.fileidx)))
+                return true;
+        }
         if (Is<Yield>(n) || Is<Return>(n) || Is<Break>(n) || Is<Continue>(n)) return true;
         bool found = false;
-        n->Children([&](Node *child) { if (!found) found = ContainsTransfer(child); });
+        n->Children([&](Node *child) { if (!found) found = ContainsTransfer(child, include_spawn); });
         return found;
     }
 
     bool IsSynchRegion(Node *n) {
         return (Is<Block>(n) || Is<ForLoop>(n) || Is<While>(n) || Is<IfExpr>(n) ||
-                Is<LoopExpr>(n) || Is<EarlyBlock>(n) || Is<MatchExpr>(n)) && !ContainsTransfer(n);
+                Is<LoopExpr>(n) || Is<EarlyBlock>(n) || Is<MatchExpr>(n)) && !ContainsTransfer(n, true);
     }
 
     void Collect(Node *n) {
@@ -205,13 +209,28 @@ struct CoroutineLowering {
         return Write(l, Id(l, "#state"), Int(l, state));
     }
 
+    void RegisterCleanups(Block *b, const vector<Defer *> &pending, size_t base) {
+        // The group closes its children before this scope's user defers.
+        // Inner groups and an outstanding direct await remain deeper still.
+        Defer *group = nullptr;
+        for (size_t i = base; i < pending.size(); ++i) {
+            auto d = pending[i];
+            auto c = d->body->stmts.size() == 1 ? Is<Call>(d->body->stmts.front()) : nullptr;
+            if (c && (c->scopeop || c->taskdriver) && group) {
+                b->stmts.push_back(group->Clone(ast));
+                group = nullptr;
+            }
+            if (c && c->scopeop) group = d;
+            else b->stmts.push_back(d->Clone(ast));
+        }
+        if (group) b->stmts.push_back(group->Clone(ast));
+    }
     void AppendCleanups(Block *b, size_t base) {
         if (cleanups.size() == base) return;
         // End a real defer scope at this exit, preserving the ordinary
         // type checks, reverse execution order and nested cleanup semantics.
         auto exit = ast.New<Block>(b->line);
-        for (size_t i = base; i < cleanups.size(); ++i)
-            exit->stmts.push_back(cleanups[i]->Clone(ast));
+        RegisterCleanups(exit, cleanups, base);
         b->stmts.push_back(exit);
     }
 
@@ -219,6 +238,18 @@ struct CoroutineLowering {
         if (base == cleanups.size()) return next;
         int k = State(l);
         AppendCleanups(states[k], base);
+        if (source->sf->isasync && any_of(cleanups.begin() + base, cleanups.end(), [](Defer *d) {
+            auto c = d->body->stmts.size() == 1 ? Is<Call>(d->body->stmts.front()) : nullptr;
+            return c && c->scopeop;
+        })) {
+            // A break or continue can leave a cancelled group before its
+            // implicit end wait. Only the still-enclosing cleanups are live.
+            int resume = State(l);
+            states[resume]->stmts.push_back(Transition(l, next));
+            suspendedcleanups[resume] = vector<Defer *>(cleanups.begin(), cleanups.begin() + base);
+            continuations.insert(resume);
+            states[k]->stmts.push_back(StopAtWait(l, resume));
+        }
         states[k]->stmts.push_back(Transition(l, next));
         return k;
     }
@@ -241,6 +272,18 @@ struct CoroutineLowering {
 
     bool AwaitsChild(Yield *y) {
         return y && y->awaits && y->value->exprtype && IsCoroutineFrame(y->value->exprtype);
+    }
+    // If cancellation is already visible, publish a removable wait before
+    // entering another cold body or resuming the caller of a finished one.
+    Node *StopAtWait(Line l, int pc) {
+        auto cancelled = ast.New<Call>(l, Id(l, "task::interrupted"));
+        cancelled->scopeop = true;
+        auto stop = ast.New<Block>(l);
+        stop->stmts.push_back(Write(l, FieldAt(l, CoroutinePC), Int(l, pc)));
+        auto signal = ast.New<Call>(l, Id(l, "task::checkpoint"));
+        signal->scopeop = true;
+        stop->stmts.push_back(Ret(l, Event(l, 0, signal)));
+        return ast.New<IfExpr>(l, cancelled, stop, nullptr);
     }
 
     // A pending child is part of this activation. Each parent poll polls it
@@ -277,9 +320,11 @@ struct CoroutineLowering {
         pending->stmts.push_back(Write(l, FieldAt(l, CoroutinePC), Int(l, poll)));
         pending->stmts.push_back(Ret(l, Event(l, 0, ast.New<Dot>(l, Id(l, "#pending"), "value"))));
         auto done = arm("Done", target ? "#completed" : "");
+        done->stmts.push_back(StopAtWait(l, poll));
         if (target) done->stmts.push_back(Write(l, target, ast.New<Dot>(l, Id(l, "#completed"), "value")));
         done->stmts.push_back(drive(child.close, true));
         done->stmts.push_back(Transition(l, next));
+        states[poll]->stmts.push_back(StopAtWait(l, poll));
         states[poll]->stmts.push_back(match);
         continuations.insert(poll);
         auto &registered = suspendedcleanups[poll];
@@ -315,7 +360,7 @@ struct CoroutineLowering {
     }
 
     int LowerBlock(Block *b, int next, int onbreak, int oncontinue, bool functionbody = false) {
-        if (!functionbody && !ContainsTransfer(b)) {
+        if (!functionbody && !ContainsTransfer(b, true)) {
             int k = State(b->line);
             states[k]->stmts.push_back(Copy(b));
             states[k]->stmts.push_back(Transition(b->line, next));
@@ -431,16 +476,18 @@ struct CoroutineLowering {
         return k;
     }
 
+    int FailTask(Line l, Node *code) {
+        auto wait = tc.Subst(source->sf->yieldtype);
+        auto tag = wait->kind == TY_ENUM ? wait->enu->en->FindVariant("Failure") : nullptr;
+        if (!tag) tc.Error(l, "task::fail requires the standard task::Wait.Failure variant");
+        auto failure = ast.New<StructLit>(l, ast.VariantTypeOf(wait, tag, l));
+        failure->inits.push_back({"code", code});
+        return Deliver(l, 0, failure, CoroutineDone);
+    }
     int Lower(Node *n, int next, int onbreak, int oncontinue) {
         auto l = n->line;
-        if (auto c = Is<Call>(n); c && c->spec && tc.TaskFailure(c->spec->sf)) {
-            auto wait = tc.Subst(source->sf->yieldtype);
-            auto tag = wait->kind == TY_ENUM ? wait->enu->en->FindVariant("Failure") : nullptr;
-            if (!tag) tc.Error(c, "task::fail requires the standard task::Wait.Failure variant");
-            auto failure = ast.New<StructLit>(l, ast.VariantTypeOf(wait, tag, l));
-            failure->inits.push_back({"code", Copy(c->args.front())});
-            return Deliver(l, 0, failure, CoroutineDone);
-        }
+        if (auto c = Is<Call>(n); c && c->spec && tc.TaskFailure(c->spec->sf))
+            return FailTask(l, Copy(c->args.front()));
         if (IsSynchRegion(n)) {
             int k = State(l);
             states[k]->stmts.push_back(Copy(n));
@@ -502,6 +549,15 @@ struct CoroutineLowering {
         if (AwaitsChild(y)) return AwaitChild(y, target, next);
         if (y && !input) tc.Error(y, "a yield used as a value requires a receives type");
         if (rhs) b->stmts.push_back(Write(l, target, y ? Id(l, "#input") : Copy(rhs)));
+        if (!y && ContainsTransfer(n, true)) {
+            // A rejected spawn has already disposed its cold arguments.
+            // Leave before executing the next statement or using its ticket.
+            auto failed = ast.New<Call>(l, Id(l, "task::failure_pending"));
+            auto code = ast.New<Call>(l, Id(l, "task::failure_code"));
+            failed->scopeop = code->scopeop = true;
+            b->stmts.push_back(Branch(l, failed, FailTask(l, code), next));
+            return k;
+        }
         b->stmts.push_back(Transition(l, next));
         return y ? Suspend(y, k) : k;
     }
@@ -637,7 +693,7 @@ struct CoroutineLowering {
         for (auto &[tag, pending] : suspendedcleanups) {
             auto body = arm(tag);
             body->stmts.push_back(Write(line, FieldAt(line, CoroutinePC), Int(line, CoroutineRunning)));
-            for (auto d : pending) body->stmts.push_back(d->Clone(ast));
+            RegisterCleanups(body, pending, 0);
         }
         auto &invalid = dispatch->arms.emplace_back();
         invalid.body = CallName({0, -1}, "::abort", {ast.New<StrLit>(line, "cannot close a running coroutine")});

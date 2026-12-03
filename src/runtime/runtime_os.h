@@ -176,16 +176,6 @@ GS_API int64_t gs_file_reader_close(uint64_t token) {
     return fclose((FILE *)(uintptr_t)token) == 0 ? 0 : errno;
 }
 
-/* One root executor per runtime thread. No OS event loop is needed for
-   a checkpoint with a single runnable task. */
-static GS_TLS uint8_t gs_task_active;
-GS_API uint8_t gs_task_enter(void) {
-    if (gs_task_active) return 0;
-    gs_task_active = 1;
-    return 1;
-}
-GS_API void gs_task_leave(void) { gs_task_active = 0; }
-
 /* Appends the whole file; on a failure, nothing. */
 GS_API uint8_t gs_os_read_file(sl_u8 path, gs_rref out) {
     FILE *f = gs_os_open_read(path);

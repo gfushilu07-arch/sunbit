@@ -1,0 +1,48 @@
+mode 0
+group close
+parent close
+Completed { 9 }
+mode 1
+group close
+parent close
+Cancelled { 1 }
+mode 2
+child start 1
+child start 2
+child close 1
+child close 2
+group close
+parent close
+Completed { 8 }
+mode 3
+child start 1
+child start 2
+child end 1
+child close 1
+child end 2
+child close 2
+group close
+group drained
+parent close
+Completed { 42 }
+mode 4
+child start 1
+child start 2
+child close 1
+child close 2
+group close
+parent close
+Failed { 17 }
+mode 5
+child start 2
+child end 2
+child close 2
+group close
+parent close
+Cancelled { 1 }
+leave 0
+Cancelled { 1 }
+leave 0
+Cancelled { 1 }
+cleanup finished
+Failed { -1 }

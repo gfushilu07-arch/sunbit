@@ -319,8 +319,14 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
     variant = nullptr;
     if (!implicit) tc.ConstNamesIn(type);
     auto t = tc.Subst(type);
+    if (t->kind == TY_VARIANT && t->var->adt->kind == TY_ENUM && t->var->adt->enu->en->qname == "task::Wait" &&
+        tc.ast.IsTaskModule(t->var->adt->enu->en->line.fileidx) && !tc.ast.IsTaskModule(line.fileidx) &&
+        (t->var->variant->name == "Ticket" || t->var->variant->name == "GroupEnd"))
+        tc.Error(this, "task wait tickets are created by the executor");
     if ((IsFileReader(t) || IsOpenResult(t) || (t->kind == TY_VARIANT && IsOpenResult(t->var->adt))) &&
         !tc.ast.IsFileModule(line.fileidx)) tc.Error(this, "file resources can only be constructed by file::open_reader");
+    if ((IsGroup(t) || IsJoin(t)) && !tc.ast.IsTaskModule(line.fileidx))
+        tc.Error(this, "task groups and join handles are created by async scope and spawn");
     if (IsCoroutineFrame(t) && (tc.frames.empty() || !tc.frames.back().sf || !tc.frames.back().sf->corosource))
         tc.Error(this, "a coroutine frame must be created by calling its coroutine");
     if (t->kind == TY_VARIANT) {
@@ -698,6 +704,7 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
     for (size_t i = tc.frames[frameindex].varbase; i < tc.vars.size(); ++i) {
         auto local = tc.vars[i];
         if (tc.reachable && IsResource(local->type)) {
+            if (IsJoin(local->type)) continue;
             if (local->moved) continue;  // Its old bytes carry no cleanup obligation.
             if (IsOpenResult(local->type))
                 tc.Error(this, cat("consume file open result ", local->name, " before yield"),

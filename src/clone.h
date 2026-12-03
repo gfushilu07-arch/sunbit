@@ -166,6 +166,7 @@ inline Node *Call::Clone1(Ast &ast) const {
     for (auto t : tyargs) c->tyargs.push_back(ast.CloneExpansionType(t));
     c->implicit = implicit;
     c->intrinsic = intrinsic;
+    c->scopeop = scopeop;
     c->taskdriver = taskdriver;
     for (size_t i = 0; i < args.size(); i++)
         if (!IsDefaultArg(i)) c->args.push_back(args[i]->Clone(ast));
@@ -199,6 +200,7 @@ inline Node *RangeExpr::Clone1(Ast &ast) const {
 
 inline Node *Block::Clone1(Ast &ast) const {
     auto b = ast.New<Block>(line);
+    b->taskgroup = taskgroup;
     b->closebrace = closebrace;
     b->expansionboundary = expansionboundary;
     b->brokenat = brokenat;

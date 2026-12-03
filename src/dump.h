@@ -235,7 +235,8 @@ inline void DumpOperand(string &s, const Node *n, int ind, bool postfix = false)
 // The statements and tail of a block, one per line, through the closing
 // brace; Block and FunVal share the shape.
 inline void DumpBlockBody(string &s, const Block *b, int ind) {
-    for (auto st : b->stmts) {
+    for (size_t i = b->taskgroup ? 1 : 0; i < b->stmts.size(); ++i) {
+        auto st = b->stmts[i];
         NL(s, ind + 1);
         st->Dump(s, ind + 1);
         if (!EndsInBlock(st)) s += ";";
@@ -249,6 +250,7 @@ inline void DumpBlockBody(string &s, const Block *b, int ind) {
 }
 
 inline void Block::Dump(string &s, int ind) const {
+    if (taskgroup) Append(s, "async scope ", Is<VarDecl>(stmts.front())->names.front(), " ");
     if (auto vd = MultiAssignOf(this)) {
         for (size_t i = 1; i < stmts.size(); i++) {
             if (i > 1) s += ", ";

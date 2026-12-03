@@ -147,6 +147,47 @@ inline void CodeGen::EmitCallInto(Call *c, vector<Dst> &dsts) {
 // point may take (SFunction::takesloc); a fixed result lands in a
 // temporary like any other C value.
 inline vector<string> CodeGen::EmitExternCall(Call *c, FnSpec *sp) {
+    auto op = sp->sf->cname;
+    if (ast.IsTaskModule(sp->sf->line.fileidx) && op.starts_with("gs_task_")) {
+        auto an = CallArgNodes(c, sp->argtypes.size());
+        if (op == "gs_task_box_save" || op == "gs_task_box_take") {
+            auto id = Snapshot(sp->argtypes[0], GenXD(an[0], sp->argtypes[0]));
+            auto v = T();
+            if (op == "gs_task_box_save") {
+                auto t = sp->argtypes[1];
+                auto value = GenXD(an[1], t);
+                FixedLocal(t, v, value);
+                L("gs_task_save_bytes(", id, ", &", v, ", sizeof(", v, "));");
+                return {};
+            }
+            FixedLocal(sp->rets[0], v);
+            L("gs_task_take_bytes(", id, ", &", v, ", sizeof(", v, "));");
+            return {v};
+        }
+        if (op == "gs_task_install") {
+            auto &cb = taskcallbacks[curspec];
+            if (cb.empty()) {
+                auto &ki = sinfo.at(curspec);
+                cb = Unique("gs_task_adapter");
+                Append(protos, "static void ", cb, "(uint64_t, int64_t, int64_t, const gs_loc *);\n");
+                Append(code, "static void ", cb, "(uint64_t id, int64_t mode, int64_t sp, const gs_loc *at) { ",
+                       ki.cname, "(id, mode", ki.needssp ? ", sp" : "", ki.located ? ", at" : "", "); }\n");
+            }
+            auto id = GenXD(an[0], sp->argtypes[0]);
+            L("gs_task_bind_callback(", id, ", ", cb, ");");
+            return {};
+        }
+        if (op == "gs_task_tick" || op == "gs_task_end_scope") {
+            string args;
+            if (!an.empty()) Append(args, GenXD(an[0], sp->argtypes[0]), ", ");
+            taskdispatches.push_back({curspec, {nullptr, stknext, c->line}});
+            MarkFlush();
+            L(op == "gs_task_tick" ? "gs_task_drive_current(" : "gs_task_drain_close(",
+              args, SpTop(), ", ", CallerLoc(c->line), ");");
+            MarkReload();
+            return {};
+        }
+    }
     if (std::find(usedexterns.begin(), usedexterns.end(), sp) == usedexterns.end())
         usedexterns.push_back(sp);
     auto callee = sp->sf->dylib.empty() ? sp->sf->cname : DlCall(sp);

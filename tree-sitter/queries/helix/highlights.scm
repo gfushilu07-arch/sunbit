@@ -31,6 +31,7 @@
 (async_declaration name: (identifier) @function)
 (async_declaration name: (scoped_identifier name: (identifier) @function))
 (async_declaration "async" @keyword.storage.modifier)
+(async_scope_statement ["async" "scope"] @keyword.control)
 (await_expression "await" @keyword.control.return)
 (owned_type "own" @keyword.storage.modifier)
 (take_expression "take" @keyword)

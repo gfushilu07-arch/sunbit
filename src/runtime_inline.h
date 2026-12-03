@@ -4422,8 +4422,26 @@ R"GSRT(GS_API uint8_t gs_os_read_file(sl_u8 path, gs_rref out);
 GS_API uint64_t gs_file_reader_open(sl_u8 path, gs_i64 *error);
 GS_API int64_t gs_file_reader_read(uint64_t token, int64_t max, gs_rref out);
 GS_API int64_t gs_file_reader_close(uint64_t token);
-GS_API uint8_t gs_task_enter(void);
+GS_API uint8_t gs_task_enter(uint32_t job_limit);
 GS_API void gs_task_leave(void);
+GS_API uint64_t gs_task_next(void);
+GS_API void gs_task_requeue(void);
+GS_API uint64_t gs_task_group_open(void);
+GS_API uint8_t gs_task_group_cancel(uint64_t id);
+GS_API uint8_t gs_task_request_cancel(uint64_t id);
+GS_API uint8_t gs_task_cancelled(void);
+typedef void (*gs_task_callback)(uint64_t, int64_t, int64_t, const gs_loc *);
+GS_API uint64_t gs_task_spawn(uint64_t group);
+GS_API uint8_t gs_task_is_root(void);
+GS_API void gs_task_bind_callback(uint64_t id, gs_task_callback callback);
+GS_API void gs_task_drive_current(int64_t sp, const gs_loc *at);
+GS_API void gs_task_save_bytes(uint64_t id, const void *p, size_t size);
+GS_API void gs_task_take_bytes(uint64_t id, void *p, size_t size);
+GS_API void gs_task_wait(uint64_t target);
+GS_API void gs_task_finish(int64_t status, int64_t code);
+GS_API uint8_t gs_task_failed(void);
+GS_API int64_t gs_task_error(void);
+GS_API void gs_task_drain_close(uint64_t group, int64_t sp, const gs_loc *at);
 GS_API int64_t gs_os_read_file_range(sl_u8 path, int64_t offset, int64_t max, gs_rref out);
 GS_API uint8_t gs_os_write_file(sl_u8 path, sl_u8 data);
 GS_API uint8_t gs_os_write_file_atomic(sl_u8 path, sl_u8 data);
@@ -4672,17 +4690,6 @@ GS_API int64_t gs_file_reader_read(uint64_t token, int64_t max, gs_rref out) {
 GS_API int64_t gs_file_reader_close(uint64_t token) {
     return fclose((FILE *)(uintptr_t)token) == 0 ? 0 : errno;
 }
-
-)GSRT"
-R"GSRT(/* One root executor per runtime thread. No OS event loop is needed for
-   a checkpoint with a single runnable task. */
-static GS_TLS uint8_t gs_task_active;
-GS_API uint8_t gs_task_enter(void) {
-    if (gs_task_active) return 0;
-    gs_task_active = 1;
-    return 1;
-}
-GS_API void gs_task_leave(void) { gs_task_active = 0; }
 
 )GSRT"
 R"GSRT(/* Appends the whole file; on a failure, nothing. */
@@ -6047,6 +6054,386 @@ GS_API uint8_t gs_slice_pool_trim(gs_rref nodes, void *tree, sl_u8 items, int64_
         p.pos[l] = 0;
     }
     return (uint8_t)ok;
+}
+)GSRT"
+    ) },
+    { "runtime_tasks.h", string_view(
+R"GSRT(/* Single-threaded structured task executor. A public ticket names a slot and
+   its incarnation. The ready list uses indices so growing the table cannot
+   invalidate a link. Code that drives a frame can allocate more slots. */
+enum gs_task_kind { GS_TASK_FREE, GS_TASK_JOB, GS_TASK_GROUP };
+enum gs_task_state { GS_TASK_READY, GS_TASK_RUNNING, GS_TASK_WAITING, GS_TASK_ENDED };
+/* Codes exposed as task::CLOSED and task::CAPACITY. */
+enum gs_task_error_code { GS_TASK_CLOSED = -1, GS_TASK_CAPACITY = -2 };
+
+)GSRT"
+R"GSRT(typedef struct {
+    uint64_t id, parent, owner, scope, waiting;
+    uint32_t next;
+    uint8_t kind, state, cancelled, failed, live_box, terminal, dropping;
+    uint32_t children;
+    int64_t error;
+    void *box;
+    size_t size;
+    gs_task_callback callback;
+} gs_task_slot;
+
+)GSRT"
+R"GSRT(typedef struct {
+    gs_task_slot *slots;
+    uint32_t used, capacity, free_head, head, tail, jobs, job_limit;
+    uint64_t root, current;
+} gs_task_loop;
+
+)GSRT"
+R"GSRT(static GS_TLS gs_task_loop gs_tasks;
+/* Preserve the generation across consecutive task::run invocations. */
+static GS_TLS uint32_t gs_task_generation;
+
+)GSRT"
+R"GSRT(static gs_task_slot *gs_task_lookup(uint64_t id) {
+    uint32_t index = (uint32_t)id;
+    if (!index || index > gs_tasks.used) return NULL;
+    gs_task_slot *s = &gs_tasks.slots[index - 1];
+    return s->id == id ? s : NULL;
+}
+
+)GSRT"
+R"GSRT(static gs_task_slot *gs_task_allocate(uint8_t kind) {
+    uint32_t index = gs_tasks.free_head;
+    if (gs_task_generation == UINT32_MAX) return NULL;
+    if (index) {
+        gs_tasks.free_head = gs_tasks.slots[index - 1].next;
+    } else {
+        if (gs_tasks.used == gs_tasks.capacity) {
+            uint32_t old = gs_tasks.capacity;
+            uint32_t cap = !old ? 8 : old <= UINT32_MAX / 2 ? old * 2 : UINT32_MAX;
+            if (cap == old || SIZE_MAX / cap < sizeof(gs_task_slot)) return NULL;
+            void *slots = realloc(gs_tasks.slots, (size_t)cap * sizeof(gs_task_slot));
+            if (!slots) return NULL;
+            gs_tasks.slots = (gs_task_slot *)slots;
+            gs_tasks.capacity = cap;
+        }
+        index = ++gs_tasks.used;
+    }
+    gs_task_slot *s = &gs_tasks.slots[index - 1];
+    memset(s, 0, sizeof *s);
+    s->id = ((uint64_t)++gs_task_generation << 32) | index;
+    s->kind = kind;
+    return s;
+}
+
+)GSRT"
+R"GSRT(static void gs_task_release(gs_task_slot *s) {
+    uint32_t index = (uint32_t)s->id;
+    free(s->box);
+    if (s->kind == GS_TASK_JOB && s->parent) --gs_tasks.jobs;
+    s->box = NULL;
+    s->id = 0;
+    s->kind = GS_TASK_FREE;
+    s->next = gs_tasks.free_head;
+    gs_tasks.free_head = index;
+}
+
+)GSRT"
+R"GSRT(static void gs_task_enqueue(gs_task_slot *s) {
+    uint32_t index = (uint32_t)s->id;
+    s->state = GS_TASK_READY;
+    s->waiting = 0;
+    s->next = 0;
+    if (gs_tasks.tail) gs_tasks.slots[gs_tasks.tail - 1].next = index;
+    else gs_tasks.head = index;
+    gs_tasks.tail = index;
+}
+
+)GSRT"
+R"GSRT(GS_API uint8_t gs_task_enter(uint32_t job_limit) {
+    if (gs_tasks.root) return 0;
+    gs_task_slot *root = gs_task_allocate(GS_TASK_JOB);
+    if (!root) return 0;
+    gs_tasks.root = root->id;
+    gs_tasks.job_limit = job_limit;
+    gs_task_enqueue(root);
+    return 1;
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_task_leave(void) {
+    for (uint32_t i = 0; i < gs_tasks.used; ++i) free(gs_tasks.slots[i].box);
+    free(gs_tasks.slots);
+    memset(&gs_tasks, 0, sizeof gs_tasks);
+}
+
+)GSRT"
+R"GSRT(/* A tick belongs to one task until it yields, waits or finishes. */
+GS_API uint64_t gs_task_next(void) {
+    if (gs_tasks.current || !gs_tasks.head) return 0;
+    gs_task_slot *s = &gs_tasks.slots[gs_tasks.head - 1];
+    gs_tasks.head = s->next;
+    if (!gs_tasks.head) gs_tasks.tail = 0;
+    s->next = 0;
+    s->state = GS_TASK_RUNNING;
+    gs_tasks.current = s->id;
+    return s->id;
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_task_requeue(void) {
+    gs_task_slot *s = gs_task_lookup(gs_tasks.current);
+    if (s && s->state == GS_TASK_RUNNING) {
+        gs_tasks.current = 0;
+        gs_task_enqueue(s);
+    }
+}
+
+)GSRT"
+R"GSRT(GS_API uint64_t gs_task_group_open(void) {
+    uint64_t owner = gs_tasks.current;
+    gs_task_slot *job = gs_task_lookup(owner);
+    if (!job) return 0;
+    uint64_t parent = job->scope;
+    gs_task_slot *group = gs_task_allocate(GS_TASK_GROUP);
+    if (!group) return 0;
+    group->parent = parent;
+    group->owner = owner;
+    gs_task_lookup(owner)->scope = group->id;
+    return group->id;
+}
+
+)GSRT"
+R"GSRT(static uint8_t gs_task_group_close(uint64_t id) {
+    gs_task_slot *g = gs_task_lookup(id);
+    gs_task_slot *job = gs_task_lookup(gs_tasks.current);
+    if (!g || !job || g->kind != GS_TASK_GROUP || g->owner != job->id || job->scope != id) return 0;
+    if (g->children) return 0;
+    for (uint32_t i = 0; i < gs_tasks.used; ++i) {
+        gs_task_slot *s = &gs_tasks.slots[i];
+        if (s->kind == GS_TASK_JOB && s->parent == id) gs_task_release(s);
+    }
+    job->scope = g->parent;
+    gs_task_release(g);
+    return 1;
+}
+
+)GSRT"
+R"GSRT(static void gs_task_cancel_job(gs_task_slot *job) {
+    if (job->state == GS_TASK_ENDED) return;
+    job->cancelled = 1;
+    if (job->state == GS_TASK_WAITING) gs_task_enqueue(job);
+}
+
+)GSRT"
+R"GSRT(static void gs_task_cancel_descendants(uint64_t group) {
+    for (uint32_t i = 0; i < gs_tasks.used; ++i) {
+        gs_task_slot *s = &gs_tasks.slots[i];
+        if (s->kind != GS_TASK_JOB) continue;
+        uint64_t p = s->parent;
+        while (p && p != group) {
+            gs_task_slot *ancestor = gs_task_lookup(p);
+            if (!ancestor) break;
+            p = ancestor->parent;
+        }
+        if (p == group) gs_task_cancel_job(s);
+    }
+}
+
+)GSRT"
+R"GSRT(GS_API uint8_t gs_task_group_cancel(uint64_t id) {
+    gs_task_slot *g = gs_task_lookup(id);
+    if (!g || g->kind != GS_TASK_GROUP || g->owner != gs_tasks.current) return 0;
+    gs_task_cancel_job(gs_task_lookup(g->owner));
+    gs_task_cancel_descendants(id);
+    return 1;
+}
+
+)GSRT"
+R"GSRT(GS_API uint8_t gs_task_request_cancel(uint64_t id) {
+    gs_task_slot *s = gs_task_lookup(id);
+    if (!s || s->kind != GS_TASK_JOB || !s->parent) return 0;
+    gs_task_slot *g = gs_task_lookup(s->parent);
+    if (!g || g->owner != gs_tasks.current) return 0;
+    gs_task_cancel_job(s);
+    for (uint32_t i = 0; i < gs_tasks.used; ++i) {
+        gs_task_slot *scope = &gs_tasks.slots[i];
+        if (scope->kind == GS_TASK_GROUP && scope->owner == id) gs_task_cancel_descendants(scope->id);
+    }
+    return 1;
+}
+
+)GSRT"
+R"GSRT(GS_API uint8_t gs_task_cancelled(void) {
+    gs_task_slot *job = gs_task_lookup(gs_tasks.current);
+    return job && job->cancelled;
+}
+
+)GSRT"
+R"GSRT(GS_API uint8_t gs_task_failed(void) {
+    gs_task_slot *s = gs_task_lookup(gs_tasks.current);
+    return s && s->failed;
+}
+GS_API int64_t gs_task_error(void) { return gs_task_lookup(gs_tasks.current)->error; }
+GS_API uint8_t gs_task_is_root(void) { return gs_tasks.current == gs_tasks.root; }
+
+)GSRT"
+R"GSRT(GS_API uint64_t gs_task_spawn(uint64_t group) {
+    gs_task_slot *owner = gs_task_lookup(gs_tasks.current);
+    gs_task_slot *g = gs_task_lookup(group);
+    if (!owner) abort();
+    int closed = owner->dropping || !g || g->kind != GS_TASK_GROUP || g->owner != owner->id;
+    gs_task_slot *s = !closed && gs_tasks.jobs < gs_tasks.job_limit ? gs_task_allocate(GS_TASK_JOB) : NULL;
+    if (!s) {
+        if (!owner->failed) {
+            owner->failed = 1;
+            owner->error = closed ? GS_TASK_CLOSED : GS_TASK_CAPACITY;
+        }
+        return 0;
+    }
+    ++gs_tasks.jobs;
+    s->scope = s->parent = group;
+    s->cancelled = gs_task_lookup(gs_tasks.current)->cancelled;
+    ++gs_task_lookup(group)->children;
+    gs_task_enqueue(s);
+    return s->id;
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_task_save_bytes(uint64_t id, const void *p, size_t size) {
+    gs_task_slot *s = gs_task_lookup(id);
+    if (!s || s->kind != GS_TASK_JOB || s->live_box) abort();
+    if (!s->box || s->size != size) {
+        void *box = realloc(s->box, size ? size : 1);
+        if (!box) abort();
+        s->box = box;
+        s->size = size;
+    }
+    memcpy(s->box, p, size);
+    s->live_box = 1;
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_task_take_bytes(uint64_t id, void *p, size_t size) {
+    gs_task_slot *s = gs_task_lookup(id);
+    if (!s || !s->live_box || s->size != size) abort();
+    memcpy(p, s->box, size);
+    s->live_box = 0;
+    if (s->state == GS_TASK_ENDED) gs_task_release(s);
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_task_bind_callback(uint64_t id, gs_task_callback callback) {
+    gs_task_slot *s = gs_task_lookup(id);
+    if (!s || s->callback || !callback) abort();
+    s->callback = callback;
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_task_drive_current(int64_t sp, const gs_loc *at) {
+    gs_task_slot *s = gs_task_lookup(gs_tasks.current);
+    if (!s || !s->callback || s->state != GS_TASK_RUNNING) abort();
+    s->dropping = s->cancelled || s->failed;
+    s->callback(s->id, s->dropping ? 2 : 1, sp, at);
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_task_wait(uint64_t target) {
+    gs_task_slot *s = gs_task_lookup(gs_tasks.current), *t = gs_task_lookup(target);
+    if (!s) abort();
+    gs_task_slot *group = t && t->kind == GS_TASK_JOB ? gs_task_lookup(t->parent) : t;
+    if (!group || group->kind != GS_TASK_GROUP || group->owner != s->id) {
+        if (!s->failed) { s->failed = 1; s->error = GS_TASK_CLOSED; }
+        gs_task_requeue();
+        return;
+    }
+    if (t->kind == GS_TASK_JOB && t->state == GS_TASK_ENDED && t->terminal == 2)
+        gs_task_cancel_job(s);
+    if (s->failed || s->cancelled || (t->kind == GS_TASK_GROUP ? !t->children : t->state == GS_TASK_ENDED)) {
+        gs_task_requeue();
+        return;
+    }
+    s->waiting = target;
+    s->state = GS_TASK_WAITING;
+    gs_tasks.current = 0;
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_task_finish(int64_t status, int64_t code) {
+    gs_task_slot *s = gs_task_lookup(gs_tasks.current);
+    if (!s || s->state != GS_TASK_RUNNING || !s->parent) abort();
+    gs_task_slot *g = gs_task_lookup(s->parent);
+    if (!g || !g->children) abort();
+    s->state = GS_TASK_ENDED;
+    s->terminal = s->failed || status == 1 ? 1 : s->cancelled ? 2 : (uint8_t)status;
+    --g->children;
+    if (status == 1 || s->failed) {
+        gs_task_slot *owner = gs_task_lookup(g->owner);
+        if (!owner->failed) { owner->failed = 1; owner->error = s->failed ? s->error : code; }
+        gs_task_cancel_descendants(g->id);
+        if (owner->state == GS_TASK_WAITING) gs_task_enqueue(owner);
+    }
+    for (uint32_t i = 0; i < gs_tasks.used; ++i) {
+        gs_task_slot *w = &gs_tasks.slots[i];
+        if (w->state == GS_TASK_WAITING && (w->waiting == s->id || (!g->children && w->waiting == g->id))) {
+            if (w->waiting == s->id && s->terminal == 2) w->cancelled = 1;
+            gs_task_enqueue(w);
+        }
+    }
+    gs_tasks.current = 0;
+}
+
+)GSRT"
+R"GSRT(static void gs_task_unqueue(uint32_t target) {
+    uint32_t previous = 0, n = gs_tasks.head;
+    while (n && n != target) { previous = n; n = gs_tasks.slots[n-1].next; }
+    if (!n) return;
+    uint32_t next = gs_tasks.slots[n-1].next;
+    if (previous) gs_tasks.slots[previous-1].next = next;
+    else gs_tasks.head = next;
+    if (gs_tasks.tail == n) gs_tasks.tail = previous;
+}
+
+)GSRT"
+R"GSRT(/* Early exits close cold or paused children before the parent's lexical
+   resources. The cooperative operations currently supported have no pending
+   host acknowledgements. Reacquire slots after every application callback. */
+GS_API void gs_task_drain_close(uint64_t group, int64_t sp, const gs_loc *at) {
+    uint64_t owner = gs_tasks.current;
+    gs_task_slot *g = gs_task_lookup(group);
+    if (!g || g->kind != GS_TASK_GROUP || g->owner != owner) abort();
+    if (g->children) gs_task_cancel_descendants(group);
+    /* Visit the jobs of an open scope before dropping the frame that owns
+       that scope. Even a deeply nested tree uses one drop callback at a
+       time. Its lexical close calls will only release already empty groups. */
+    uint64_t scan = group;
+    uint32_t i = 0;
+    while (gs_task_lookup(scan)->children) {
+        gs_task_slot *s = NULL;
+        while (i < gs_tasks.used) {
+            s = &gs_tasks.slots[i++];
+            if (s->kind == GS_TASK_JOB && s->parent == scan && s->state != GS_TASK_ENDED) break;
+            s = NULL;
+        }
+        if (!s) abort();
+        uint64_t inner = s->scope;
+        while (inner != s->parent) {
+            gs_task_slot *nested = gs_task_lookup(inner);
+            if (!nested || nested->owner != s->id) abort();
+            if (nested->children) break;
+            inner = nested->parent;
+        }
+        if (inner != s->parent) { scan = inner; i = 0; continue; }
+        if (s->state == GS_TASK_READY) gs_task_unqueue((uint32_t)s->id);
+        s->cancelled = 1;
+        s->state = GS_TASK_RUNNING;
+        gs_tasks.current = s->id;
+        gs_task_drive_current(sp, at);
+        gs_tasks.current = owner;
+        if (!gs_task_lookup(scan)->children && scan != group) {
+            gs_task_slot *parent = gs_task_lookup(gs_task_lookup(scan)->owner);
+            scan = parent->parent;
+            i = (uint32_t)parent->id - 1;
+        }
+    }
+    if (!gs_task_group_close(group)) abort();
 }
 )GSRT"
     ) },

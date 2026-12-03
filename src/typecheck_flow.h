@@ -24,7 +24,7 @@ inline void TypeCheck::ResourceExit(int scope, int base, bool apply) {
     if (!ast.hasresources || !reachable) return;
     for (int i = 0; i < (int)vars.size(); ++i) {
         auto v = vars[i];
-        if (!IsResource(v->type) || !v->assigned || v->moved) continue;
+        if (!IsResource(v->type) || IsJoin(v->type) || !v->assigned || v->moved) continue;
         if (v->reserved) {
             if (apply && v->cleanupscope >= scope) {
                 v->moved = v->reserved;

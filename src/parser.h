@@ -2198,6 +2198,27 @@ struct Parser {
     // One statement of b, or its tail; returns false once the block has
     // ended (its `}` consumed, by a guard's rest of the block included).
     bool ParseStatement(Block *b) {
+        if (lex.tok == T_IDENT && lex.attr == "async" && lex.PeekTok() == T_IDENT) {
+            auto ahead = lex;
+            ahead.Next();
+            if (ahead.attr == "scope") {
+                auto l = CurLine();
+                if (!curfn || !curfn->isasync) Error("async scope requires an enclosing async fn");
+                lex.Next();
+                lex.Next();
+                auto binding = New<VarDecl>(CurLine(), false);
+                binding->names.push_back(ExpectIdent("async scope binding"));
+                Finish(binding);
+                auto body = ParseBlockExpr("async scope");
+                body->line = l;
+                body->taskgroup = true;
+                body->stmts.insert(body->stmts.begin(), binding);
+                if (body->brokenat >= 0) ++body->brokenat;
+                b->stmts.push_back(body);
+                IsNext(T_SEMI);
+                return true;
+            }
+        }
         if (AtCoro() || AtInline() || AtCheckfree() || AtDeprecated()) goto nestedfndecl;
         switch (lex.tok) {
             case T_LET: case T_VAR: case T_CONST: case T_REUSABLE: {

@@ -2246,6 +2246,7 @@ def main():
                     r.ok(f"runtime {name}")
         r.show_task(runtime_lifecycle, "runtime_threads_lifecycle", "threads")
         r.show_task(runtime_lifecycle, "runtime_trim_memory", "runtime")
+        r.show_task(runtime_lifecycle, "runtime_task_slots", "runtime")
 
         # Library builds' C hosts, each built with the C the compiler writes for
         # its program (--header). host_exit's ends the program with goose_exit

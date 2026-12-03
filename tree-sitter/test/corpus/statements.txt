@@ -367,3 +367,40 @@ fn f() {
         (binary_expression
           (identifier)
           (identifier))))))
+
+========================================
+Lexical async task group
+========================================
+
+async fn work() {
+    async scope g { g.cancel(); }
+}
+fn scope(async: i64) -> i64 { return async; }
+
+---
+
+(source_file
+  (async_declaration
+    (identifier)
+    (parameters)
+    (block
+      (async_scope_statement
+        (identifier)
+        (block
+          (expression_statement
+            (call_expression
+              (field_expression
+                (identifier)
+                (identifier))
+              (argument_list)))))))
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (primitive_type)))
+    (primitive_type)
+    (block
+      (expression_statement
+        (return_expression
+          (identifier))))))

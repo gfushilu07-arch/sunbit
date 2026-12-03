@@ -1113,6 +1113,7 @@ NODE(Call)
     // (TypeCheck::ConstNamesIn).
     bool implicit = false;
     bool intrinsic = false;     // A compiler-generated call with fixed builtin semantics.
+    bool scopeop = false;       // Lexical task-group entry or exit.
     SFunction *taskdriver = nullptr; // Exact private child driver selected by await lowering.
     // Filled by typecheck: exactly one resolution among these.
     FnSpec *spec = nullptr;             // A direct call to one specialization.
@@ -1253,6 +1254,7 @@ NODE_END
 // A { stmt* expr? } sequence; tail is the value-producing trailing expression.
 NODE(Block)
     BCE_WALK
+    bool taskgroup = false;  // The first declaration binds the source scope name.
     vector<Node *> stmts;
     Node *tail = nullptr;
     Line closebrace;            // The written '}', when this is a lexical block.
@@ -1609,6 +1611,8 @@ struct SStruct {
     Line end;                   // As SFunction::end.
     string_view doc;            // As SFunction::doc.
     bool filereader = false;  // The standard library file resource declaration.
+    bool taskgroup = false;   // A capability introduced by an async scope.
+    bool taskjoin = false;    // One claim on a result owned by a group.
     FnSpec *coroframe = nullptr; // Specialization that owns this private activation layout.
     TypeExpr *driverref = nullptr; // Unique driver borrow of a frame with a close obligation.
     bool isroot = false;       // Explicit owning layout (docs/design/root_structs.md).
@@ -1767,7 +1771,9 @@ inline bool IsOpenResult(const TypeExpr *t) {
 inline bool IsOwnedFrame(const TypeExpr *t) {
     return t && IsCoroutineFrame(t) && t->struc->st->driverref;
 }
-inline bool IsResource(const TypeExpr *t) { return IsFileReader(t) || IsOpenResult(t) || IsOwnedFrame(t); }
+inline bool IsJoin(const TypeExpr *t) { return t && t->kind == TY_STRUCT && t->struc->st->taskjoin; }
+inline bool IsGroup(const TypeExpr *t) { return t && t->kind == TY_STRUCT && t->struc->st->taskgroup; }
+inline bool IsResource(const TypeExpr *t) { return IsFileReader(t) || IsOpenResult(t) || IsOwnedFrame(t) || IsJoin(t); }
 
 // One checked variable: a global, local, parameter, or binding (for/match/
 // function value). Created per specialization, so generic code has concrete
