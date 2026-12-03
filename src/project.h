@@ -13,6 +13,20 @@ struct ProjectManifest {
     map<string, ProjectPackage> packages;
 };
 
+// The lock is versioned. HTTP userinfo can be a token even without a
+// password; an SSH login such as ssh://git@host is a transport identity.
+inline bool ProjectUrlHasCredentials(const string &url) {
+    auto scheme = url.find("://");
+    if (scheme == string::npos) return false;
+    auto start = scheme + 3;
+    auto authority = url.substr(start, url.find_first_of("/?#", start) - start);
+    auto at = authority.rfind('@');
+    if (at == string::npos) return false;
+    auto protocol = url.substr(0, scheme);
+    for (char &c : protocol) c = (char)tolower((unsigned char)c);
+    return protocol != "ssh" || authority.substr(0, at).find(':') != string::npos;
+}
+
 inline ProjectManifest ReadProject(const string &path, const SourceProvider &sources = {}) {
     ProjectManifest project;
     project.path = ForwardSlashes(AbsolutePath(path));
@@ -23,7 +37,7 @@ inline ProjectManifest ReadProject(const string &path, const SourceProvider &sou
     } else if (!LoadSource(project.path, source))
         throw CompileError { cat("cannot read project manifest: ", project.path) };
     auto file = ParseBuildFile(project.path, source);
-    file.CheckKeys({ "format", "name", "entry", "paths" });
+    file.CheckKeys({ "format", "name", "entry", "paths", "git" });
     auto required = [&](const string &key) -> const BuildValue & {
         auto value = file.Get(key);
         if (!value) throw CompileError { cat(file.path, ": missing project key ", key) };
@@ -56,21 +70,37 @@ inline ProjectManifest ReadProject(const string &path, const SourceProvider &sou
     std::error_code ec;
     if (!(sources && sources(project.entry)) && !filesystem::is_regular_file(project.entry, ec))
         throw problem(entry, cat("entry is not a source file: ", project.entry));
-    if (auto paths = file.Get("paths")) {
-        if (paths->kind != BuildValue::LIST) throw problem(*paths, "paths must be a list");
-        for (auto &row : paths->list) {
-            if (row.kind != BuildValue::LIST || row.list.size() != 2)
-                throw problem(row, "paths entries are [package name, relative directory]");
+    for (auto &key : file.order) {
+        if (key != "paths" && key != "git") continue;
+        auto &rows = *file.Get(key);
+        if (rows.kind != BuildValue::LIST) throw problem(rows, cat(key, " must be a list"));
+        bool local = key == "paths";
+        for (auto &row : rows.list) {
+            if (row.kind != BuildValue::LIST || row.list.size() != (local ? 2u : 3u))
+                throw problem(row, local ? "paths entries are [package name, relative directory]"
+                                         : "git entries are [package name, repository, ref]");
             auto &name = text(row.list[0], "package name");
             if (!IsIdentStart(name.front()) || !std::all_of(name.begin(), name.end(), IsIdentCont) ||
                 Lexer(file.path, name.c_str()).tok != T_IDENT)
-                throw problem(row, cat("invalid import name in paths: ", name));
+                throw problem(row, cat("invalid import name in ", key, ": ", name));
             PackageSource source;
-            source.text = relative(row.list[1], "paths");
-            source.ispath = true;
-            source.dir = PackageDir((dir / source.text).string());
+            if (local) {
+                source.text = relative(row.list[1], "paths");
+                source.ispath = true;
+                source.dir = PackageDir((dir / source.text).string());
+            } else {
+                auto &repo = text(row.list[1], "git repository");
+                auto &ref = text(row.list[2], "git ref");
+                if (ProjectUrlHasCredentials(repo))
+                    throw problem(row, cat("use a Git credential helper or SSH agent for ", name));
+                try {
+                    source = GitPackageSource(repo, ref);
+                } catch (CompileError &e) {
+                    throw problem(row, e.msg);
+                }
+            }
             if (!project.packages.emplace(name, ProjectPackage { source, row.line }).second)
-                throw problem(row, cat("duplicate package in paths: ", name));
+                throw problem(row, cat("duplicate package in ", key, ": ", name));
         }
     }
     return project;

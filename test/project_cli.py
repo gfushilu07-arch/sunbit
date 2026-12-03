@@ -117,6 +117,27 @@ def check(bit, work):
     module.write_text('import packindex from "./other";\n', encoding="utf-8")
     invalid(config, path.as_posix() + ":4", module, 1)
 
+    git_source = work / "git package"
+    git_source.mkdir()
+    (git_source / "greet.goose").write_text("namespace greet;\nfn value() -> i64 { return 19; }\n",
+                                            encoding="utf-8")
+    for args in (["init", "-q"], ["add", "greet.goose"],
+                 ["-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "library"],
+                 ["tag", "edition@1"]):
+        run_process(["git", *args], cwd=git_source, env=env)
+    url = git_source.as_uri()
+    entry.write_text("import greet;\nfn main() { print(greet::value()); }\n", encoding="utf-8")
+    git_config = manifest("gitapp") + f'git = [["greet", "{url}", "edition@1"]];\n'
+    path.write_text(git_config, encoding="utf-8")
+    missing = run("check", "--project", path, "--offline", status=1)
+    assert "not fetched" in missing.stderr, missing
+    assert run("run", "--project", path).stdout == "19\n"
+    assert run("run", "--project", path, "--offline").stdout == "19\n"
+    invalid(git_config + 'paths = [["greet", "dep"]];', "duplicate package", path, 5)
+    invalid(git_config.replace(url, "https://user:sample@example.invalid/lib"),
+            "credential helper", path, 4)
+    invalid(git_config.replace(', "edition@1"', ''), "git entries", path, 4)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

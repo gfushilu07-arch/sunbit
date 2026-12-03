@@ -32,6 +32,10 @@ The entry and package directories are relative to the manifest. An
 `import packindex;` uses the declared directory. An entry file that also
 declares the source can be used as long as both paths resolve to the same
 directory. The compiler only opens packages reached by an import.
+To use a Git source, declare its name, repository and ref in the manifest,
+for example `git = [["mylib", "https://git.example.org/team/mylib.git", "v1.0"]];`.
+Each package has one source across both lists. Use a Git credential helper
+or an SSH agent for private repositories.
 The running program resolves data files from the caller's working directory.
 Passing an explicit source file selects the original file mode.
 `bit lsp` reads the manifest directly inside each workspace folder supplied

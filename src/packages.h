@@ -38,6 +38,33 @@ inline bool IsPathSource(const string &text) {
            text.rfind(".\\", 0) == 0 || text.rfind("..\\", 0) == 0 || IsAbsoluteSource(text);
 }
 
+// Resolve the two separate fields of a project Git declaration. Source-file
+// imports use the same URL and ref rules after splitting their text below.
+inline PackageSource GitPackageSource(const string &repo, const string &ref) {
+    PackageSource s;
+    s.text = cat(repo, "@", ref);
+    s.ref = ref;
+    if (repo.find("://") != string::npos || repo.find('@') != string::npos) {
+        s.url = repo;
+    } else {
+        auto slashes = (int)std::count(repo.begin(), repo.end(), '/');
+        if (slashes == 1) s.url = cat("https://github.com/", repo);
+        else if (slashes >= 2) s.url = cat("https://", repo);
+        else throw CompileError { cat("the git source ", s.text, " is not owner/repo@ref, "
+                                      "host/owner/repo@ref or a URL") };
+    }
+    if (s.ref.empty() || s.url.empty() || IsPathSource(repo))
+        throw CompileError { cat("the git source ", s.text, " needs a repository and a ref") };
+    if (s.url[0] == '-' || s.ref[0] == '-')
+        throw CompileError { cat("the git source ", s.text, " has a repository or ref starting "
+                                 "with '-', which git would take for an option") };
+    // No git ref starts with '.', and the ref names a directory in the cache.
+    if (s.ref[0] == '.')
+        throw CompileError { cat("the git source ", s.text, " has a ref starting with '.', "
+                                 "which no tag, branch or commit does") };
+    return s;
+}
+
 // Reads a source as written in a file in `fromdir`. A path is resolved from
 // there; a git source is `host/owner/repo@ref`, `owner/repo@ref` for
 // GitHub, or any URL git takes with `@ref` behind it. Throws for a shape
@@ -56,27 +83,7 @@ inline PackageSource ParsePackageSource(const string &text, const string &fromdi
     if (at == string::npos || at == 0 || text.find(':', at) != string::npos)
         throw CompileError { cat("the git source ", text, " needs a ref: host/owner/repo@tag, "
                                  "@branch or @commit") };
-    s.ref = text.substr(at + 1);
-    auto repo = text.substr(0, at);
-    if (repo.find("://") != string::npos || repo.find('@') != string::npos) {
-        s.url = repo;
-    } else {
-        auto slashes = (int)std::count(repo.begin(), repo.end(), '/');
-        if (slashes == 1) s.url = cat("https://github.com/", repo);
-        else if (slashes >= 2) s.url = cat("https://", repo);
-        else throw CompileError { cat("the git source ", text, " is not owner/repo@ref, "
-                                      "host/owner/repo@ref or a URL") };
-    }
-    if (s.ref.empty() || s.url.empty())
-        throw CompileError { cat("the git source ", text, " needs a repository and a ref") };
-    if (s.url[0] == '-' || s.ref[0] == '-')
-        throw CompileError { cat("the git source ", text, " has a repository or ref starting "
-                                 "with '-', which git would take for an option") };
-    // No git ref starts with '.', and the ref names a directory in the cache.
-    if (s.ref[0] == '.')
-        throw CompileError { cat("the git source ", text, " has a ref starting with '.', "
-                                 "which no tag, branch or commit does") };
-    return s;
+    return GitPackageSource(text.substr(0, at), text.substr(at + 1));
 }
 
 // Whether two sources name the same place: the same directory, or the same
