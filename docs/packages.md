@@ -60,6 +60,11 @@ with only path dependencies. `bit fetch`, `bit check`, `bit build` and
 `bit run` read the lock. They report a missing or stale lock with the
 command to regenerate it. After `bit fetch`, `bit build --locked --offline`
 can use the pinned Git objects without querying tags or branches.
+The CLI and editor verify cached worktrees and recursive submodules against
+the lock. An offline check reports the affected package and commit when
+source files differ or extra files are present. An online `bit fetch` can
+publish a clean checkout alongside the old one. The editor only reads the
+cache and refreshes the project after a saved lock change.
 
 ## 1. Running and building
 

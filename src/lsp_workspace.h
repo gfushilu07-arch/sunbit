@@ -34,6 +34,7 @@ struct Root {
     string path, key;               // CanonicalPath and PathKey.
     bool configured = false;        // An entry file the editor configured, else an open file.
     bool project = false;           // path identifies a workspace folder's manifest.
+    string lockkey;
     string entrykey;                // Actual entry of the last project analysis.
     bool incomplete = false;        // Retry on file creation when a dependency was missing.
     unique_ptr<Analysis> analysis;  // The latest that got past resolution, which queries read.
@@ -45,7 +46,7 @@ struct Root {
     chrono::steady_clock::time_point due;
 
     // Whether the root is the file or its latest attempt reached it.
-    bool Reaches(const string &k) const { return k == key || k == entrykey || files.count(k) > 0; }
+    bool Reaches(const string &k) const { return k == key || k == entrykey || k == lockkey || files.count(k) > 0; }
 };
 
 struct Workspace {
@@ -183,7 +184,8 @@ struct Workspace {
         for (auto &[key, path] : entries)
             if (!FindRoot(key) && !IsProjectEntry(key)) AddRoot(path, true);
         for (auto &[key, doc] : open)
-            if (!(sunbit_driver && BaseName(doc.path) == "bit.project") && !Reached(key))
+            if (!(sunbit_driver && (BaseName(doc.path) == "bit.project" || BaseName(doc.path) == "bit.lock")) &&
+                !Reached(key))
                 AddRoot(doc.path, false);
     }
 
@@ -221,6 +223,7 @@ struct Workspace {
             if (TextOf(it->second) || PathExists(it->second)) {
                 if (!root) root = AddRoot(it->second, false);
                 root->project = true;
+                root->lockkey = PathKey(cat(DirOf(it->second), "bit.lock"));
             } else if (root) {
                 RemoveRoot(root);
                 PruneUnreached();
@@ -345,7 +348,10 @@ struct Workspace {
                     r.entrykey.clear();
                     auto project = ReadProject(r.path, sources);
                     r.entrykey = PathKey(project.entry);
-                    ParseProgram(ast, project.entry, stdlibdirs, DirOf(exe), sources, &project);
+                    ProjectResolution resolution(project, ProjectResolution::UseLock);
+                    resolution.Read();
+                    ParseProgram(ast, project.entry, stdlibdirs, DirOf(exe), sources, &project, &resolution);
+                    if (ast.errors.empty()) resolution.VerifyGraph();
                 } else ParseProgram(ast, r.path, stdlibdirs, DirOf(exe), sources);
                 ResolveTypeNames(ast);
                 an->parsed = true;

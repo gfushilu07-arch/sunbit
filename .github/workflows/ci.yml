@@ -107,6 +107,7 @@ jobs:
           python test/project_cli.py --exe "$compiler"
           python test/project_lsp.py --exe "$compiler"
           python test/project_lock.py --exe "$compiler"
+          python test/project_cache.py --exe "$compiler"
           python test/release_retries.py --exe "$compiler"
           python test/logq_cli.py --exe "$compiler" ${{ runner.os == 'Linux' && '--measure' || '' }}
           python test/packidx_cli.py --exe "$compiler"

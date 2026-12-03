@@ -2,6 +2,8 @@
 import argparse
 import os
 from pathlib import Path
+import json
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -25,6 +27,11 @@ def check(bit, work):
         (library / "dep.goose").write_text("namespace dep;\nfn answer() -> i64 { return 42; }\n",
                                            encoding="utf-8")
 
+    lockfile = folder / "bit.lock"
+    def lock():
+        subprocess.run([bit, "lock"], cwd=folder, check=True, capture_output=True,
+                       env={**os.environ, "SUNBIT_HOME": str(work / "cli cache")})
+    lock()
     with patch.dict(os.environ, SUNBIT_HOME=str(work / "empty cache"), PATH=""):
         client = Client(bit, work)
     folder_uri, uri, manifest_uri = map(uri_of, (folder, entry, manifest))
@@ -38,9 +45,9 @@ def check(bit, work):
         assert location and location["uri"] == uri_of(work / directory / "dep.goose"), location
         assert client.published[uri.lower()] == [], client.published
 
-    def changed():
+    def changed(file=manifest):
         client.send("workspace/didChangeWatchedFiles",
-                    {"changes": [{"uri": manifest_uri, "type": 2}]}, request=False)
+                    {"changes": [{"uri": uri_of(file), "type": 2}]}, request=False)
 
     try:
         client.request("initialize", {"processId": None, "capabilities": {},
@@ -52,14 +59,21 @@ def check(bit, work):
         points_to("first")
         manifest.write_text(config.replace("../first", "../second"), encoding="utf-8")
         changed()
+        assert not definition()
+        assert any("stale" in d["message"] for d in client.published[uri.lower()])
+        lock()
+        changed(lockfile)
         points_to("second")
         manifest.write_text(config.replace("../first", "../missing"), encoding="utf-8")
-        changed()
-        assert not definition()
-        assert any("not a directory" in d["message"] for d in client.published[uri.lower()])
         (work / "missing").mkdir()
         added = work / "missing" / "dep.goose"
         added.write_bytes((work / "first" / "dep.goose").read_bytes())
+        lock()
+        (work / "missing").rename(work / "not yet available")
+        changed()
+        assert not definition()
+        assert any("not a directory" in d["message"] for d in client.published[uri.lower()])
+        (work / "not yet available").rename(work / "missing")
         client.send("workspace/didChangeWatchedFiles", {"changes": [
             {"uri": uri_of(added), "type": 1}]}, request=False)
         points_to("missing")
@@ -69,6 +83,7 @@ def check(bit, work):
         assert not definition()
         assert any("format" in d["message"] for d in client.published[manifest_uri.lower()])
         manifest.write_text(config, encoding="utf-8")
+        lock()
         changed()
         points_to("first")
         assert client.published[manifest_uri.lower()] == []
@@ -84,13 +99,20 @@ def check(bit, work):
 
         # The editor process has an empty cache and no Git on PATH. An
         # unfetched source must report the offline remedy at the import.
+        url = "https://example.invalid/other.git"
+        oid = "1" * 40
+        snapshot = json.loads(lockfile.read_bytes())
+        snapshot["roots"].append("other")
+        snapshot["packages"].append(dict(name="other", kind="git", url=url, ref="v1", commit=oid,
+                                         objectFormat="sha1", requires=[]))
+        lockfile.write_text(json.dumps(snapshot), encoding="utf-8")
+        overlay = f'import other from "{url}@v1";\n' + source
         client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
-                    "contentChanges": [{"text": source.replace("import dep;",
-                    'import other from "https://example.invalid/other.git@v1";\nimport dep;')}]},
-                    request=False)
+                    "contentChanges": [{"text": overlay}]}, request=False)
         client.request("workspace/symbol", {"query": "answer"})
         assert any("bit fetch" in d["message"] and d["range"]["start"]["line"] == 0
                    for d in client.published[uri.lower()]), client.published
+        assert not (work / "empty cache").exists()
         client.request("shutdown", None)
         client.send("exit", None, request=False)
         assert client.p.wait(timeout=10) == 0

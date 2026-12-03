@@ -47,13 +47,16 @@ inline string ResolveGitCommit(const PackageSource &s) {
 
 // Hex8 is only the bucket name. Keep a full URL marker per slot so even
 // repositories whose hashes collide have independent source and build dirs.
-inline string ProjectRepoKey(const string &url) {
+inline string ProjectRepoKey(const string &url, bool create) {
     auto prefix = cat("locked/", Hex8(url));
     auto base = cat(GooseHome(), "/pkg/", prefix);
     std::error_code ec;
-    filesystem::create_directories(base, ec);
-    if (ec) throw CompileError { cat("cannot create Git package cache: ", ec.message()) };
-    FileLock lock(base + "/repos.lock", "waiting for the Git package cache");
+    optional<FileLock> lock;
+    if (create) {
+        filesystem::create_directories(base, ec);
+        if (ec) throw CompileError { cat("cannot create Git package cache: ", ec.message()) };
+        lock.emplace(base + "/repos.lock", "waiting for the Git package cache");
+    }
     for (size_t slot = 0;; slot++) {
         auto key = cat(prefix, "/", slot);
         auto marker = cat(GooseHome(), "/pkg/", key, "/url");
@@ -62,6 +65,7 @@ inline string ProjectRepoKey(const string &url) {
             if (value == url) return key;
         } else {
             if (PathExists(marker)) throw CompileError { cat("cannot read Git URL marker ", marker) };
+            if (!create) return "";
             if (!WriteFileIfChanged(marker, url)) throw CompileError { cat("cannot record Git URL at ", marker) };
             return key;
         }
@@ -70,7 +74,7 @@ inline string ProjectRepoKey(const string &url) {
 
 inline bool CleanGitCheckout(const string &git, const string &dir, const PackageSource &s, const string &oid) {
     auto line = [&](const vector<string> &args) {
-        vector<string> command { "-C", dir };
+        vector<string> command { "--no-optional-locks", "-C", dir };
         command.insert(command.end(), args.begin(), args.end());
         auto out = RunGit(git, command);
         while (!out.empty() && (out.back() == '\r' || out.back() == '\n')) out.pop_back();
@@ -81,28 +85,66 @@ inline bool CleanGitCheckout(const string &git, const string &dir, const Package
         line({ "rev-parse", "--show-object-format" }) != GitObjectFormat(oid)) return false;
     if (!line({ "status", "--porcelain", "--untracked-files=all", "--ignored",
                 "--ignore-submodules=none" }).empty()) return false;
+    auto ordinary_index = [](const string &list) {
+        for (size_t pos = 0; pos < list.size();) {
+            auto end = list.find('\0', pos);
+            // Sparse or assume-unchanged entries can hide worktree changes
+            // from status. The cache publishes only full ordinary indexes.
+            if (list[pos] != 'H' || end == string::npos) return false;
+            pos = end + 1;
+        }
+        return true;
+    };
+    if (!ordinary_index(line({ "ls-files", "-v", "-z" }))) return false;
     std::istringstream modules(line({ "submodule", "status", "--recursive" }));
     for (string row; std::getline(modules, row);)
         if (row.empty() || row.front() != ' ') return false;
-    return true;
+    // The parent's status does not report ignored build inputs inside a
+    // submodule. Check each initialized worktree using the same rules.
+    if (modules.str().empty()) return true;
+    if (!line({ "submodule", "foreach", "--quiet", "--recursive",
+                "git --no-optional-locks status --porcelain --untracked-files=all --ignored --ignore-submodules=none" }).empty())
+        return false;
+    return ordinary_index(line({ "submodule", "foreach", "--quiet", "--recursive", "git ls-files -v -z" }));
 }
 
 inline string LockedGitRoot(const PackageSource &s, const string &name, const string &oid, string &cachekey) {
     auto format = GitObjectFormat(oid);
     if (format.empty()) throw CompileError { cat("invalid locked commit for ", name) };
+    auto missing = cat("missing ", name, " from ", s.url, " at ", oid, ": run bit fetch");
+    auto repo = ProjectRepoKey(s.url, !package_nofetch);
+    if (repo.empty()) throw CompileError { missing };
+    auto key = cat(repo, "/", format, "/", oid);
+    auto base = cat(GooseHome(), "/pkg/", key);
+    if (package_nofetch && !PathExists(base) && !PathExists(base + ".repair1")) throw CompileError { missing };
     auto git = ProjectGit();
-    cachekey = cat(ProjectRepoKey(s.url), "/", format, "/", oid);
-    auto dest = cat(GooseHome(), "/pkg/", cachekey);
     std::error_code ec;
-    filesystem::create_directories(filesystem::path(dest).parent_path(), ec);
-    if (ec) throw CompileError { cat("cannot create cache for ", name, ": ", ec.message()) };
-    FileLock lock(dest + ".lock", cat("waiting for ", name, " at ", oid));
+    optional<FileLock> lock;
+    if (!package_nofetch) {
+        filesystem::create_directories(filesystem::path(base).parent_path(), ec);
+        if (ec) throw CompileError { cat("cannot create cache for ", name, ": ", ec.message()) };
+        lock.emplace(base + ".lock", cat("waiting for ", name, " at ", oid));
+    }
+    // Keep old directories in place: a compile that already selected one
+    // still owns that snapshot. Publish a clean sibling after a repair.
+    unsigned generation = 0;
+    while (PathExists(cat(base, ".repair", generation + 1))) ++generation;
+    auto suffix = generation ? cat(".repair", generation) : string();
+    auto dest = base + suffix;
+    bool clean = false;
     if (PathExists(dest)) {
-        if (!CleanGitCheckout(git, dest, s, oid))
-            throw CompileError { cat("modified checkout for ", name, " from ", s.url, " at ", oid) };
-    } else {
+        try { clean = CleanGitCheckout(git, dest, s, oid); }
+        catch (CompileError &) { /* Refetch a damaged checkout or report it offline. */ }
+        if (!clean) {
+            if (package_nofetch)
+                throw CompileError { cat("modified checkout for ", name, " from ", s.url, " at ", oid, ": run bit fetch") };
+            suffix = cat(".repair", generation + 1);
+            dest = base + suffix;
+        }
+    }
+    if (!clean) {
         if (package_nofetch)
-            throw CompileError { cat("missing ", name, " from ", s.url, " at ", oid, ": run bit fetch") };
+            throw CompileError { missing };
         auto tmp = dest + ".tmp";
         RemoveTree(tmp);
         try {
@@ -119,6 +161,7 @@ inline string LockedGitRoot(const PackageSource &s, const string &name, const st
             throw CompileError { cat("cannot fetch ", name, " from ", s.url, " at ", oid, ": ", e.msg) };
         }
     }
+    cachekey = key + suffix;
     if (!PathExists(cat(dest, "/", name, ".goose"))) throw CompileError { cat("missing package entry for ", name) };
     return PackageDir(dest);
 }

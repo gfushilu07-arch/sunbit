@@ -310,7 +310,7 @@ async function activate(context) {
         await stopServer();
         if (disposed) return;
         const client = createClient(require('vscode-languageclient/node'), setup, output,
-            vscode.workspace.createFileSystemWatcher('**/{*.goose,bit.project}'));
+            vscode.workspace.createFileSystemWatcher('**/{*.goose,bit.project,bit.lock}'));
         server = { status: 'starting', client, setup, version };
         updateCheckStatus();
         output.appendLine(`> ${setup.compiler} ${setup.args.map(arg => JSON.stringify(arg)).join(' ')}  (language server, protocol ${version})`);
