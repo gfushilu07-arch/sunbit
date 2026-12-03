@@ -157,3 +157,11 @@ while done < part.len {
 * OCaml Eio 区分单次定位写与完整写入，短写重试属于后一层。Tokio 1.48.0 的接口文档区分 `write` 和可能已写出前缀的 `write_all`。Sunbit 选择公开单次写入的字节数，由应用管理已确认偏移。[Eio 0.13 文件接口](https://ocaml.org/p/eio/0.13/doc/eio/Eio/File/index.html) · [Tokio 1.48.0 写接口](https://docs.rs/tokio/1.48.0/tokio/io/trait.AsyncWriteExt.html)
 * libuv 1.53.0 随当前工具链交付。`uv_fs_write` 可指定文件偏移；`uv_cancel` 可能返回忙，取消成功也要等回调再释放请求。采用现有的 C 驱动，并将取消确认和逻辑关闭分别计数。Osprey 2026 年 10 月的结构化取消规范仍是待实施设计，只作为清理隔离的对照。[libuv 文件操作](https://docs.libuv.org/en/v1.x/fs.html) · [libuv 请求取消](https://docs.libuv.org/en/v1.x/request.html) · [Osprey 规范状态](https://www.ospreylang.dev/spec/0036-structuredconcurrency/)
 * 用真实后端逐字节比较空文件、1 字节、恰好 4096 字节及跨多块输入，并验证已存在目标的原字节。用确定性的测试驱动安排短写、零进度、提交失败、完成与取消竞争、打开后未领取。核对每次提交的偏移和后缀、调用方最终记下的进度、回调结束与关闭的顺序以及打开和关闭次数。分别运行 JIT、原生 `-O0` 和 `-O2`；反例检查复用已移动句柄、借用逃逸、未登记清理就等待以及双重关闭。试点代码合入后再根据真实的跨函数转移决定是否需要允许普通用户结构体持有 owner。
+
+### 复制试点后的 owner 字段决策 · 2026-12-03
+
+本轮保留普通用户结构体对 owner 字段的限制。完成的 `filecopy` 只在一个异步函数内同时持有 Reader 和 Writer。打开输入后立即登记关闭，然后排他创建输出。输出创建失败时仅关闭输入，进入复制循环后每条路径先关闭输出、再关闭输入。这两个资源没有作为整体从一个调用方移交给另一个调用方。`filescan` 的生产者只持有一个 Reader，它向消费者交付字节；TCP 示例分别把一个 Socket 交给响应和交换函数。候选应用中尚未出现需要转移同一对句柄的接口。[文件复制](../../examples/filecopy/main.goose) · [文件扫描](../../examples/filescan/main.goose) · [TCP 示例](../../examples/tcp-loopback/main.goose)
+
+用真实文件和注入短写的驱动验证，正常复制和写入失败都产生 `+r +w -w -r`，已有目标产生 `+r -r`。在已提交的写入完成前取消子任务，调用方先取得该次写入的进度，再在下一个检查点结束，Writer 只关闭一次。现有作用域能表达上述生命周期。用户可继续用普通结构体传递复制进度、缓冲区等数据；直接将句柄放进字段、或经泛型把 Writer 放进字段均在类型检查时报错。[关闭顺序与短写验收](../../test/filecopy_cli.py) · [直接字段](../../test/errors_tc/file_owner_fields.goose) · [泛型字段](../../test/errors_tc/file_owner_generic_field.goose)
+
+Swift 5.9 的 SE-0390 将不可复制字段的约束传给外层类型。Swift 6.0 的 SE-0429 另行规定了字段移出和部分消费。Rust 的移动分析按存储位置记录哪些路径仍已初始化。这些实现说明，若今后出现需要把多个句柄整体交付的公开 API，届时应同时评审外层类型能否复制、字段部分移出后的可用操作，以及初始化中途失败和跨暂停取消时的逐字段清理顺序。两份 Swift 提案均已实施。[Swift SE-0390](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0390-noncopyable-structs-and-enums.md) · [Swift SE-0429](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0429-partial-consumption.md) · [rustc 移动与初始化](https://github.com/rust-lang/rustc-dev-guide/blob/main/src/borrow-check/moves-and-initialization.md)
