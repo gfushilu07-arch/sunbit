@@ -23,3 +23,9 @@ fn forge() { print(backend()); }
 
 // error: the asynchronous I/O driver is private
 fn private_call() { print(io::backend()); }
+
+// error: io::open_reader must be awaited to receive its owned result
+fn native_status() { print(task::run(io::open_reader("input"))); }
+
+// error: the asynchronous I/O driver is private
+fn adopt() { match file::finish_open(0) { Opened r => { file::close(take r); }, OpenError => {} } }

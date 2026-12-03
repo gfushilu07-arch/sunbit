@@ -64,8 +64,10 @@ static int trace_close(FILE *f) {
 }
 
 #ifdef _WIN32
+#define _fdopen(fd, mode) track_open(_fdopen(fd, mode))
 #define _wfopen(path, mode) track_open(_wfopen(path, mode))
 #else
+#define fdopen(fd, mode) track_open(fdopen(fd, mode))
 #define fopen(path, mode) track_open(fopen(path, mode))
 #endif
 #define fclose(f) trace_close(f)

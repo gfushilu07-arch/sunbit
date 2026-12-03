@@ -21,3 +21,20 @@ async fn reading(token: u64, offset: i64, max: i64) -> ReadResult {
 fn read_at(reader: const own file::Reader&, offset: i64, max: i64 = 4096) {
     return reading(reader.token, offset, max);
 }
+
+// A cold open snapshots the path before the calling expression ends.
+struct Path { size: i64, bytes: u8[4096] = [0; 4096] }
+extern fn submit_open(driver: u64, bytes: const u8[:], size: i64) = "gs_io_open_begin";
+extern fn open_error() -> i64 = "gs_io_open_error";
+
+async fn opening(path: Path) -> i64 {
+    submit_open(backend(), path.bytes, path.size);
+    await task::io_wait();
+    return open_error();
+}
+
+fn open_reader(path: const u8[:]) {
+    var saved = Path { size: path.len };
+    if path.len < 4096 { for i in path.len { saved.bytes[i] = path[i]; } }
+    return opening(saved);
+}

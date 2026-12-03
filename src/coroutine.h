@@ -376,7 +376,12 @@ struct CoroutineLowering {
         done->stmts.push_back(StopAtWait(l, poll));
         if (target) {
             Node *result = ast.New<Dot>(l, Id(l, "#completed"), "value");
-            if (IsOwnedChannelResult(y->exprtype)) {
+            if (IsOpenResult(y->exprtype)) {
+                auto complete = ast.New<Call>(l, Id(l, "file::finish_open"));
+                complete->scopeop = true;
+                complete->args.push_back(result);
+                result = complete;
+            } else if (IsOwnedChannelResult(y->exprtype)) {
                 auto fn = y->exprtype->enu->en->name == "SendResult" ? "channel::finish_reader_send" : "channel::finish_reader_recv";
                 auto complete = ast.New<Call>(l, Id(l, fn));
                 complete->scopeop = true;
@@ -475,7 +480,7 @@ struct CoroutineLowering {
     }
 
     string_view Scratch(TypeExpr *t, Line l) {
-        if (!IsOwnedChannelResult(t)) CheckStored(t, l);
+        if (!IsOwnedResult(t)) CheckStored(t, l);
         auto name = ast.Intern(cat("#scratch", layout->fields.size()));
         AddField(name, t, l);
         return name;
@@ -538,7 +543,7 @@ struct CoroutineLowering {
             auto slot = Scratch(awaiting->exprtype, m->line);
             entry = AwaitChild(awaiting, FieldAt(m->line, slot), k);
             scrutinee = FieldAt(m->line, slot);
-            if (IsOwnedChannelResult(awaiting->exprtype)) scrutinee = ast.New<Take>(m->line, scrutinee);
+            if (IsOwnedResult(awaiting->exprtype)) scrutinee = ast.New<Take>(m->line, scrutinee);
         } else scrutinee = Copy(m->scrutinee);
         auto dispatch = ast.New<MatchExpr>(m->line, scrutinee);
         for (auto &arm : m->arms) {

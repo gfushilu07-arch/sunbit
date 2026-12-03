@@ -12,7 +12,32 @@
 #include "../../src/runtime/runtime_tasks.h"
 #include "../../src/runtime/runtime_task_calls.h"
 #include "../../src/runtime/runtime_channels.h"
+/* Count only adoption and disposal by the executor itself. The handoff
+   path also closes its reader, separately, under the caller's ownership. */
+static int adopted, abandoned;
+static FILE *adopt_fd(int fd, const char *mode) {
+#ifdef _WIN32
+    FILE *f = _fdopen(fd, mode);
+#else
+    FILE *f = fdopen(fd, mode);
+#endif
+    if (f) ++adopted;
+    return f;
+}
+static int discard_open(FILE *f) { ++abandoned; return fclose(f); }
+#ifdef _WIN32
+#define _fdopen adopt_fd
+#else
+#define fdopen adopt_fd
+#endif
+#define fclose discard_open
 #include "../../src/runtime/runtime_task_io.h"
+#undef fclose
+#ifdef _WIN32
+#undef _fdopen
+#else
+#undef fdopen
+#endif
 
 static void check(int yes, const char *msg) {
     if (!yes) { fprintf(stderr, "host I/O: %s\n", msg); exit(2); }
@@ -21,6 +46,7 @@ typedef struct { uint64_t domain, job, serial; } ticket;
 static ticket current, previous;
 static gs_io_completion notify;
 static unsigned char *buffer;
+static const char *path;
 static int pending, cancels, closes, completes, drops;
 static int64_t timeout_seen;
 static FILE *file;
@@ -39,12 +65,34 @@ static int submit(void *host, uint64_t domain, uint64_t job, uint64_t serial, in
     *req = &current;
     return 0;
 }
+static int submit_open(void *host, uint64_t domain, uint64_t job, uint64_t serial,
+                       const char *name, void **req) {
+    check(host == &current && !pending, "open request");
+    previous = current;
+    current.domain = domain;
+    current.job = job;
+    current.serial = serial;
+    pending = 1;
+    path = name;
+    *req = &current;
+    return 0;
+}
 static void finish(void) {
     check(pending, "one completion");
     pending = 0;
-    *buffer = 42;
+    int64_t result = 1;
+    if (path) {
+        check(strcmp(path, "abc") == 0, "owned path snapshot");
+        path = NULL;
+#ifdef _WIN32
+        result = _dup(_fileno(file));
+#else
+        result = dup(fileno(file));
+#endif
+        check(result >= 0, "return open descriptor");
+    } else *buffer = 42;
     ++completes;
-    notify(current.domain, current.job, current.serial, 1);
+    notify(current.domain, current.job, current.serial, result);
 }
 static void poll_host(void *host, int64_t timeout) {
     check(host == &current, "owner loop");
@@ -55,7 +103,7 @@ static void cancel(void *request) {
     check(request == &current && pending, "cancel an outstanding operation");
     ++cancels;
 }
-static const gs_io_driver driver = { open_host, close_host, poll_host, submit, cancel };
+static const gs_io_driver driver = { open_host, close_host, poll_host, submit, cancel, submit_open };
 static void start(void) { gs_io_read_begin((uint64_t)(uintptr_t)&driver, (uint64_t)(uintptr_t)file, 0, 1); }
 
 static void child(uint64_t job, int64_t mode, int64_t sp, const gs_loc *at) {
@@ -113,6 +161,28 @@ int main(void) {
     check(!gs_tasks.head && gs_tasks.io_pending == 1, "retired root");
     gs_task_leave();
     check(cancels == 2 && closes == 2 && completes == 5, "shutdown acknowledgement");
+    for (int mode = 0; mode < 3; ++mode) {
+        check(gs_task_enter(0), "open root");
+        root = gs_task_next();
+        unsigned char name[] = "abc";
+        sl_u8 view = { name, 3 };
+        gs_io_open_begin((uint64_t)(uintptr_t)&driver, view, 3);
+        name[0] = 'x';
+        gs_io_park(root);
+        if (mode == 1) gs_task_cancel_job(gs_task_lookup(root), GS_CANCEL_REQUESTED);
+        finish();
+        if (mode == 2) gs_task_cancel_job(gs_task_lookup(root), GS_CANCEL_REQUESTED);
+        check(gs_task_next() == root && !gs_tasks.io_pending, "wake with open result");
+        if (mode == 0) {
+            check(gs_io_open_error() == 0, "open succeeded");
+            FILE *owned = (FILE *)(uintptr_t)gs_io_open_take();
+            check(owned && !fclose(owned), "caller owns successful open");
+        } else {
+            check(gs_task_cancelled() && abandoned == mode, "unclaimed open closed before cleanup");
+        }
+        gs_task_leave();
+    }
+    check(adopted == 3 && abandoned == 2, "every successful open has one owner");
     fclose(file);
     puts("host request lifetime verified");
     return 0;

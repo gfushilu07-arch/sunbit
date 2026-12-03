@@ -45,7 +45,7 @@ typedef struct {
     gs_channel_request transfer;
     gs_task_trace *trace;
     struct gs_task_calls *calls;
-    struct gs_io_read *io;
+    struct gs_io_operation *io;
     uint64_t id, parent, owner, scope, waiting;
     uint32_t next, timer_prev, timer_next;
     int64_t due;

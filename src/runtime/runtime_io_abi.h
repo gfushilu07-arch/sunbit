@@ -9,4 +9,6 @@ typedef struct {
     int (*read_at)(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
                    int fd, int64_t offset, unsigned char *buffer, unsigned size, void **request);
     void (*cancel)(void *request);
+    int (*open_reader)(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
+                       const char *path, void **request);
 } gs_io_driver;

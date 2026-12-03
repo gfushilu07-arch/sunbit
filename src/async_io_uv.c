@@ -13,7 +13,7 @@ typedef struct {
     uv_fs_t fs;
     uv_buf_t buffer;
     uint64_t domain, job, serial;
-} gs_uv_read;
+} gs_uv_fs;
 
 static void *gs_uv_open(gs_io_completion complete) {
     gs_uv_loop *host = (gs_uv_loop *)calloc(1, sizeof *host);
@@ -49,8 +49,8 @@ static void gs_uv_poll(void *loop, int64_t timeout_ms) {
     if (timeout_ms > 0) uv_timer_stop(&host->timer);
 }
 
-static void gs_uv_read_done(uv_fs_t *fs) {
-    gs_uv_read *r = (gs_uv_read *)fs->data;
+static void gs_uv_fs_done(uv_fs_t *fs) {
+    gs_uv_fs *r = (gs_uv_fs *)fs->data;
     gs_uv_loop *host = (gs_uv_loop *)fs->loop->data;
     int64_t result = fs->result;
     uv_fs_req_cleanup(fs);
@@ -58,33 +58,51 @@ static void gs_uv_read_done(uv_fs_t *fs) {
     free(r);
 }
 
-static int gs_uv_read_at(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
-                         int fd, int64_t offset, unsigned char *buffer, unsigned size, void **request) {
-    gs_uv_loop *host = (gs_uv_loop *)loop;
-    gs_uv_read *r = (gs_uv_read *)calloc(1, sizeof *r);
-    if (!r) return UV_ENOMEM;
-    r->domain = domain;
-    r->job = job;
-    r->serial = serial;
-    r->buffer = uv_buf_init((char *)buffer, size);
-    r->fs.data = r;
-    int rc = uv_fs_read(&host->loop, &r->fs, fd, &r->buffer, 1, offset, gs_uv_read_done);
+static gs_uv_fs *gs_uv_request(uint64_t domain, uint64_t job, uint64_t serial) {
+    gs_uv_fs *r = (gs_uv_fs *)calloc(1, sizeof *r);
+    if (r) {
+        r->domain = domain;
+        r->job = job;
+        r->serial = serial;
+        r->fs.data = r;
+    }
+    return r;
+}
+
+static int gs_uv_submitted(gs_uv_fs *r, int rc, void **request) {
     if (rc < 0) {
         uv_fs_req_cleanup(&r->fs);
         free(r);
-        return rc;
-    }
-    *request = r;
-    return 0;
+    } else *request = r;
+    return rc;
+}
+
+static int gs_uv_read_at(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
+                         int fd, int64_t offset, unsigned char *buffer, unsigned size, void **request) {
+    gs_uv_loop *host = (gs_uv_loop *)loop;
+    gs_uv_fs *r = gs_uv_request(domain, job, serial);
+    if (!r) return UV_ENOMEM;
+    r->buffer = uv_buf_init((char *)buffer, size);
+    int rc = uv_fs_read(&host->loop, &r->fs, fd, &r->buffer, 1, offset, gs_uv_fs_done);
+    return gs_uv_submitted(r, rc, request);
+}
+
+static int gs_uv_open_reader(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
+                             const char *path, void **request) {
+    gs_uv_loop *host = (gs_uv_loop *)loop;
+    gs_uv_fs *r = gs_uv_request(domain, job, serial);
+    if (!r) return UV_ENOMEM;
+    int rc = uv_fs_open(&host->loop, &r->fs, path, UV_FS_O_RDONLY, 0, gs_uv_fs_done);
+    return gs_uv_submitted(r, rc, request);
 }
 
 static void gs_uv_cancel(void *request) {
-    gs_uv_read *r = (gs_uv_read *)request;
+    gs_uv_fs *r = (gs_uv_fs *)request;
     /* UV_EBUSY still owes the original completion. */
     (void)uv_cancel((uv_req_t *)&r->fs);
 }
 
 uint64_t gs_uv_backend_token(void) {
-    static const gs_io_driver driver = { gs_uv_open, gs_uv_close, gs_uv_poll, gs_uv_read_at, gs_uv_cancel };
+    static const gs_io_driver driver = { gs_uv_open, gs_uv_close, gs_uv_poll, gs_uv_read_at, gs_uv_cancel, gs_uv_open_reader };
     return (uint64_t)(uintptr_t)&driver;
 }

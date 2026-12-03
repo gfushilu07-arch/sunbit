@@ -351,8 +351,8 @@ class Fixture:
         self.modules, self.jitlevels, self.gen, self.c = [], (), {}, {}
         # Whether the compiler builds its program (goose build) rather than
         # this runner: a .build sidecar beside it (C of its own), or a
-        # packages/ fixture, whose packages may have C the runner cannot
-        # see.
+        # package fixture with transitive native code, or a program using
+        # the bundled host I/O driver.
         self.needs_driver_link = False
 
 
@@ -2983,10 +2983,13 @@ def main():
         r.show_task(native_cache)
 
     def runtime_io():
+        from filescan_cli import check_filescan
         from runtime_io import check_positioned_reads, check_reader_closes, check_runtime_io
         try:
             check_runtime_io(exe, gendir, jit=jit)
             check_positioned_reads(exe, gendir, jit=jit)
+            check_filescan(exe, HERE.parent / "examples/filescan", jit=jit)
+            r.ok("filescan: complete and early stream consumption preserve binary file contents")
             r.ok("async positioned read: offsets, EOF, capacity, cancellation and relocated native binaries")
             check_reader_closes(exe, gendir, cc, extra)
             r.ok("file reader: each acquired handle closed once at -O0 and -O2")

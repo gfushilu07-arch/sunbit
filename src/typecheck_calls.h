@@ -113,6 +113,7 @@ inline Val TypeCheck::CheckNamedCall(Call *c, Ident *id, TypeExpr *expected) {
             // The executor dispatches its own protocol. An application may
             // extend the namespace without replacing an internal overload.
             erase_if(cands, [&](SFunction *sf) {
+                if (c->scopeop && sf->ns == "file" && sf->name == "finish_open" && !FileFunction(sf)) return true;
                 if (ast.IsIOModule(c->line.fileidx) && sf->ns == "io" && !ast.IsIOModule(sf->line.fileidx))
                     return true;
                 if ((ast.IsChannelModule(c->line.fileidx) || c->scopeop) && sf->ns == "channel" && !ast.IsChannelModule(sf->line.fileidx))
@@ -524,7 +525,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
         if (best.sf->name != "discard" && t->struc->st->coroframe->sf->streamitem)
             Error(c, "register an async producer with g.stream before reading it");
     }
-    if (IOFunction(best.sf) && !ast.IsIOModule(c->line.fileidx) && best.sf->name != "read_at")
+    if (IOFunction(best.sf) && !ast.IsIOModule(c->line.fileidx) && best.sf->name != "read_at" && best.sf->name != "open_reader")
         Error(c, "the asynchronous I/O driver is private");
     if (ChannelFunction(best.sf) && !c->scopeop && !ast.IsChannelModule(c->line.fileidx) &&
         best.sf->name != "bounded" && best.sf->name != "clone" && best.sf->name != "close" &&
@@ -555,6 +556,8 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
         ((best.sf->corodriver && best.sf->corodriver->sf->isasync) ||
          (best.sf->isextern && ast.IsTaskModule(best.sf->line.fileidx))))
         Error(c, "the task executor driver is private");
+    if (FileFunction(best.sf, "finish_open") && !c->scopeop)
+        Error(c, "the asynchronous I/O driver is private");
     if (best.sf->isextern && FileFunction(best.sf) && !ast.IsFileModule(c->line.fileidx))
         Error(c, "the native file resource bridge is private");
     RecheckArgs(c, cands, best, denv, argnodes, argvals, entry);
@@ -2887,7 +2890,8 @@ inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
         !(ast.IsTaskModule(sf->line.fileidx) && sf->cname == "gs_channel_park"))
         Error(sf->line, "the native channel bridge is private");
     if ((sf->cname.starts_with("gs_io_") || sf->cname.starts_with("gs_uv_")) && !IOFunction(sf) &&
-        !(ast.IsTaskModule(sf->line.fileidx) && sf->cname == "gs_io_park"))
+        !(ast.IsTaskModule(sf->line.fileidx) && sf->cname == "gs_io_park") &&
+        !(FileFunction(sf) && sf->cname == "gs_io_open_take"))
         Error(sf->line, "the asynchronous I/O driver is private");
     if (sf->cname.starts_with("gs_file_reader_") && !FileFunction(sf))
         Error(sf->line, "the native file resource bridge is private");

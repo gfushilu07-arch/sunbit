@@ -715,6 +715,8 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
                 auto protocol = tc.coroutines.at(child).step;
                 if (protocol->enu->args.size() == 2) v.type = protocol->enu->args[1];
             }
+            if (tc.IOFunction(child->sf, "opening"))
+                v.type = tc.ast.EnumOf(tc.ast.LookupEnum("file::OpenResult", {}), {}, false, line);
             if (tc.ChannelFunction(child->sf, "sending_reader") || tc.ChannelFunction(child->sf, "receiving_reader")) {
                 auto reader = tc.ast.StructOf(tc.ast.LookupStruct("file::Reader", {}), {}, line);
                 auto result = tc.ast.LookupEnum(child->sf->name == "sending_reader" ? "channel::SendResult" : "channel::ReceiveResult", {});

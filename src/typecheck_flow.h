@@ -1562,7 +1562,8 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
         enumtype = st;
     }
     if (IsOpenResult(enumtype)) {
-        if (!Is<Take>(m->scrutinee) && !Is<Call>(m->scrutinee))
+        auto wait = Is<Yield>(m->scrutinee);
+        if (!Is<Take>(m->scrutinee) && !Is<Call>(m->scrutinee) && !(wait && wait->awaits))
             Error(m->scrutinee, "match take the file open result to consume it");
         for (auto &arm : m->arms)
             if (arm.pat.kind == P_WILDCARD || arm.pat.binder.empty() || arm.pat.byref)

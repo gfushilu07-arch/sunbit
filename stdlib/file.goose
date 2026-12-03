@@ -17,6 +17,14 @@ fn open_reader(path: const u8[:]) -> OpenResult {
     return OpenResult.Opened { value: Reader { token: token } };
 }
 
+// Generated after an async open has crossed its caller's cancellation checkpoint.
+extern fn take_opened() -> u64 = "gs_io_open_take";
+fn finish_open(error: i64) -> OpenResult {
+    let token = take_opened();
+    if token == 0 { return OpenResult.OpenError { code: error }; }
+    return OpenResult.Opened { value: Reader { token: token } };
+}
+
 // Appends at most max bytes. Returns the count, zero at EOF, or -1 on failure.
 fn read_into(reader: const own Reader&, out: u8[>..]&, max: i64 = 65536) -> i64 {
     return native_read(reader.token, max, out);

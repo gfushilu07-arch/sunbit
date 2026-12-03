@@ -1,0 +1,5 @@
+Completed { -2 }
+Completed { 98 }
+Cancelled { 2 }
+Failed { -2 }
+Completed { true }

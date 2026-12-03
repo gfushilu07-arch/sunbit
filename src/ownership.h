@@ -74,6 +74,8 @@ inline void TypeCheck::CheckResourceUses() {
             auto an = c->ArgNodes();
             const bool drive = c->spec && c->spec->sf->corodriver && !ResourceClose(c->spec->sf) &&
                                IsOwnedFrame(c->spec->argtypes.front()->ref->sub);
+            if (application && IOFunction(sf, "open_reader") && use != AwaitOperand)
+                Error(n, "io::open_reader must be awaited to receive its owned result");
             const bool read_at = IOFunction(sf, "read_at");
             if (application && read_at && use != AwaitOperand)
                 Error(n, "io::read_at must be awaited by the reader owner");
