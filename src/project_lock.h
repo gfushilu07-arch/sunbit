@@ -176,6 +176,7 @@ struct ProjectResolution {
     ProjectLock previous, current;
     set<string> updates;
     string lockfile;
+    optional<string> original;
 
     ProjectResolution(const ProjectManifest &manifest, Mode mode) : project(manifest), mode(mode) {
         lockfile = cat(DirOf(project.path), "bit.lock");
@@ -201,6 +202,7 @@ struct ProjectResolution {
         if (!LoadFile(lockfile, contents)) throw CompileError { cat("cannot read ", lockfile) };
         try { previous = ProjectLock::Decode(contents); }
         catch (CompileError &e) { throw CompileError { cat(lockfile, ": ", e.msg) }; }
+        if (mode == WriteLock) original = std::move(contents);
         if (mode == UseLock && (previous.name != current.name || previous.entry != current.entry))
             Stale("project name or entry");
     }
@@ -229,7 +231,12 @@ struct ProjectResolution {
         };
         verify(project.path, project.contents);
         for (auto &[path, source] : ast.sources) verify(path, *source);
-        if (!WriteFileIfChanged(lockfile, current.Encode()))
+        string now;
+        if (original ? (!LoadFile(lockfile, now) || now != *original) : PathExists(lockfile))
+            throw CompileError { cat(lockfile, " changed during dependency resolution: retry bit lock") };
+        auto contents = current.Encode();
+        if (original && contents == *original) return;
+        if (!sunbit_write_file_atomic(lockfile.c_str(), contents.data(), contents.size()))
             throw CompileError { cat("could not atomically write ", lockfile) };
     }
 

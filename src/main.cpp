@@ -1761,6 +1761,7 @@ int Main(int argc, char **argv) {
         return 0;
     }
     ProjectManifest project;
+    optional<FileLock> projectwriter;
     if (projectcommand && projectpath.empty() && files.empty() && !multitest) projectpath = "bit.project";
     if (locked && projectpath.empty()) {
         fprintf(stderr, "--locked requires a Sunbit project\n");
@@ -1776,6 +1777,11 @@ int Main(int argc, char **argv) {
             return 1;
         }
         try {
+            if (verb == "lock") {
+                if (!PathExists(projectpath)) throw CompileError { cat("cannot read project manifest: ", projectpath) };
+                auto directory = DirOf(ForwardSlashes(AbsolutePath(projectpath)));
+                projectwriter.emplace(cat(directory, ".bit.lock.guard"), "waiting for bit lock");
+            }
             project = ReadProject(projectpath);
         } catch (CompileError &e) {
             if (jsondiag) {
@@ -1843,7 +1849,6 @@ int Main(int argc, char **argv) {
         if (jsondiag) ast.sink = [&](const Diagnostic &d) { found.push_back(d); };
         auto stdlibdirs = StdlibDirs(stdlibdir, exe);
         if (verb == "lock") {
-            FileLock writer(cat(DirOf(project.path), ".bit.lock.guard"), "waiting for bit lock");
             ProjectResolution resolution(project, ProjectResolution::WriteLock);
             resolution.updates = lockupdates;
             resolution.Read();

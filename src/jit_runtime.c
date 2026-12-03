@@ -29,6 +29,14 @@ static void gs_jit_exit(int code);
 #include "runtime/runtime_channels.h"
 #include "runtime/runtime_task_io.h"
 
+/* Use the runtime's durable, same-directory replacement for compiler output
+   without exposing the generated program's slice ABI to the C++ driver. */
+int sunbit_write_file_atomic(const char *path, const char *data, size_t size) {
+    sl_u8 file = { (uint8_t *)path, (int64_t)strlen(path) };
+    sl_u8 bytes = { (uint8_t *)data, (int64_t)size };
+    return gs_os_write_file_atomic(file, bytes);
+}
+
 static void gs_jit_exit(int code) {
     gs_task_leave();  /* This program can exit while its root executor is running. */
     gs_jit_status = code;
