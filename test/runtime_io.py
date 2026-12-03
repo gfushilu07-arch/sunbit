@@ -190,3 +190,31 @@ def check_runtime_io(exe, base, *, jit):
                                        f"file of mode {mode:o} left mode {have:o}, exit {code}:"
                                        f"\n{out}{err}")
                 target.write_text("old")
+
+
+def check_positioned_reads(exe, base, *, jit):
+    """Compare JIT and relocated offline native programs against the same byte and cleanup observations."""
+    fixture = tc.REPO_ROOT / "test/async_io/positioned_read.goose"
+    expected = (tc.REPO_ROOT / "test/expected/positioned_read.out").read_text()
+    with tempfile.TemporaryDirectory(prefix="positioned-read-", dir=base) as tmp:
+        root = Path(tmp).resolve()
+        source = root / fixture.name
+        source.write_bytes(fixture.read_bytes())
+        env = dict(os.environ, GOOSE_HOME=str(root / "empty home"))
+        dest = root / "independent run"
+        dest.mkdir()
+        app = root / ("program" + tc.EXE_SUFFIX)
+        for opt in ("-O0", "-O2"):
+            code, out, err = tc.run_capture([exe, "build", opt, "--offline", "-o", app, source],
+                                            cwd=root, env=env, timeout=120)
+            if code:
+                raise RuntimeError(f"positioned read build {opt}:\n{out}{err}")
+            moved = dest / (opt + tc.EXE_SUFFIX)
+            app.rename(moved)
+            runs = [[moved]]
+            if jit:
+                runs.append([exe, "run", opt, "--offline", source])
+            for command in runs:
+                code, out, err = tc.run_capture(command, cwd=dest, env=env, timeout=30)
+                if code or out != expected or err:
+                    raise RuntimeError(f"positioned read {command[0]} {opt}: exit {code}\n{out}{err}")

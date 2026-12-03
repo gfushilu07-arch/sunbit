@@ -1,0 +1,90 @@
+#include <stdint.h>
+#include <stdlib.h>
+#include <uv.h>
+#include "runtime/runtime_io_abi.h"
+
+typedef struct {
+    uv_loop_t loop;
+    uv_timer_t timer;
+    gs_io_completion complete;
+} gs_uv_loop;
+
+typedef struct {
+    uv_fs_t fs;
+    uv_buf_t buffer;
+    uint64_t domain, job, serial;
+} gs_uv_read;
+
+static void *gs_uv_open(gs_io_completion complete) {
+    gs_uv_loop *host = (gs_uv_loop *)calloc(1, sizeof *host);
+    if (!host) return NULL;
+    if (uv_loop_init(&host->loop) < 0) { free(host); return NULL; }
+    if (uv_timer_init(&host->loop, &host->timer) < 0) {
+        uv_loop_close(&host->loop);
+        free(host);
+        return NULL;
+    }
+    host->complete = complete;
+    host->loop.data = host;
+    return host;
+}
+
+static void gs_uv_close(void *loop) {
+    gs_uv_loop *host = (gs_uv_loop *)loop;
+    uv_close((uv_handle_t *)&host->timer, NULL);
+    uv_run(&host->loop, UV_RUN_DEFAULT);
+    if (uv_loop_close(&host->loop) != 0) abort();
+    free(host);
+}
+
+static void gs_uv_timeout(uv_timer_t *timer) { (void)timer; }
+
+static void gs_uv_poll(void *loop, int64_t timeout_ms) {
+    gs_uv_loop *host = (gs_uv_loop *)loop;
+    if (timeout_ms > 0) {
+        uv_update_time(&host->loop);
+        uv_timer_start(&host->timer, gs_uv_timeout, (uint64_t)timeout_ms, 0);
+    }
+    uv_run(&host->loop, timeout_ms == 0 ? UV_RUN_NOWAIT : UV_RUN_ONCE);
+    if (timeout_ms > 0) uv_timer_stop(&host->timer);
+}
+
+static void gs_uv_read_done(uv_fs_t *fs) {
+    gs_uv_read *r = (gs_uv_read *)fs->data;
+    gs_uv_loop *host = (gs_uv_loop *)fs->loop->data;
+    int64_t result = fs->result;
+    uv_fs_req_cleanup(fs);
+    host->complete(r->domain, r->job, r->serial, result);
+    free(r);
+}
+
+static int gs_uv_read_at(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
+                         int fd, int64_t offset, unsigned char *buffer, unsigned size, void **request) {
+    gs_uv_loop *host = (gs_uv_loop *)loop;
+    gs_uv_read *r = (gs_uv_read *)calloc(1, sizeof *r);
+    if (!r) return UV_ENOMEM;
+    r->domain = domain;
+    r->job = job;
+    r->serial = serial;
+    r->buffer = uv_buf_init((char *)buffer, size);
+    r->fs.data = r;
+    int rc = uv_fs_read(&host->loop, &r->fs, fd, &r->buffer, 1, offset, gs_uv_read_done);
+    if (rc < 0) {
+        uv_fs_req_cleanup(&r->fs);
+        free(r);
+        return rc;
+    }
+    *request = r;
+    return 0;
+}
+
+static void gs_uv_cancel(void *request) {
+    gs_uv_read *r = (gs_uv_read *)request;
+    /* UV_EBUSY still owes the original completion. */
+    (void)uv_cancel((uv_req_t *)&r->fs);
+}
+
+uint64_t gs_uv_backend_token(void) {
+    static const gs_io_driver driver = { gs_uv_open, gs_uv_close, gs_uv_poll, gs_uv_read_at, gs_uv_cancel };
+    return (uint64_t)(uintptr_t)&driver;
+}

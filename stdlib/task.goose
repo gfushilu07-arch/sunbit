@@ -1,7 +1,7 @@
 // A cold task is consumed by its root executor or discarded before entry.
 namespace task;
 
-enum Wait { Checkpoint, Selection { ticket: u64 }, Channel { ticket: u64 }, Timer { at: i64 }, Ticket { id: u64 }, GroupEnd { id: u64 }, StreamNext { id: u64 }, StreamClose { id: u64 }, StreamItem { id: u64 }, Failure { code: i64 } }
+enum Wait { Checkpoint, Selection { ticket: u64 }, Channel { ticket: u64 }, Timer { at: i64 }, Ticket { id: u64 }, GroupEnd { id: u64 }, StreamNext { id: u64 }, StreamClose { id: u64 }, StreamItem { id: u64 }, Failure { code: i64 }, IO { ticket: u64 } }
 enum Unit { Value }
 struct Ready { kind: u8, domain: u64, ticket: u64, at: i64 }
 struct Instant { ns: i64 }
@@ -85,6 +85,8 @@ fn channel_readable(domain: u64, id: u64) -> Ready {
     return Ready { kind: 3, domain: domain, ticket: id, at: 0 };
 }
 extern fn channel_park(id: u64) = "gs_channel_park";
+extern fn io_park(id: u64) = "gs_io_park";
+fn io_wait() -> Wait { return Wait.IO { ticket: current_ticket() }; }
 
 fn checkpoint() -> Wait { return Wait.Checkpoint; }
 fn open_group() -> Group {
@@ -135,6 +137,7 @@ extern fn new_job(group: u64) -> u64 = "gs_task_spawn";
 extern fn is_root() -> bool = "gs_task_is_root";
 extern fn install(id: u64) = "gs_task_install";
 extern fn tick() = "gs_task_tick";
+extern fn io_limit(limit: u32) = "gs_task_set_io_limit";
 extern fn frame_limit(limit: u32) = "gs_task_set_frame_limit";
 extern fn reserve_call<T, R>() -> u64 = "gs_task_activation_reserve";
 extern fn install_call(id: u64) = "gs_task_activation_install";
@@ -177,6 +180,7 @@ fn schedule(wait: Wait) {
         Checkpoint => requeue(),
         Selection registration => select_wait(registration.ticket),
         Channel registration => channel_park(registration.ticket),
+        IO registration => io_park(registration.ticket),
         Timer timer => sleep_until(timer.at),
         Ticket ticket => park(ticket.id),
         GroupEnd group => park(group.id),
@@ -313,22 +317,23 @@ async fn join_id<R>(id: u64) -> R {
 }
 fn join<R>(h: Join<R>) { return join_id<R>(h.ticket); }
 
-fn run<T>(operation: T, max_children: u32 = 4294967295, max_frames: u32 = 65536) {
-    return drive(take operation, max_children, false, max_frames);
+fn run<T>(operation: T, max_children: u32 = 4294967295, max_frames: u32 = 65536, max_io: u32 = 64) {
+    return drive(take operation, max_children, false, max_frames, max_io);
 }
 
-fn run_virtual<T>(operation: T, max_children: u32 = 4294967295, max_frames: u32 = 65536) {
-    return drive(take operation, max_children, true, max_frames);
+fn run_virtual<T>(operation: T, max_children: u32 = 4294967295, max_frames: u32 = 65536, max_io: u32 = 64) {
+    return drive(take operation, max_children, true, max_frames, max_io);
 }
 
-fn start_root(max_children: u32, use_virtual: bool, max_frames: u32) {
+fn start_root(max_children: u32, use_virtual: bool, max_frames: u32, max_io: u32) {
     if !enter(max_children) { abort("cannot start root executor; task::run cannot nest on the same thread"); }
     if use_virtual { virtual_clock(); }
     frame_limit(max_frames);
+    io_limit(max_io);
 }
 
-fn drive<T>(operation: T, max_children: u32, use_virtual: bool, max_frames: u32) {
-    start_root(max_children, use_virtual, max_frames);
+fn drive<T>(operation: T, max_children: u32, use_virtual: bool, max_frames: u32, max_io: u32) {
+    start_root(max_children, use_virtual, max_frames, max_io);
     defer leave();
     return drive_entered(take operation);
 }
@@ -339,8 +344,8 @@ fn copy_site(kind: u8) -> SourceSite {
     return SourceSite { file: file, line: line };
 }
 
-fn run_report<T>(operation: T, max_children: u32 = 4294967295, virtual_time: bool = false, max_frames: u32 = 65536) {
-    start_root(max_children, virtual_time, max_frames);
+fn run_report<T>(operation: T, max_children: u32 = 4294967295, virtual_time: bool = false, max_frames: u32 = 65536, max_io: u32 = 64) {
+    start_root(max_children, virtual_time, max_frames, max_io);
     defer leave();
     report_begin();
     let outcome = drive_entered(take operation);

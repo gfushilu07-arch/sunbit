@@ -4422,6 +4422,11 @@ R"GSRT(GS_API uint8_t gs_os_read_file(sl_u8 path, gs_rref out);
 GS_API uint64_t gs_file_reader_open(sl_u8 path, gs_i64 *error);
 GS_API int64_t gs_file_reader_read(uint64_t token, int64_t max, gs_rref out);
 GS_API int64_t gs_file_reader_close(uint64_t token);
+extern uint64_t gs_uv_backend_token(void);
+GS_API void gs_io_read_begin(uint64_t driver, uint64_t token, int64_t offset, int64_t size);
+GS_API void gs_io_park(uint64_t job);
+GS_API int64_t gs_io_read_take(void *bytes);
+GS_API void gs_task_set_io_limit(uint32_t limit);
 GS_API uint64_t gs_channel_open(int64_t capacity, int64_t bytes, uint64_t *receiver);
 GS_API uint64_t gs_channel_open_readers(int64_t capacity, uint64_t *receiver);
 GS_API void gs_channel_stage_reader(uint64_t domain, uint64_t id, uint64_t token);
@@ -6103,6 +6108,21 @@ GS_API uint8_t gs_slice_pool_trim(gs_rref nodes, void *tree, sl_u8 items, int64_
 }
 )GSRT"
     ) },
+    { "runtime_io_abi.h", string_view(
+R"GSRT(/* The native driver owns requests until their completion callback. The task
+   runtime owns buffers and identifies a wait by root, job and request number.
+   Poll and all callbacks run on the creating thread. */
+typedef void (*gs_io_completion)(uint64_t domain, uint64_t job, uint64_t serial, int64_t result);
+typedef struct {
+    void *(*open_loop)(gs_io_completion complete);
+    void (*close_loop)(void *loop);
+    void (*poll)(void *loop, int64_t timeout_ms);
+    int (*read_at)(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
+                   int fd, int64_t offset, unsigned char *buffer, unsigned size, void **request);
+    void (*cancel)(void *request);
+} gs_io_driver;
+)GSRT"
+    ) },
     { "runtime_tasks.h", string_view(
 R"GSRT(/* Single-threaded structured task executor. A public ticket names a slot and
    its incarnation. The ready list uses indices so growing the table cannot
@@ -6157,6 +6177,7 @@ R"GSRT(typedef struct {
     gs_channel_request transfer;
     gs_task_trace *trace;
     struct gs_task_calls *calls;
+    struct gs_io_read *io;
     uint64_t id, parent, owner, scope, waiting;
     uint32_t next, timer_prev, timer_next;
     int64_t due;
@@ -6179,6 +6200,10 @@ R"GSRT(typedef struct {
     uint64_t last_sequence;
     uint64_t last_call;
     uint32_t frames, frame_limit;
+    uint32_t io_pending, io_limit;
+    uint64_t io_serial;
+    const gs_io_driver *io_driver;
+    void *io_loop;
     uint32_t used, capacity, free_head, head, tail, jobs, job_limit;
     uint64_t root, current, domain;
     uint32_t first_timer, last_timer, channel_observers;
@@ -6191,6 +6216,9 @@ R"GSRT(/* The queue implementation follows the executor in the runtime image. */
 static void gs_channel_drop_request(gs_task_slot *s);
 static void gs_channel_dispose_payload(gs_channel_request *r);
 static void gs_channel_discard_ring(gs_task_slot *s);
+static int gs_io_interrupt(gs_task_slot *s);
+static void gs_io_dispose(gs_task_slot *s);
+static void gs_io_drain(gs_task_slot *s);
 static void gs_task_free_calls(struct gs_task_calls *calls);
 static uint8_t gs_task_drive_call(gs_task_slot *s, int64_t sp, const gs_loc *at);
 static int gs_channel_readable(uint64_t receiver);
@@ -6384,6 +6412,7 @@ R"GSRT(static void gs_task_release(gs_task_slot *s) {
         free(trace);
     }
     s->trace = NULL;
+    if (s->io) gs_io_dispose(s);
     if (s->transfer.endpoint) gs_channel_drop_request(s);
     gs_task_clear_choices(s);
     gs_task_disarm(s);
@@ -6402,6 +6431,10 @@ R"GSRT(static void gs_task_release(gs_task_slot *s) {
 
 )GSRT"
 R"GSRT(static void gs_task_enqueue(gs_task_slot *s) {
+    if (s->io && (s->failed || s->cancelled) && gs_io_interrupt(s)) {
+        s->state = GS_TASK_WAITING;
+        return;
+    }
     if (s->transfer.endpoint && (s->failed || s->cancelled)) gs_channel_drop_request(s);
     gs_task_clear_choices(s);
     gs_task_disarm(s);
@@ -6431,18 +6464,27 @@ R"GSRT(GS_API uint8_t gs_task_enter(uint32_t job_limit) {
     gs_tasks.root = root->id;
     gs_tasks.job_limit = job_limit;
     gs_tasks.frame_limit = 65536;
+    gs_tasks.io_limit = 64;
     gs_task_enqueue(root);
     return 1;
 }
 
 )GSRT"
 R"GSRT(GS_API void gs_task_leave(void) {
+    if (gs_tasks.io_loop) {
+        for (uint32_t i = 0; i < gs_tasks.used; ++i) {
+            if (gs_tasks.slots[i].io) gs_io_interrupt(&gs_tasks.slots[i]);
+        }
+        while (gs_tasks.io_pending) gs_tasks.io_driver->poll(gs_tasks.io_loop, -1);
+        gs_tasks.io_driver->close_loop(gs_tasks.io_loop);
+    }
     for (gs_task_trace *t = gs_tasks.root_trace.next; t;) {
         gs_task_trace *next = t->next;
         free(t);
         t = next;
     }
     for (uint32_t i = 0; i < gs_tasks.used; ++i) {
+        if (gs_tasks.slots[i].io) gs_io_dispose(&gs_tasks.slots[i]);
         gs_task_free_calls(gs_tasks.slots[i].calls);
         if (gs_tasks.slots[i].kind == GS_TASK_CHANNEL) gs_channel_discard_ring(&gs_tasks.slots[i]);
         gs_channel_dispose_payload(&gs_tasks.slots[i].transfer);
@@ -6458,21 +6500,26 @@ R"GSRT(GS_API void gs_task_leave(void) {
 R"GSRT(/* A tick belongs to one task until it yields, waits or finishes. */
 GS_API uint64_t gs_task_next(void) {
     if (gs_tasks.current) return 0;
-    while (gs_tasks.first_timer) {
-        int64_t now = gs_task_now();
-        gs_task_due(now);
-        if (gs_tasks.head || !gs_tasks.first_timer) break;
-        int64_t due = gs_tasks.slots[gs_tasks.first_timer - 1].due;
-        if (gs_tasks.virtual_clock) gs_tasks.virtual_now = due;
-        else {
-            int64_t remaining = due - now;
-            gs_os_sleep_ms(remaining / 1000000 + (remaining % 1000000 != 0));
+    for (;;) {
+        int64_t now = gs_tasks.first_timer ? gs_task_now() : 0;
+        if (gs_tasks.first_timer) gs_task_due(now);
+        if (gs_tasks.head) {
+            if (gs_tasks.io_pending) gs_tasks.io_driver->poll(gs_tasks.io_loop, 0);
+            break;
         }
+        if (!gs_tasks.first_timer && !gs_tasks.io_pending) break;
+        int64_t timeout = -1;
+        if (gs_tasks.first_timer) {
+            int64_t due = gs_tasks.slots[gs_tasks.first_timer - 1].due;
+            if (gs_tasks.virtual_clock) { gs_tasks.virtual_now = due; continue; }
+            int64_t remaining = due - now;
+            timeout = remaining / 1000000 + (remaining % 1000000 != 0);
+        }
+        if (gs_tasks.io_pending) gs_tasks.io_driver->poll(gs_tasks.io_loop, timeout);
+        else gs_os_sleep_ms(timeout);
     }
     if (!gs_tasks.head) {
-        /* Timers are currently the only event source outside the ready
-           queue. No task can satisfy another wait in this root. Return
-           through its normal failure path so suspended frames get cleaned. */
+        /* No timer or host request remains that could satisfy a wait. */
         gs_task_slot *root = gs_task_lookup(gs_tasks.root);
         if (!root || root->state != GS_TASK_WAITING) return 0;
         gs_task_set_error(root, GS_TASK_STALLED);
@@ -6693,12 +6740,14 @@ R"GSRT(GS_API int64_t gs_task_cancel_reason(void) {
 R"GSRT(GS_API uint8_t gs_task_cancelled(void) {
     if (gs_tasks.first_timer) gs_task_due(gs_task_now());
     gs_task_slot *job = gs_task_lookup(gs_tasks.current);
+    if (job && job->cancelled && job->io) gs_io_drain(job);
     return job && job->cancelled;
 }
 
 )GSRT"
 R"GSRT(GS_API uint8_t gs_task_failed(void) {
     gs_task_slot *s = gs_task_lookup(gs_tasks.current);
+    if (s && s->failed && s->io) gs_io_drain(s);
     return s && s->failed;
 }
 GS_API int64_t gs_task_error(void) { return gs_task_lookup(gs_tasks.current)->error; }
@@ -6930,8 +6979,8 @@ R"GSRT(static void gs_task_unqueue(uint32_t target) {
 
 )GSRT"
 R"GSRT(/* Early exits close cold or paused children before the parent's lexical
-   resources. The cooperative operations currently supported have no pending
-   host acknowledgements. Reacquire slots after every application callback. */
+   resources. Drain host acknowledgements before a child closes its reader.
+   Reacquire slots after every application callback. */
 GS_API void gs_task_drain_close(uint64_t group, int64_t sp, const gs_loc *at) {
     if (gs_tasks.first_timer) gs_task_due(gs_task_now());
     uint64_t owner = gs_tasks.current;
@@ -6959,6 +7008,7 @@ GS_API void gs_task_drain_close(uint64_t group, int64_t sp, const gs_loc *at) {
             inner = nested->parent;
         }
         if (inner != s->parent) { scan = inner; i = 0; continue; }
+        if (s->io) gs_io_drain(s);
         if (s->state == GS_TASK_READY) gs_task_unqueue((uint32_t)s->id);
         if (!s->cancelled) s->cancelled = GS_CANCEL_REQUESTED;
         s->state = GS_TASK_RUNNING;
@@ -7445,6 +7495,105 @@ R"GSRT(GS_API void gs_channel_take(void *value, size_t bytes) {
     r->drop = NULL;
     gs_channel_drop_request(job);
 }
+)GSRT"
+    ) },
+    { "runtime_task_io.h", string_view(
+R"GSRT(/* A request's buffer lives outside the movable task slot table. It remains
+   available to the driver until acknowledgement, even on cancellation. */
+typedef struct gs_io_read {
+    uint64_t serial;
+    void *request;
+    int64_t result;
+    uint8_t cancelling;
+    unsigned char bytes[4096];
+} gs_io_read;
+
+)GSRT"
+R"GSRT(static void gs_io_complete(uint64_t domain, uint64_t job, uint64_t serial, int64_t result) {
+    gs_task_slot *s = gs_task_lookup(job);
+    if (gs_tasks.domain != domain || !s || !s->io || s->io->serial != serial || !s->io->request) return;
+    s->io->request = NULL;
+    s->io->result = result;
+    --gs_tasks.io_pending;
+    if (s->state == GS_TASK_WAITING) gs_task_enqueue(s);
+}
+
+)GSRT"
+R"GSRT(static int gs_io_interrupt(gs_task_slot *s) {
+    if (!s->io->request) return 0;
+    if (!s->io->cancelling) {
+        s->io->cancelling = 1;
+        gs_tasks.io_driver->cancel(s->io->request);
+    }
+    return 1;
+}
+
+)GSRT"
+R"GSRT(static void gs_io_drain(gs_task_slot *s) {
+    if (s->io && gs_io_interrupt(s)) {
+        while (s->io->request) gs_tasks.io_driver->poll(gs_tasks.io_loop, -1);
+    }
+}
+
+)GSRT"
+R"GSRT(static void gs_io_dispose(gs_task_slot *s) {
+    gs_io_drain(s);
+    free(s->io);
+    s->io = NULL;
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_io_read_begin(uint64_t driver, uint64_t token, int64_t offset, int64_t size) {
+    gs_task_slot *s = gs_task_lookup(gs_tasks.current);
+    if (!s || s->io || !token) abort();
+    if (gs_tasks.io_pending >= gs_tasks.io_limit || gs_tasks.io_serial == UINT64_MAX) {
+        gs_task_set_error(s, GS_TASK_CAPACITY);
+        return;
+    }
+    gs_io_read *r = s->io = (gs_io_read *)calloc(1, sizeof *r);
+    if (!r) { gs_task_set_error(s, GS_TASK_CAPACITY); return; }
+    if (offset < 0 || size <= 0 || size > (int64_t)sizeof r->bytes) { r->result = -EINVAL; return; }
+    if (!gs_tasks.io_loop) {
+        gs_tasks.io_driver = (const gs_io_driver *)(uintptr_t)driver;
+        gs_tasks.io_loop = gs_tasks.io_driver->open_loop(gs_io_complete);
+        if (!gs_tasks.io_loop) { gs_task_set_error(s, GS_TASK_CAPACITY); return; }
+    }
+    FILE *file = (FILE *)(uintptr_t)token;
+#ifdef _WIN32
+    int fd = _fileno(file);
+#else
+    int fd = fileno(file);
+#endif
+    if (fd < 0) { r->result = -errno; return; }
+    r->serial = ++gs_tasks.io_serial;
+    r->result = gs_tasks.io_driver->read_at(gs_tasks.io_loop, gs_tasks.domain, s->id, r->serial,
+                                            fd, offset, r->bytes, (unsigned)size, &r->request);
+    if (r->request) ++gs_tasks.io_pending;
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_io_park(uint64_t job) {
+    gs_task_slot *s = gs_task_lookup(gs_tasks.current);
+    if (!s || s->id != job || (!s->io && !s->failed)) abort();
+    if (!s->io || !s->io->request) { gs_task_requeue(); return; }
+    s->state = GS_TASK_WAITING;
+    gs_tasks.current = 0;
+    if (s->failed || s->cancelled) gs_io_interrupt(s);
+}
+
+)GSRT"
+R"GSRT(GS_API int64_t gs_io_read_take(void *bytes) {
+    gs_task_slot *s = gs_task_lookup(gs_tasks.current);
+    if (!s || !s->io || s->io->request) abort();
+    int64_t n = s->io->result;
+    if (n > (int64_t)sizeof s->io->bytes) abort();
+    if (n > 0) memcpy(bytes, s->io->bytes, (size_t)n);
+    gs_io_dispose(s);
+    return n;
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_task_set_io_limit(uint32_t limit) { gs_tasks.io_limit = limit; }
 )GSRT"
     ) },
     { "goose.h", string_view(

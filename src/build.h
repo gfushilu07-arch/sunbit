@@ -230,13 +230,20 @@ inline string RuntimeObject(const Builder &b) {
 // (`output`) or the root file. The exit code.
 inline int BuildExecutable(const string &rootfile, const string &cfile, const string &builddir,
                            const Toolchain &tc, const BuildOptions &opts, FILE *msgs,
-                           const vector<string> &nativersps, const string &output) {
+                           const vector<string> &nativersps, const string &output, const string &io_dir) {
     Builder b { tc, opts, msgs };
     vector<string> objects;
     if (!opts.standalone) {
         auto obj = RuntimeObject(b);
         if (obj.empty()) return 1;
         objects.push_back(obj);
+    }
+    if (!io_dir.empty()) {
+#ifdef _WIN32
+        objects.push_back(cat(io_dir, "/sunbit-io.lib"));
+#else
+        objects.push_back(cat(io_dir, "/sunbit-io.a"));
+#endif
     }
     auto exe = opts.exe;
     if (exe.empty()) {

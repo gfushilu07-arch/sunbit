@@ -74,7 +74,10 @@ inline void TypeCheck::CheckResourceUses() {
             auto an = c->ArgNodes();
             const bool drive = c->spec && c->spec->sf->corodriver && !ResourceClose(c->spec->sf) &&
                                IsOwnedFrame(c->spec->argtypes.front()->ref->sub);
-            const bool read = c->spec && FileFunction(c->spec->sf, "read_into");
+            const bool read_at = IOFunction(sf, "read_at");
+            if (application && read_at && use != AwaitOperand)
+                Error(n, "io::read_at must be awaited by the reader owner");
+            const bool read = read_at || FileFunction(sf, "read_into");
             const bool observe = taskapi && (sf->name == "request_cancel" || sf->name == "finished");
             const bool channelio = ChannelFunction(sf, "send") || ChannelFunction(sf, "recv");
             if (application && channelio && use != AwaitOperand)
@@ -164,7 +167,7 @@ inline void TypeCheck::CheckResourceUses() {
         CheckItem([&] { visit(g, Ordinary); });
     }
     for (auto sp : ast.fnspecs) {
-        if (sp->failed || !sp->body || FileFunction(sp->sf) || ChannelFunction(sp->sf) || ast.IsTaskModule(sp->sf->line.fileidx) ||
+        if (sp->failed || !sp->body || FileFunction(sp->sf) || IOFunction(sp->sf) || ChannelFunction(sp->sf) || ast.IsTaskModule(sp->sf->line.fileidx) ||
             ast.IsStreamModule(sp->sf->line.fileidx) || sp->sf->isextern ||
             sp->sf->corosource || sp->sf->corodriver) continue;
         borrowed.clear();

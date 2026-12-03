@@ -23,9 +23,11 @@ static void gs_jit_exit(int code);
 #include "runtime/runtime_threads.h"
 #include "runtime/runtime_ext.h"
 #include "runtime/runtime_os.h"
+#include "runtime/runtime_io_abi.h"
 #include "runtime/runtime_tasks.h"
 #include "runtime/runtime_task_calls.h"
 #include "runtime/runtime_channels.h"
+#include "runtime/runtime_task_io.h"
 
 static void gs_jit_exit(int code) {
     gs_task_leave();  /* This program can exit while its root executor is running. */
@@ -35,6 +37,7 @@ static void gs_jit_exit(int code) {
 
 #define GS_JIT_SYMBOL(f) { #f, (const void *)f },
 static const GooseJitSymbol gs_jit_symbols[] = {
+    GS_JIT_SYMBOL(gs_uv_backend_token)
 #include "jit_symbols.inc"
     GS_JIT_SYMBOL(memcpy)
     GS_JIT_SYMBOL(memmove)

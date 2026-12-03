@@ -656,7 +656,7 @@ inline void TypeCheck::ResolveMemberLValue(LVal &lv, Dot *d) {
     auto t = lv.type;
     if (IsChannelEnd(t) && !ast.IsChannelModule(d->line.fileidx))
         Error(d, "the representation of a channel endpoint is private");
-    if (IsFileReader(t) && !ast.IsFileModule(d->line.fileidx))
+    if (IsFileReader(t) && !ast.IsFileModule(d->line.fileidx) && !ast.IsIOModule(d->line.fileidx))
         Error(d, "the representation of an owned file reader is private");
     // Steps the path into the named field of a field run; a frame
     // object's resizable tail has a header of its own to address (C.2).

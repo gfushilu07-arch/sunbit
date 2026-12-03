@@ -79,6 +79,8 @@ add_executable(goose
     src/runtime/runtime_threads.h
     src/runtime/runtime_ext.h
     src/runtime/runtime_os.h
+    src/runtime/runtime_io_abi.h
+    src/runtime/runtime_task_io.h
     src/runtime/runtime_tasks.h
     src/runtime/runtime_task_calls.h
     src/runtime/runtime_channels.h
@@ -166,6 +168,7 @@ target_link_libraries(goose PRIVATE goose_shaderc)
 # The in-process C backend: TinyCC, vendored under third_party/tinycc and
 # built into every compiler (cmake/libtcc.cmake).
 include(cmake/libtcc.cmake)
+include(cmake/libuv.cmake)
 target_link_libraries(goose PRIVATE libtcc)
 add_dependencies(goose tcc_runtime)
 

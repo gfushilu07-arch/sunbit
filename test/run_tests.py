@@ -353,7 +353,7 @@ class Fixture:
         # this runner: a .build sidecar beside it (C of its own), or a
         # packages/ fixture, whose packages may have C the runner cannot
         # see.
-        self.sidecar = False
+        self.needs_driver_link = False
 
 
 class Runner:
@@ -762,7 +762,7 @@ class Runner:
         program writes, still happen one after another."""
         res = Fixture()
         res.line = line = first_line(f)
-        res.sidecar = f.with_suffix(".build").exists() or f.parent.name == "packages"
+        res.needs_driver_link = f.with_suffix(".build").exists() or f.parent.name in ("packages", "async_io")
         bce = has_bce_annotations(f)
         with self.into(res.front):
             res.dumped = self.front(f, line, bce, res)
@@ -886,7 +886,7 @@ class Runner:
         with others': not where it links a native layer, or was not written
         (where a JIT run of it followed, the run has the exit code)."""
         cfile = res.c.get(key)
-        if cfile is None or res.modules or res.sidecar:
+        if cfile is None or res.modules or res.needs_driver_link:
             return False
         return cfile.is_file() if key in res.jitlevels else res.gen[key][0] == 0
 
@@ -936,9 +936,9 @@ class Runner:
                         bad = True
                         continue
                     argv = built.get(ol)
-                    if not argv and (res.sidecar or modules):
+                    if not argv and (res.needs_driver_link or modules):
                         # A program with C of its own, or using a native
-                        # module, is built by the compiler, which builds or
+                        # module or the bundled I/O backend, is built by the compiler, which builds or
                         # finds that C too (native.h, builtin.h).
                         argv = [efile]
                         code, out, err = tc.run_capture([self.exe, "build", f"-O{ol}", "-o", efile, f])
@@ -2247,6 +2247,7 @@ def main():
         r.show_task(runtime_lifecycle, "runtime_threads_lifecycle", "threads")
         r.show_task(runtime_lifecycle, "runtime_trim_memory", "runtime")
         r.show_task(runtime_lifecycle, "runtime_task_slots", "runtime")
+        r.show_task(runtime_lifecycle, "runtime_task_io", "runtime")
 
         # Library builds' C hosts, each built with the C the compiler writes for
         # its program (--header). host_exit's ends the program with goose_exit
@@ -2982,9 +2983,11 @@ def main():
         r.show_task(native_cache)
 
     def runtime_io():
-        from runtime_io import check_reader_closes, check_runtime_io
+        from runtime_io import check_positioned_reads, check_reader_closes, check_runtime_io
         try:
             check_runtime_io(exe, gendir, jit=jit)
+            check_positioned_reads(exe, gendir, jit=jit)
+            r.ok("async positioned read: offsets, EOF, capacity, cancellation and relocated native binaries")
             check_reader_closes(exe, gendir, cc, extra)
             r.ok("file reader: each acquired handle closed once at -O0 and -O2")
             r.ok("runtime io: stdin's bytes as they came, read_line into a builder holding a "

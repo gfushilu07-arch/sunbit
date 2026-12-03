@@ -2536,6 +2536,9 @@ struct TypeCheck {
         return sf && sf->ns == "file" && ast.IsFileModule(sf->line.fileidx) &&
                (name.empty() || sf->name == name);
     }
+    bool IOFunction(SFunction *sf, string_view name = {}) const {
+        return sf && sf->ns == "io" && ast.IsIOModule(sf->line.fileidx) && (name.empty() || sf->name == name);
+    }
     bool ChannelFunction(SFunction *sf, string_view name = {}) const {
         return sf && sf->ns == "channel" && ast.IsChannelModule(sf->line.fileidx) && (name.empty() || sf->name == name);
     }

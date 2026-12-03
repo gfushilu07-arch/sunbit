@@ -321,13 +321,14 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
         ast.sources.emplace_back(path, std::move(contents));
         ast.filepkg.push_back(pkg);
         auto stem = PathStem(path);
-        if (stem == "file" || stem == "task" || stem == "stream" || stem == "time" || stem == "channel") {
+        if (stem == "io" || stem == "file" || stem == "task" || stem == "stream" || stem == "time" || stem == "channel") {
             for (auto &dir : stdlibdirs) {
                 auto candidate = cat(dir, stem, ".goose");
                 if (!available(candidate)) continue;
                 std::error_code ec;
                 if (candidate == path || filesystem::equivalent(path, candidate, ec)) {
                     if (stem == "file") ast.filemodule = fileidx;
+                    else if (stem == "io") ast.iomodule = fileidx;
                     else if (stem == "channel") ast.channelmodule = fileidx;
                     else if (stem == "time") ast.timemodule = fileidx;
                     else if (stem == "task") ast.taskmodule = fileidx;
@@ -623,7 +624,7 @@ void DumpTokens(const string &path) {
 // order a standalone program holds them (runtime.h has how they divide), and
 // goose.h, the header native parts compile against (native.h).
 static const char *runtimefiles[] = { "runtime.h", "runtime_impl.h", "runtime_threads.h",
-                                      "runtime_ext.h", "runtime_os.h", "runtime_tasks.h", "runtime_task_calls.h", "runtime_channels.h", "goose.h", "jit_c.h" };
+                                      "runtime_ext.h", "runtime_os.h", "runtime_io_abi.h", "runtime_tasks.h", "runtime_task_calls.h", "runtime_channels.h", "runtime_task_io.h", "goose.h", "jit_c.h" };
 
 static string RuntimeSections(std::initializer_list<const char *> names) {
     string s;
@@ -657,7 +658,7 @@ string RuntimeObjectSource() {
                "#define GS_SEPARATE_RUNTIME 1\n#define GS_RUNTIME_OBJECT 1\n"
                "#define GS_NEED_THREADS 1\n#define GS_RUNTIME_VERSION ", RuntimeVersion(),
                "\n\n", RuntimeSections({ "runtime.h", "runtime_impl.h", "runtime_threads.h",
-                                          "runtime_ext.h", "runtime_os.h", "runtime_tasks.h", "runtime_task_calls.h", "runtime_channels.h" }));
+                                          "runtime_ext.h", "runtime_os.h", "runtime_io_abi.h", "runtime_tasks.h", "runtime_task_calls.h", "runtime_channels.h", "runtime_task_io.h" }));
 }
 
 // Locates the src/runtime/ directory (only needed by --gen-runtime-header):
@@ -1714,6 +1715,7 @@ int Main(int argc, char **argv) {
     // The program's Ast outlives the compile: a build and a JIT run read
     // its packages, for the native parts the program needs (native.h).
     unique_ptr<Ast> astp;
+    string io_dir;
     vector<int> nativepkgs;
     // The compile's diagnostics as data (--diagnostics json): the warnings
     // as they come, then the error's.
@@ -1839,6 +1841,10 @@ int Main(int argc, char **argv) {
         // each before the packages it requires, which is the order a
         // linker resolves their archives in.
         nativepkgs = NativePackagesUsed(ast, cg.usedexterns);
+        io_dir.clear();
+        for (auto sp : cg.usedexterns)
+            if (sp->sf->cname == "gs_uv_backend_token")
+                io_dir = cat(JitLibPath(DirOf(exe)), "/async");
         // Assemble: compiler-set feature defines, the embedded runtime, then
         // the generated program. A program built with a separate runtime
         // holds what runtime.h has of it and the extern support's
@@ -1871,7 +1877,7 @@ int Main(int argc, char **argv) {
                        RuntimeSections({ "runtime_ext.h" }));
             else
                 Append(out, RuntimeSections({ "runtime.h", "runtime_impl.h", "runtime_threads.h" }),
-                       cg.head, RuntimeSections({ "runtime_ext.h", "runtime_os.h", "runtime_tasks.h", "runtime_task_calls.h", "runtime_channels.h" }));
+                       cg.head, RuntimeSections({ "runtime_ext.h", "runtime_os.h", "runtime_io_abi.h", "runtime_tasks.h", "runtime_task_calls.h", "runtime_channels.h", "runtime_task_io.h" }));
             Append(out, "\n/* ---- includes ---- */\n");
             for (auto &inc : includes)
                 Append(out, "#include \"", ForwardSlashes(IncludePath(inc, outfile, embedded)), "\"\n");
@@ -1986,8 +1992,9 @@ int Main(int argc, char **argv) {
                     if (!BuildNativePart(*astp, pkg, filename, b, false, nb)) return 1;
                     rsps.push_back(nb.rsp);
                 }
+                if (!io_dir.empty()) rsps.push_back(cat(io_dir, "/link-", tc.style == "msvc" ? "msvc" : "cc", ".rsp"));
                 return BuildExecutable(filename, outfile, builddir, tc, buildopts, msgs, rsps,
-                                       astp->packages[0].output);
+                                       astp->packages[0].output, io_dir);
             }
             if (program.empty()) return code;
             // The native parts the program reaches hand the run their

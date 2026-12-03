@@ -19,9 +19,11 @@ static int count_fclose(FILE *f) {
 #define fclose count_fclose
 #include "../../src/runtime/runtime_os.h"
 #undef fclose
+#include "../../src/runtime/runtime_io_abi.h"
 #include "../../src/runtime/runtime_tasks.h"
 #include "../../src/runtime/runtime_task_calls.h"
 #include "../../src/runtime/runtime_channels.h"
+#include "../../src/runtime/runtime_task_io.h"
 
 static void check(int ok, const char *what) {
     if (!ok) { fprintf(stderr, "task slot check failed: %s\n", what); exit(2); }

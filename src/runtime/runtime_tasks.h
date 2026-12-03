@@ -45,6 +45,7 @@ typedef struct {
     gs_channel_request transfer;
     gs_task_trace *trace;
     struct gs_task_calls *calls;
+    struct gs_io_read *io;
     uint64_t id, parent, owner, scope, waiting;
     uint32_t next, timer_prev, timer_next;
     int64_t due;
@@ -66,6 +67,10 @@ typedef struct {
     uint64_t last_sequence;
     uint64_t last_call;
     uint32_t frames, frame_limit;
+    uint32_t io_pending, io_limit;
+    uint64_t io_serial;
+    const gs_io_driver *io_driver;
+    void *io_loop;
     uint32_t used, capacity, free_head, head, tail, jobs, job_limit;
     uint64_t root, current, domain;
     uint32_t first_timer, last_timer, channel_observers;
@@ -77,6 +82,9 @@ typedef struct {
 static void gs_channel_drop_request(gs_task_slot *s);
 static void gs_channel_dispose_payload(gs_channel_request *r);
 static void gs_channel_discard_ring(gs_task_slot *s);
+static int gs_io_interrupt(gs_task_slot *s);
+static void gs_io_dispose(gs_task_slot *s);
+static void gs_io_drain(gs_task_slot *s);
 static void gs_task_free_calls(struct gs_task_calls *calls);
 static uint8_t gs_task_drive_call(gs_task_slot *s, int64_t sp, const gs_loc *at);
 static int gs_channel_readable(uint64_t receiver);
@@ -250,6 +258,7 @@ static void gs_task_release(gs_task_slot *s) {
         free(trace);
     }
     s->trace = NULL;
+    if (s->io) gs_io_dispose(s);
     if (s->transfer.endpoint) gs_channel_drop_request(s);
     gs_task_clear_choices(s);
     gs_task_disarm(s);
@@ -267,6 +276,10 @@ static void gs_task_release(gs_task_slot *s) {
 }
 
 static void gs_task_enqueue(gs_task_slot *s) {
+    if (s->io && (s->failed || s->cancelled) && gs_io_interrupt(s)) {
+        s->state = GS_TASK_WAITING;
+        return;
+    }
     if (s->transfer.endpoint && (s->failed || s->cancelled)) gs_channel_drop_request(s);
     gs_task_clear_choices(s);
     gs_task_disarm(s);
@@ -295,17 +308,26 @@ GS_API uint8_t gs_task_enter(uint32_t job_limit) {
     gs_tasks.root = root->id;
     gs_tasks.job_limit = job_limit;
     gs_tasks.frame_limit = 65536;
+    gs_tasks.io_limit = 64;
     gs_task_enqueue(root);
     return 1;
 }
 
 GS_API void gs_task_leave(void) {
+    if (gs_tasks.io_loop) {
+        for (uint32_t i = 0; i < gs_tasks.used; ++i) {
+            if (gs_tasks.slots[i].io) gs_io_interrupt(&gs_tasks.slots[i]);
+        }
+        while (gs_tasks.io_pending) gs_tasks.io_driver->poll(gs_tasks.io_loop, -1);
+        gs_tasks.io_driver->close_loop(gs_tasks.io_loop);
+    }
     for (gs_task_trace *t = gs_tasks.root_trace.next; t;) {
         gs_task_trace *next = t->next;
         free(t);
         t = next;
     }
     for (uint32_t i = 0; i < gs_tasks.used; ++i) {
+        if (gs_tasks.slots[i].io) gs_io_dispose(&gs_tasks.slots[i]);
         gs_task_free_calls(gs_tasks.slots[i].calls);
         if (gs_tasks.slots[i].kind == GS_TASK_CHANNEL) gs_channel_discard_ring(&gs_tasks.slots[i]);
         gs_channel_dispose_payload(&gs_tasks.slots[i].transfer);
@@ -320,21 +342,26 @@ GS_API void gs_task_leave(void) {
 /* A tick belongs to one task until it yields, waits or finishes. */
 GS_API uint64_t gs_task_next(void) {
     if (gs_tasks.current) return 0;
-    while (gs_tasks.first_timer) {
-        int64_t now = gs_task_now();
-        gs_task_due(now);
-        if (gs_tasks.head || !gs_tasks.first_timer) break;
-        int64_t due = gs_tasks.slots[gs_tasks.first_timer - 1].due;
-        if (gs_tasks.virtual_clock) gs_tasks.virtual_now = due;
-        else {
-            int64_t remaining = due - now;
-            gs_os_sleep_ms(remaining / 1000000 + (remaining % 1000000 != 0));
+    for (;;) {
+        int64_t now = gs_tasks.first_timer ? gs_task_now() : 0;
+        if (gs_tasks.first_timer) gs_task_due(now);
+        if (gs_tasks.head) {
+            if (gs_tasks.io_pending) gs_tasks.io_driver->poll(gs_tasks.io_loop, 0);
+            break;
         }
+        if (!gs_tasks.first_timer && !gs_tasks.io_pending) break;
+        int64_t timeout = -1;
+        if (gs_tasks.first_timer) {
+            int64_t due = gs_tasks.slots[gs_tasks.first_timer - 1].due;
+            if (gs_tasks.virtual_clock) { gs_tasks.virtual_now = due; continue; }
+            int64_t remaining = due - now;
+            timeout = remaining / 1000000 + (remaining % 1000000 != 0);
+        }
+        if (gs_tasks.io_pending) gs_tasks.io_driver->poll(gs_tasks.io_loop, timeout);
+        else gs_os_sleep_ms(timeout);
     }
     if (!gs_tasks.head) {
-        /* Timers are currently the only event source outside the ready
-           queue. No task can satisfy another wait in this root. Return
-           through its normal failure path so suspended frames get cleaned. */
+        /* No timer or host request remains that could satisfy a wait. */
         gs_task_slot *root = gs_task_lookup(gs_tasks.root);
         if (!root || root->state != GS_TASK_WAITING) return 0;
         gs_task_set_error(root, GS_TASK_STALLED);
@@ -537,11 +564,13 @@ GS_API int64_t gs_task_cancel_reason(void) {
 GS_API uint8_t gs_task_cancelled(void) {
     if (gs_tasks.first_timer) gs_task_due(gs_task_now());
     gs_task_slot *job = gs_task_lookup(gs_tasks.current);
+    if (job && job->cancelled && job->io) gs_io_drain(job);
     return job && job->cancelled;
 }
 
 GS_API uint8_t gs_task_failed(void) {
     gs_task_slot *s = gs_task_lookup(gs_tasks.current);
+    if (s && s->failed && s->io) gs_io_drain(s);
     return s && s->failed;
 }
 GS_API int64_t gs_task_error(void) { return gs_task_lookup(gs_tasks.current)->error; }
@@ -757,8 +786,8 @@ static void gs_task_unqueue(uint32_t target) {
 }
 
 /* Early exits close cold or paused children before the parent's lexical
-   resources. The cooperative operations currently supported have no pending
-   host acknowledgements. Reacquire slots after every application callback. */
+   resources. Drain host acknowledgements before a child closes its reader.
+   Reacquire slots after every application callback. */
 GS_API void gs_task_drain_close(uint64_t group, int64_t sp, const gs_loc *at) {
     if (gs_tasks.first_timer) gs_task_due(gs_task_now());
     uint64_t owner = gs_tasks.current;
@@ -786,6 +815,7 @@ GS_API void gs_task_drain_close(uint64_t group, int64_t sp, const gs_loc *at) {
             inner = nested->parent;
         }
         if (inner != s->parent) { scan = inner; i = 0; continue; }
+        if (s->io) gs_io_drain(s);
         if (s->state == GS_TASK_READY) gs_task_unqueue((uint32_t)s->id);
         if (!s->cancelled) s->cancelled = GS_CANCEL_REQUESTED;
         s->state = GS_TASK_RUNNING;

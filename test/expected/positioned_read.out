@@ -1,0 +1,7 @@
+Failed { -2 }
+offset 2 100 101
+eof
+invalid offset true
+invalid size true
+Completed { 97 }
+Cancelled { 2 }
