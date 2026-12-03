@@ -5,9 +5,10 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from release_target import RELEASE_TARGETS, check_release_target, standalone_environment
 
 
-def check_filescan(exe, project, *, jit=True):
+def check_filescan(exe, project, *, jit=True, target=None):
     exe = Path(exe).resolve()
     with tempfile.TemporaryDirectory(prefix="sunbit file scan ") as tmp:
         root = Path(tmp)
@@ -22,12 +23,16 @@ def check_filescan(exe, project, *, jit=True):
         env.pop("GOOSE_STDLIB", None)
         env.pop("GOOSE_TCCLIB", None)
 
+        runtime_env = standalone_environment()
         def run(argv, **kwargs):
-            return subprocess.run(argv, env=env, cwd=dest, capture_output=True, timeout=120, **kwargs)
+            return subprocess.run(argv, env=env if argv[0] == exe else runtime_env, cwd=dest,
+                                  capture_output=True, timeout=120, **kwargs)
 
         run([exe, "check", "--offline", "--roundtrip", entry], check=True)
         run([exe, "build", "--offline", "-O2", "-o", app, entry], check=True)
         app = app.rename(dest / app.name)
+        if target:
+            check_release_target(app, target)
         commands = [[app]]
         if jit:
             commands.append([exe, "run", "--offline", "-O2", entry, "--"])
@@ -60,6 +65,7 @@ if __name__ == "__main__":
     parser.add_argument("--exe", required=True)
     parser.add_argument("--project", default=Path(__file__).resolve().parents[1] / "examples/filescan")
     parser.add_argument("--no-jit", action="store_true")
+    parser.add_argument("--release-platform", choices=RELEASE_TARGETS)
     args = parser.parse_args()
-    check_filescan(args.exe, args.project, jit=not args.no_jit)
+    check_filescan(args.exe, args.project, jit=not args.no_jit, target=args.release_platform)
     print("filescan: bytes, first block, missing file and relocated offline build verified")

@@ -3,9 +3,11 @@ include(FetchContent)
 set(LIBUV_BUILD_SHARED OFF CACHE BOOL "Build only the embedded static backend" FORCE)
 set(LIBUV_BUILD_TESTS OFF CACHE BOOL "Build upstream libuv tests" FORCE)
 set(LIBUV_BUILD_BENCH OFF CACHE BOOL "Build upstream libuv benchmarks" FORCE)
+set(sunbit_uv_version "1.53.0")
+set(sunbit_uv_sha256 "cb0d6dd2128d5a95bd242c6cc982a24fe608fa93da57b6b4ec763b0018c53e64")
 FetchContent_Declare(sunbit_libuv
-    URL "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libuv/libuv-v1.53.0.tar.gz"
-    URL_HASH SHA256=cb0d6dd2128d5a95bd242c6cc982a24fe608fa93da57b6b4ec763b0018c53e64)
+    URL "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libuv/libuv-v${sunbit_uv_version}.tar.gz"
+    URL_HASH "SHA256=${sunbit_uv_sha256}")
 FetchContent_MakeAvailable(sunbit_libuv)
 target_sources(uv_a PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/async_io_uv.c")
 set_target_properties(uv_a PROPERTIES POSITION_INDEPENDENT_CODE ON PREFIX "" OUTPUT_NAME sunbit-io)
@@ -20,6 +22,8 @@ target_link_libraries(goose PRIVATE uv_a)
 set(io_dir "${TCC_STAGE}/async")
 file(MAKE_DIRECTORY "${io_dir}")
 configure_file(third_party/libuv/LICENSE "${io_dir}/LICENSE-libuv" COPYONLY)
+file(WRITE "${io_dir}/backend.json"
+     "{\"name\":\"libuv\",\"version\":\"${sunbit_uv_version}\",\"source_sha256\":\"${sunbit_uv_sha256}\"}\n")
 get_target_property(io_libs uv_a LINK_LIBRARIES)
 set(io_cc "")
 set(io_msvc "")

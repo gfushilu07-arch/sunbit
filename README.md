@@ -59,6 +59,24 @@ and the matching source package. To rebuild it, run
 `./bit build --offline -O2 examples/packidx/main.goose -o rebuilt-packidx`
 (on Windows, use `.\bit.exe` and `rebuilt-packidx.exe`).
 See the [packidx guide](examples/packidx/README.md) to compare a query with Git.
+
+The source directories `examples/filescan` and `examples/tcp-loopback` can be
+copied out of the candidate and built with its `bit`. From the unpacked
+directory on macOS or Linux, run
+
+```sh
+./bit build --offline -O2 -o filescan examples/filescan/main.goose
+./filescan README.md
+./bit build --offline -O2 -o loopback examples/tcp-loopback/main.goose
+./loopback
+```
+
+On Windows use `.\bit.exe`, `filescan.exe` and `loopback.exe`. The first
+program copies the file to standard output. The second prints
+`received 6 bytes; reply 1` after a loopback exchange. The toolchain includes
+the static I/O library and records its upstream version and source SHA-256 in
+`tcclib/async/backend.json`.
+
 If you use the separately downloaded `logq-…` on macOS or Linux, give it
 execute permission with `chmod +x` after extracting the Actions artifact.
 

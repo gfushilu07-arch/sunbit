@@ -36,6 +36,13 @@ def main():
             encoding="utf-8")
         args = [sys.executable, PACKAGER, "--out", out]
         failed = subprocess.run(args + ["--stage-windows", "--build", build], capture_output=True)
+        assert failed.returncode and b"sunbit-io.lib" in failed.stderr, failed.stderr
+        assert marker.read_bytes() == b"prior release"
+        io = build / "tcclib/async"
+        io.mkdir()
+        for component in ("sunbit-io.lib", "backend.json", "LICENSE-libuv", "link-cc.rsp", "link-msvc.rsp"):
+            (io / component).touch()
+        failed = subprocess.run(args + ["--stage-windows", "--build", build], capture_output=True)
         assert failed.returncode and b"link-msvc.rsp is missing" in failed.stderr, failed.stderr
         assert list(out.iterdir()) == [marker] and marker.read_bytes() == b"prior release"
 
@@ -47,7 +54,8 @@ def main():
         subprocess.run([sys.executable, PACKAGER, "--stage-windows", "--build", build, "--out", staged],
                        env=env, check=True)
         for rel in ("stdlib/os.goose", "examples/logq/query.goose", "examples/logq/input.goose",
-                    "examples/packidx/packindex/packindex.goose"):
+                    "examples/packidx/packindex/packindex.goose", "examples/filescan/main.goose",
+                    "examples/tcp-loopback/main.goose"):
             assert (staged / rel).read_bytes() == (ROOT / rel).read_bytes(), rel
 
         # Use the installed layout and an existing directory at the final

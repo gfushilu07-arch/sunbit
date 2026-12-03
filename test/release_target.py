@@ -1,7 +1,15 @@
 """Check release executable formats and target architectures."""
+import os
 import subprocess
 
 RELEASE_TARGETS = ("linux-x64", "windows-x64", "macos-x64", "macos-arm64")
+
+
+def standalone_environment():
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GOOSE_", "SUNBIT_", "DYLD_"))}
+    env.pop("LD_LIBRARY_PATH", None)
+    env["PATH"] = ""
+    return env
 
 
 def check_release_target(binary, target):

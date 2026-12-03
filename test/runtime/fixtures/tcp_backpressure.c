@@ -7,6 +7,7 @@
 #include "../../../src/runtime/runtime_io_abi.h"
 
 extern uint64_t gs_uv_backend_token(void);
+extern const char *uv_version_string(void);
 static int seen[4];
 static int64_t result[4];
 static void check(int ok, const char *why) { if (!ok) { fprintf(stderr, "%s\n", why); exit(2); } }
@@ -69,5 +70,6 @@ int main(void) {
     d->net->close(listener.acquired);
     d->close_loop(loop);
     puts("queued write cancellation and physical close verified");
+    printf("libuv %s\n", uv_version_string());
     return 0;
 }

@@ -18,6 +18,7 @@ directory:
                        link-cc.rsp naming them relative to themselves
   examples/logq/, logq[.exe]  the JSON Lines tool and its Sunbit sources
   examples/packidx/, packidx[.exe]  the Git index reader and its Sunbit package
+  examples/filescan/, examples/tcp-loopback/  source for the asynchronous I/O examples
   docs/, samples/      as in this tree (less the samples' test harness)
   vscode/              the prebuilt VS Code extension
   man/bit.1, man/goose.1  the help for each entry point
@@ -218,6 +219,10 @@ def stage_release(build, config, exe, suffix, out):
     tcclib = build / "tcclib"
     if not (tcclib / "include" / "stddef.h").exists():
         fail(f"{tcclib} is incomplete: build the compiler first")
+    archive = "sunbit-io.lib" if suffix == ".exe" else "sunbit-io.a"
+    for name in (archive, "backend.json", "LICENSE-libuv", "link-cc.rsp", "link-msvc.rsp"):
+        if not (tcclib / "async" / name).is_file():
+            fail(f"missing asynchronous I/O component: {tcclib / 'async' / name}")
     shutil.copytree(tcclib, out / "tcclib")
 
     packages = builtin_packages(build)
@@ -236,7 +241,7 @@ def stage_release(build, config, exe, suffix, out):
     for rel in ("README.md", "LICENSE", "docs/sunbit-spec.md", "docs/design/sunbit-direction.md",
                 "vscode/goose-language.vsix", "vscode/README.md", "vscode/LICENSE"):
         copy_file(REPO_ROOT / rel, out / rel)
-    for name in EXAMPLE_PROGRAMS:
+    for name in (*EXAMPLE_PROGRAMS, "filescan", "tcp-loopback"):
         copy_tracked(f"examples/{name}", out)
     collect_licenses(REPO_ROOT / "third_party", out / "licenses")
 

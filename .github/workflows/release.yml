@@ -165,8 +165,10 @@ jobs:
           fi
           package="$unpacked/$RELEASE_NAME"
           unset GOOSE_STDLIB GOOSE_TCCLIB
-          python test/filescan_cli.py --exe "$package/bit$suffix" --project examples/filescan
-          python test/tcp_cli.py --exe "$package/bit$suffix" --project examples/tcp-loopback --driver
+          python test/filescan_cli.py --exe "$package/bit$suffix" --project "$package/examples/filescan" \
+            --release-platform "${{ matrix.platform }}"
+          python test/tcp_cli.py --exe "$package/bit$suffix" --project "$package/examples/tcp-loopback" \
+            --release-platform "${{ matrix.platform }}" --driver
           python test/logq_cli.py --exe "$package/bit$suffix" --project "$package/examples/logq" \
             --native "$package/logq$suffix" --release-platform "${{ matrix.platform }}"
           python test/packidx_cli.py --release "$package" --release-platform "${{ matrix.platform }}"
