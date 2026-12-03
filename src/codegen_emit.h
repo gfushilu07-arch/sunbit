@@ -1244,8 +1244,11 @@ inline void CodeGen::EmitMain() {
     // bounds. On Linux the generated main is what a built executable runs;
     // a JIT run of this same main does it again, after goose's own main.
     Append(code, "int main(int argc, char **argv) {\n    gs_raise_main_stack();\n"
-                 "    gs_program_init(argc, argv);\n",
-           MainCall(), "    gs_rt_stats();\n    return 0;\n}\n");
+                 "    char **args = argv;\n#ifndef GS_EMBEDDED_JIT\n"
+                 "    args = gs_cli_args(&argc, argv);\n"
+                 "    if (!args) { fputs(\"cannot decode process arguments as UTF-8\\n\", stderr); return 1; }\n"
+                 "#endif\n    gs_program_init(argc, args);\n",
+           MainCall(), "    gs_rt_stats();\n    if (args != argv) free(args);\n    return 0;\n}\n");
 }
 
 }  // namespace goose

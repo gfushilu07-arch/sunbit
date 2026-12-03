@@ -61,6 +61,8 @@
 #include "lsp_features.h"
 #include "lsp.h"
 
+extern "C" char **gs_cli_args(int *argc, char **argv);
+
 namespace goose {
 
 // In version.cpp: the compiler's version, as the build found it.
@@ -1498,7 +1500,11 @@ int Main(int argc, char **argv) {
         string arg = argv[i];
         // Everything past `--` belongs to the program being run, not here.
         if (arg == "--") {
-            for (int j = i + 1; j < argc; j++) progargs.push_back(argv[j]);
+            int count = argc;
+            auto args = gs_cli_args(&count, argv);
+            if (!args) { fprintf(stderr, "cannot decode process arguments as UTF-8\n"); return 1; }
+            for (int j = i + 1; j < count; j++) progargs.push_back(args[j]);
+            if (args != argv) free(args);
             break;
         }
         if (arg == "--dump") dump = true;

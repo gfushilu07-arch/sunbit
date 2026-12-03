@@ -17,7 +17,10 @@ def check_filescan(exe, project, *, jit=True):
         dest = root / "standalone"
         dest.mkdir()
         app = work / ("filescan.exe" if os.name == "nt" else "filescan")
-        env = dict(os.environ, GOOSE_HOME=str(root / "empty cache"))
+        cache = str(root / "empty cache")
+        env = dict(os.environ, SUNBIT_HOME=cache, GOOSE_HOME=cache)
+        env.pop("GOOSE_STDLIB", None)
+        env.pop("GOOSE_TCCLIB", None)
 
         def run(argv, **kwargs):
             return subprocess.run(argv, env=env, cwd=dest, capture_output=True, timeout=120, **kwargs)

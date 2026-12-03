@@ -1004,6 +1004,7 @@ R"GSRT(/* Linux: raise the soft RLIMIT_STACK to the 64 MB a Windows or macOS lin
    stack bounds are recorded. A C host of a --shared library does not go
    through it and keeps the limit it started with. */
 GS_API void gs_raise_main_stack(void);
+GS_API char **gs_cli_args(int *argc, char **argv);
 /* Starts the runtime on main's thread: the program's arguments, each
    region's usable reservation and trailing guard gap, the address space
    budgeted for regions over the whole program, and the most regions the
@@ -3148,6 +3149,57 @@ R"GSRT(GS_API int64_t gs_scan_pair(const uint8_t *p, int64_t n, const void *a, i
     }
 #endif
     return gs_scan_pair_bytes(p, np, sa, d, sb);
+}
+
+)GSRT"
+R"GSRT(#ifdef _WIN32
+#ifdef _MSC_VER
+#include <corecrt_startup.h>
+#else
+#include <shellapi.h>
+#endif
+#endif
+
+)GSRT"
+R"GSRT(/* At an executable entry point the narrow CRT argv may already contain '?'
+   in place of Unicode. Return a single allocation holding UTF-8 strings.
+   Embedded programs and shared libraries receive their caller's argv. */
+GS_API char **gs_cli_args(int *argc, char **argv) {
+#ifdef _WIN32
+    int count = *argc;
+    wchar_t **wide;
+#ifdef _MSC_VER
+    if (_configure_wide_argv(_crt_argv_unexpanded_arguments) != 0) return NULL;
+    wide = __wargv;
+#else
+    wide = CommandLineToArgvW(GetCommandLineW(), &count);
+#endif
+    if (!wide) return NULL;
+    size_t pointers = ((size_t)count + 1) * sizeof(char *);
+    size_t bytes = 0;
+    for (int i = 0; i < count; ++i) bytes += 3 * wcslen(wide[i]) + 1;
+    char **utf8 = (char **)malloc(pointers + bytes);
+    if (utf8) {
+        char *at = (char *)utf8 + pointers;
+        for (int i = 0; i < count; ++i) {
+            int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide[i], -1, at, (int)bytes, NULL, NULL);
+            if (!n) { free(utf8); utf8 = NULL; break; }
+            utf8[i] = at;
+            at += n;
+            bytes -= (size_t)n;
+        }
+        if (utf8) utf8[count] = NULL;
+    }
+#ifndef _MSC_VER
+    LocalFree(wide);
+#endif
+    *argc = count;
+    (void)argv;
+    return utf8;
+#else
+    (void)argc;
+    return argv;
+#endif
 }
 
 )GSRT"

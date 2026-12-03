@@ -294,6 +294,8 @@ Trio 0.30.0 的内存通道分别计算两个方向的克隆，并记录阻塞�
 
 libuv 1.53.0 在 Windows 上可以先交付多次连接通知，再由应用逐次 accept。适配器逐个计数；回归先连入八个客户端，随后取出八条连接并分别读到 EOF。另一个用例让一端停止读取，直至出现排队写，随后取消并等待宿主确认。可控驱动另行覆盖部分写成功、进度未知和迟到通知。地址查询使用字节复制写回端口与 IPv6 scope，以支持 Sunbit 紧凑布局中的非对齐字段。[Windows 接收队列](https://github.com/libuv/libuv/blob/v1.53.0/src/win/tcp.c) · [等待接收的八条连接](../../test/async_io/tcp_backlog.goose) · [真实背压](../../test/runtime/fixtures/tcp_backpressure.c)
 
+Windows 候选验收通过中文文件名检查从命令行到异步打开的整条路径。Windows 的窄字符 CRT 入口可能在程序启动前就丢失字符。MSVC 原生产物从 CRT 的宽参数表转换到 UTF-8；MinGW 从系统宽命令行取得参数。JIT 使用编译器为源程序转交的参数，嵌入式 C 宿主继续传入自己的参数数组。[MSVC 的宽字符参数](https://learn.microsoft.com/en-us/cpp/c-runtime-library/argc-argv-wargv) · [Windows 命令行解析](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-commandlinetoargvw) · [空参数、引号、反斜杠和 Unicode 回归](../../test/sunbit_cli.py)
+
 用 `python3 bench/async_io/compare.py --exe /path/to/bit` 可复测文件扫描。两端使用同一份 libuv、同一 C 编译器和 4096 字节分块，每次新建进程并把输出逐字节与输入比较。`filescan` 的执行器额度为一个子任务、零个递归帧和一个在途 I/O；手写 C 循环也在领取当前结果后才提交下一项，因此两端在途请求的高水位都是一。TCP 示例允许一个服务端子任务和两个同时在途的请求。
 
 2026-12-03 在 macOS 27.0、Apple M1、Clang 22.1.4 上，先各预热一次，随后交替各测 21 次，每次 1 MiB，包含进程启动、打开、读取、写出和关闭时间。测量期间主机另有编译负载。RSS 是本组新进程的最高观测值，吞吐按中位用时计算。[测量脚本](../../bench/async_io/compare.py) · [手写事件循环](../../bench/async_io/file_loop.c)

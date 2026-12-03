@@ -921,6 +921,7 @@ typedef struct {
    stack bounds are recorded. A C host of a --shared library does not go
    through it and keeps the limit it started with. */
 GS_API void gs_raise_main_stack(void);
+GS_API char **gs_cli_args(int *argc, char **argv);
 /* Starts the runtime on main's thread: the program's arguments, each
    region's usable reservation and trailing guard gap, the address space
    budgeted for regions over the whole program, and the most regions the

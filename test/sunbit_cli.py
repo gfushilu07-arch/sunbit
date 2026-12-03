@@ -120,7 +120,8 @@ def check(bin_dir, root, *, unpacked):
         assert cc["version"] == "19.44.35224" and cc["id"].startswith("msvc-19.44.35224-"), cc
 
     source = cwd / "hello.goose"
-    source.write_text('import os;\nfn main() { assert(is_dir(".")); print("hello"); }\n', encoding="utf-8")
+    source.write_text('import os;\nfn main() { assert(is_dir(".")); print("hello"); '
+                      'let a = args(); for i in a.len { if i > 0 { print(a[i]); } } }\n', encoding="utf-8")
     run([bit, "check", source.name])
     if unpacked:
         # A developer's checkout may still be present on the build machine.
@@ -136,6 +137,10 @@ def check(bin_dir, root, *, unpacked):
     assert (Path(env["SUNBIT_HOME"]) / "build").is_dir()
     assert not (Path(env["GOOSE_HOME"]) / "build").exists()
     assert run([binary]) == "hello\n"
+    arguments = ["中文 🦆", "", 'a"b', "with space\\"]
+    expected = "hello\n" + "".join(arg + "\n" for arg in arguments)
+    assert run([binary, *arguments]) == expected
+    assert run([bit, "run", source.name, "--", *arguments]) == expected
     run([bit, "build", "--cc", "sunbit-no-such-cc", source.name], status=1,
         stderr_contains="sunbit-no-such-cc")
     check_diagnostic(bit, cwd, run)

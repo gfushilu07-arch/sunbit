@@ -17,7 +17,10 @@ def check_loopback(exe, project, *, jit=True):
         entry = src / "main.goose"
         dest = root / "independent"
         dest.mkdir()
-        env = dict(os.environ, GOOSE_HOME=str(root / "empty cache"))
+        cache = str(root / "empty cache")
+        env = dict(os.environ, SUNBIT_HOME=cache, GOOSE_HOME=cache)
+        env.pop("GOOSE_STDLIB", None)
+        env.pop("GOOSE_TCCLIB", None)
         for opt in ("-O0", "-O2"):
             app = src / ("loopback.exe" if os.name == "nt" else "loopback")
             cmd = [exe, "build", "--offline", opt, "-o", app, entry]
