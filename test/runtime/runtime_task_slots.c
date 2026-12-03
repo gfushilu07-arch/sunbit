@@ -92,7 +92,42 @@ static void stream_slots(void) {
     gs_task_leave();
 }
 
+static void selection_lifetime(void) {
+    uint64_t retired_domain = 0;
+    for (int run = 0; run < 2; ++run) {
+        check(gs_task_enter(1), "selection root");
+        gs_task_use_virtual_clock();
+        uint64_t root = gs_task_next(), group = gs_task_group_open();
+        uint64_t domain = gs_task_domain(), child = gs_task_spawn(group);
+        gs_task_bind_callback(child, complete);
+        check(gs_task_select_begin(2), "two readiness registrations");
+        gs_task_select_add(0, GS_READY_TIMER, domain, 0, 40);
+        gs_task_select_add(1, GS_READY_FINISHED, domain, child, 0);
+        gs_task_select_wait(root);
+        check(gs_task_next() == child, "watch leaves an already runnable child alone");
+        gs_task_drive_current(0, NULL);
+        check(gs_task_next() == root && gs_task_select_result() == 1, "completed observation wins");
+        check(!gs_tasks.first_timer && !gs_task_lookup(root)->selection.choices, "retired losing registrations");
+        uint64_t result;
+        gs_task_take_bytes(child, &result, sizeof result);
+        check(result == child, "observing completion preserved result");
+        if (run) {
+            check(domain != retired_domain, "executor domains differ");
+            check(gs_task_select_begin(2), "invalid and ready observations");
+            gs_task_select_add(0, GS_READY_TIMER, domain, 0, 0);
+            gs_task_select_add(1, GS_READY_FINISHED, retired_domain, child, 0);
+            gs_task_select_wait(root);
+            check(gs_task_next() == root && gs_task_failed() && gs_task_error() == GS_TASK_CLOSED,
+                  "stale observer rejected even when another choice is ready");
+        }
+        gs_task_drain_close(group, 0, NULL);
+        gs_task_leave();
+        retired_domain = domain;
+    }
+}
+
 int main(void) {
+    selection_lifetime();
     stream_slots();
     uint64_t previous = 0;
     for (int run = 0; run < 2; ++run) {

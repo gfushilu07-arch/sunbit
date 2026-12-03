@@ -7,7 +7,21 @@ enum gs_task_cancel_reason { GS_CANCEL_REQUESTED = 1, GS_CANCEL_DEADLINE = 2 };
 /* Codes exposed as task::CLOSED and task::CAPACITY. */
 enum gs_task_error_code { GS_TASK_CLOSED = -1, GS_TASK_CAPACITY = -2 };
 
+enum gs_ready_kind { GS_READY_TIMER = 1, GS_READY_FINISHED = 2 };
+
 typedef struct {
+    uint64_t ticket;
+    int64_t at;
+    uint8_t kind;
+} gs_task_choice;
+
+typedef struct {
+    gs_task_choice *choices;
+    uint32_t count, cursor, winner;
+} gs_task_selection;
+
+typedef struct {
+    gs_task_selection selection;
     uint64_t id, parent, owner, scope, waiting;
     uint32_t next, timer_prev, timer_next;
     int64_t due;
@@ -26,7 +40,7 @@ typedef struct {
 typedef struct {
     gs_task_slot *slots;
     uint32_t used, capacity, free_head, head, tail, jobs, job_limit;
-    uint64_t root, current;
+    uint64_t root, current, domain;
     uint32_t first_timer, last_timer;
     uint8_t virtual_clock;
     int64_t virtual_now;
@@ -115,7 +129,14 @@ GS_API int64_t gs_task_after_ms(int64_t ms) {
 
 static void gs_task_due(int64_t now);
 
+static void gs_task_clear_choices(gs_task_slot *s) {
+    free(s->selection.choices);
+    s->selection.choices = NULL;
+    s->selection.count = 0;
+}
+
 static void gs_task_release(gs_task_slot *s) {
+    gs_task_clear_choices(s);
     gs_task_disarm(s);
     uint32_t index = (uint32_t)s->id;
     free(s->box);
@@ -130,6 +151,7 @@ static void gs_task_release(gs_task_slot *s) {
 }
 
 static void gs_task_enqueue(gs_task_slot *s) {
+    gs_task_clear_choices(s);
     gs_task_disarm(s);
     uint32_t index = (uint32_t)s->id;
     s->state = GS_TASK_READY;
@@ -144,6 +166,15 @@ GS_API uint8_t gs_task_enter(uint32_t job_limit) {
     if (gs_tasks.root) return 0;
     gs_task_slot *root = gs_task_allocate(GS_TASK_JOB);
     if (!root) return 0;
+    /* An observation may outlive its root or be passed between threads.
+       Slot generations alone distinguish incarnations only within one thread. */
+#ifdef _WIN32
+    static volatile LONG64 domain;
+    gs_tasks.domain = (uint64_t)InterlockedIncrement64(&domain);
+#else
+    static uint64_t domain;
+    gs_tasks.domain = __atomic_add_fetch(&domain, 1, __ATOMIC_SEQ_CST);
+#endif
     gs_tasks.root = root->id;
     gs_tasks.job_limit = job_limit;
     gs_task_enqueue(root);
@@ -154,6 +185,7 @@ GS_API void gs_task_leave(void) {
     for (uint32_t i = 0; i < gs_tasks.used; ++i) {
         free(gs_tasks.slots[i].box);
         free(gs_tasks.slots[i].item);
+        free(gs_tasks.slots[i].selection.choices);
     }
     free(gs_tasks.slots);
     memset(&gs_tasks, 0, sizeof gs_tasks);
@@ -260,6 +292,74 @@ GS_API uint8_t gs_task_request_cancel(uint64_t id) {
     return 1;
 }
 
+GS_API uint64_t gs_task_domain(void) { return gs_tasks.domain; }
+
+GS_API uint8_t gs_task_select_begin(int64_t count) {
+    gs_task_slot *s = gs_task_lookup(gs_tasks.current);
+    if (!s || s->selection.choices) abort();
+    if (count < 1 || count > UINT32_MAX || (uint64_t)count > SIZE_MAX / sizeof(gs_task_choice)) return 0;
+    s->selection.choices = (gs_task_choice *)calloc((size_t)count, sizeof(gs_task_choice));
+    if (!s->selection.choices) return 0;
+    s->selection.count = (uint32_t)count;
+    return 1;
+}
+
+GS_API void gs_task_select_add(int64_t index, uint8_t kind, uint64_t domain, uint64_t target, int64_t at) {
+    gs_task_slot *s = gs_task_lookup(gs_tasks.current);
+    if (!s || index < 0 || (uint64_t)index >= s->selection.count) abort();
+    gs_task_choice *choice = &s->selection.choices[index];
+    int local = domain == gs_tasks.domain || (!domain && kind == GS_READY_TIMER && !gs_tasks.virtual_clock);
+    choice->kind = local ? kind : 0;
+    choice->ticket = target;
+    choice->at = at;
+}
+
+/* May run on another job's completion or on the timer path. Inspect the
+   whole set before committing, so an invalid ticket never wins by position. */
+static void gs_task_probe_choices(gs_task_slot *s, int64_t now) {
+    gs_task_selection *set = &s->selection;
+    uint32_t i = set->cursor % set->count, winner = UINT32_MAX;
+    int64_t earliest = INT64_MAX;
+    int timed = 0;
+    for (uint32_t n = 0; n < set->count; ++n) {
+        gs_task_choice *c = &set->choices[i];
+        int ready;
+        if (c->kind == GS_READY_TIMER) {
+            ready = c->at <= now;
+            if (c->at < earliest) earliest = c->at;
+            timed = 1;
+        } else {
+            gs_task_slot *job = gs_task_lookup(c->ticket);
+            gs_task_slot *group = job && job->kind == GS_TASK_JOB && !job->stream ? gs_task_lookup(job->parent) : NULL;
+            if (c->kind != GS_READY_FINISHED || !group || group->owner != s->id) {
+                if (!s->failed) { s->failed = 1; s->error = GS_TASK_CLOSED; }
+                gs_task_enqueue(s);
+                return;
+            }
+            ready = job->state == GS_TASK_ENDED;
+        }
+        if (ready && winner == UINT32_MAX) winner = i;
+        if (++i == set->count) i = 0;
+    }
+    if (winner != UINT32_MAX) {
+        set->winner = winner;
+        set->cursor = winner + 1;
+        gs_task_enqueue(s);
+    } else if (timed && !s->timed) gs_task_arm(s, earliest);
+}
+
+GS_API void gs_task_select_wait(uint64_t ticket) {
+    gs_task_slot *s = gs_task_lookup(gs_tasks.current);
+    if (!s || ticket != s->id || !s->selection.count) abort();
+    s->state = GS_TASK_WAITING;
+    gs_tasks.current = 0;
+    gs_task_probe_choices(s, gs_task_now());
+}
+
+GS_API int64_t gs_task_select_result(void) {
+    return gs_task_lookup(gs_tasks.current)->selection.winner;
+}
+
 static void gs_task_due(int64_t now) {
     while (gs_tasks.first_timer) {
         gs_task_slot *s = &gs_tasks.slots[gs_tasks.first_timer - 1];
@@ -268,7 +368,8 @@ static void gs_task_due(int64_t now) {
         if (s->kind == GS_TASK_GROUP) {
             gs_task_cancel_job(gs_task_lookup(s->owner), GS_CANCEL_DEADLINE);
             gs_task_cancel_descendants(s->id, GS_CANCEL_DEADLINE);
-        } else gs_task_enqueue(s);
+        } else if (s->selection.choices) gs_task_probe_choices(s, now);
+        else gs_task_enqueue(s);
     }
 }
 
@@ -476,6 +577,9 @@ GS_API void gs_task_finish(int64_t status, int64_t code) {
         gs_task_cancel_descendants(g->id, GS_CANCEL_REQUESTED);
         if (owner->state == GS_TASK_WAITING) gs_task_enqueue(owner);
     }
+    gs_task_slot *consumer = gs_task_lookup(g->owner);
+    if (consumer->state == GS_TASK_WAITING && consumer->selection.choices)
+        gs_task_probe_choices(consumer, gs_task_now());
     for (uint32_t i = 0; i < gs_tasks.used; ++i) {
         gs_task_slot *w = &gs_tasks.slots[i];
         if (w->state == GS_TASK_WAITING && (w->waiting == s->id || (!g->children && w->waiting == g->id))) {

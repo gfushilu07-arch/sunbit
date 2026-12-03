@@ -1268,6 +1268,19 @@ struct TypeCheck {
     // Serialization (docs/design/serialization.md): what to_bytes will write
     // out, and the stricter question of what from_bytes can verify its way
     // back to. Both walk the element type; `why` explains a refusal.
+    bool IsTaskWait(TypeExpr *t) const {
+        if (t->kind == TY_VARIANT) t = t->var->adt;
+        return t->kind == TY_ENUM && t->enu->en->qname == "task::Wait" && ast.IsTaskModule(t->enu->en->line.fileidx);
+    }
+    bool PrivateWaitVariant(TypeExpr *t) const {
+        return t->kind == TY_VARIANT && IsTaskWait(t) && t->var->variant->name != "Checkpoint" &&
+               t->var->variant->name != "Failure";
+    }
+    bool TaskTicketHasNoImage(TypeExpr *t, string &why) {
+        if (!IsTaskReady(t) && !IsTaskWait(t)) return false;
+        why = cat(TypeStr(t), " is an executor ticket without a portable byte image");
+        return true;
+    }
     bool ImageSafe(TypeExpr *t, string &why);
     bool VerifiableElem(TypeExpr *t, TypeExpr *elem, string &why);
     bool HoldsRelRef(TypeExpr *t);

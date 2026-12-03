@@ -71,18 +71,23 @@ inline void TypeCheck::CheckResourceUses() {
             const bool drive = c->spec && c->spec->sf->corodriver && !ResourceClose(c->spec->sf) &&
                                IsOwnedFrame(c->spec->argtypes.front()->ref->sub);
             const bool read = c->spec && FileFunction(c->spec->sf, "read_into");
+            const bool observe = taskapi && (sf->name == "request_cancel" || sf->name == "finished");
+            const bool streamread = streamapi && sf->name == "next";
             auto outerpending = pending;
             Saved<const Node *> arguments(pending, outerpending);
             for (size_t i = 0; i < an.size(); ++i) {
                 auto pt = c->spec && i < c->spec->argtypes.size() ? c->spec->argtypes[i] : nullptr;
                 auto arg = an[i];
-                bool cancel = taskapi && sf->name == "request_cancel";
-                if (i == 0 && (read || drive || cancel || (streamapi && sf->name == "next"))) {
+                if (i == 0 && (read || drive || observe || streamread)) {
                     if (auto ref = Is<Unary>(arg); ref && ref->synth) arg = ref->child;
                     auto id = Is<Ident>(arg);
-                    if (!id) Error(arg, streamapi ? "stream::next requires a named stream handle" : cancel ? "task cancellation requires a named join handle"
-                                              : drive ? "an owning frame must be driven through its binding"
-                                              : "a file read requires a short borrow of its binding");
+                    if (!id) {
+                        if (streamread) Error(arg, "stream::next requires a named stream handle");
+                        if (observe) Error(arg, sf->name == "finished" ? "task observation requires a named join handle"
+                                                                      : "task cancellation requires a named join handle");
+                        Error(arg, drive ? "an owning frame must be driven through its binding"
+                                         : "a file read requires a short borrow of its binding");
+                    }
                     visit(arg, Borrow);
                     borrowed.push_back(id->vdef);
                 } else if (i == 0 && taskapi && (c->scopeop || TaskSpawn(sf) || sf->name == "cancel"))
@@ -95,7 +100,7 @@ inline void TypeCheck::CheckResourceUses() {
             pending = outerpending;   // The call now owns its evaluated arguments.
             if (c->fvbody) visit(c->fvbody, use);
             if (c->defaultinit) visit(c->defaultinit, use);
-            if (read || drive || (streamapi && sf->name == "next") || (taskapi && sf->name == "request_cancel")) borrowed.pop_back();
+            if (read || drive || streamread || observe) borrowed.pop_back();
             return;
         }
         if (auto vd = Is<VarDecl>(n)) {

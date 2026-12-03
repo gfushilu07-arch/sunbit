@@ -1,8 +1,9 @@
 // A cold task is consumed by its root executor or discarded before entry.
 namespace task;
 
-enum Wait { Checkpoint, Timer { at: i64 }, Ticket { id: u64 }, GroupEnd { id: u64 }, StreamNext { id: u64 }, StreamClose { id: u64 }, StreamItem { id: u64 }, Failure { code: i64 } }
+enum Wait { Checkpoint, Selection { ticket: u64 }, Timer { at: i64 }, Ticket { id: u64 }, GroupEnd { id: u64 }, StreamNext { id: u64 }, StreamClose { id: u64 }, StreamItem { id: u64 }, Failure { code: i64 } }
 enum Unit { Value }
+struct Ready { kind: u8, domain: u64, ticket: u64, at: i64 }
 struct Instant { ns: i64 }
 struct Group { ticket: u64 }
 struct Stream<Y, R> { ticket: u64 }
@@ -32,6 +33,42 @@ extern fn sleep_until(at: i64) = "gs_task_sleep_until";
 extern fn cancel_reason() -> i64 = "gs_task_cancel_reason";
 
 fn timer(ms: i64) -> Wait { return Wait.Timer { at: after_ms(ms) }; }
+
+extern fn domain() -> u64 = "gs_task_domain";
+extern fn select_begin(count: i64) -> bool = "gs_task_select_begin";
+extern fn select_add(index: i64, kind: u8, domain: u64, ticket: u64, at: i64) = "gs_task_select_add";
+extern fn select_wait(ticket: u64) = "gs_task_select_wait";
+extern fn select_result() -> i64 = "gs_task_select_result";
+
+fn ready_time(instant: Instant) -> Ready {
+    return Ready { kind: 1, domain: domain(), ticket: 0, at: instant.ns };
+}
+
+fn finished<R>(h: const Join<R>&) -> Ready {
+    return Ready { kind: 2, domain: domain(), ticket: h.ticket, at: 0 };
+}
+
+fn register_choices<T>(choices: T) -> bool {
+    if !select_begin(choices.len) { return false; }
+    for i in choices.len {
+        let choice = choices[i];
+        select_add(i, choice.kind, choice.domain, choice.ticket, choice.at);
+    }
+    return true;
+}
+
+fn register_choices(choice: Ready) -> bool {
+    if !select_begin(1) { return false; }
+    select_add(0, choice.kind, choice.domain, choice.ticket, choice.at);
+    return true;
+}
+
+async fn select<T>(choices: T) -> i64 {
+    if !register_choices(choices) { fail(CAPACITY); }
+    let wait: Wait = Wait.Selection { ticket: current_ticket() };
+    await wait;
+    return select_result();
+}
 
 fn checkpoint() -> Wait { return Wait.Checkpoint; }
 fn open_group() -> Group {
@@ -108,6 +145,7 @@ fn emit_item<Y>(value: Y) -> Wait {
 fn schedule(wait: Wait) {
     match wait {
         Checkpoint => requeue(),
+        Selection registration => select_wait(registration.ticket),
         Timer timer => sleep_until(timer.at),
         Ticket ticket => park(ticket.id),
         GroupEnd group => park(group.id),

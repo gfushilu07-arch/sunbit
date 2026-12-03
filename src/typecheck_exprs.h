@@ -651,6 +651,8 @@ inline void TypeCheck::CheckAccessorOwner(Node *at, TypeExpr *owner, TypeExpr *t
 // Field / builtin-property resolution on an lvalue path, whose accessor the
 // caller has checked (CheckAccessorOwner).
 inline void TypeCheck::ResolveMemberLValue(LVal &lv, Dot *d) {
+    if (IsTaskReady(lv.type) && !ast.IsTaskModule(d->line.fileidx))
+        Error(d, "readiness ticket fields are private to the task executor");
     auto t = lv.type;
     if (IsFileReader(t) && !ast.IsFileModule(d->line.fileidx))
         Error(d, "the representation of an owned file reader is private");

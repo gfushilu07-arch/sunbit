@@ -67,6 +67,7 @@ inline void ResolveTypeNames(Ast &ast) {
     for (auto st : ast.structs) {
         st->filereader = st->qname == "file::Reader" && ast.IsFileModule(st->line.fileidx);
         st->taskgroup = st->qname == "task::Group" && ast.IsTaskModule(st->line.fileidx);
+        st->taskready = st->qname == "task::Ready" && ast.IsTaskModule(st->line.fileidx);
         st->taskstream = st->qname == "task::Stream" && ast.IsTaskModule(st->line.fileidx);
         st->taskjoin = st->qname == "task::Join" && ast.IsTaskModule(st->line.fileidx);
         ast.hasresources |= st->filereader;

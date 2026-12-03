@@ -319,14 +319,12 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
     variant = nullptr;
     if (!implicit) tc.ConstNamesIn(type);
     auto t = tc.Subst(type);
-    if (t->kind == TY_VARIANT && t->var->adt->kind == TY_ENUM && t->var->adt->enu->en->qname == "task::Wait" &&
-        tc.ast.IsTaskModule(t->var->adt->enu->en->line.fileidx) && !tc.ast.IsTaskModule(line.fileidx) &&
-        (t->var->variant->name == "Ticket" || t->var->variant->name == "GroupEnd" || t->var->variant->name == "StreamNext" ||
-         t->var->variant->name == "StreamClose" || t->var->variant->name == "StreamItem" ||
-         t->var->variant->name == "Timer"))
+    if (tc.PrivateWaitVariant(t) && !tc.ast.IsTaskModule(line.fileidx))
         tc.Error(this, "task wait tickets are created by the executor");
     if ((IsFileReader(t) || IsOpenResult(t) || (t->kind == TY_VARIANT && IsOpenResult(t->var->adt))) &&
         !tc.ast.IsFileModule(line.fileidx)) tc.Error(this, "file resources can only be constructed by file::open_reader");
+    if (IsTaskReady(t) && !tc.ast.IsTaskModule(line.fileidx))
+        tc.Error(this, "readiness tickets must come from an observable operation");
     if (IsStream(t) && !tc.ast.IsTaskModule(line.fileidx))
         tc.Error(this, "a stream handle is created by g.stream");
     if ((IsGroup(t) || IsJoin(t)) && !tc.ast.IsTaskModule(line.fileidx))

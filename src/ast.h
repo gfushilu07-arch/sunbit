@@ -1614,6 +1614,7 @@ struct SStruct {
     string_view doc;            // As SFunction::doc.
     bool filereader = false;  // The standard library file resource declaration.
     bool taskgroup = false;   // A capability introduced by an async scope.
+    bool taskready = false;          // A library-created, non-consuming observation.
     bool taskstream = false;         // A single consumer of a group-owned producer.
     bool taskjoin = false;    // One claim on a result owned by a group.
     FnSpec *coroframe = nullptr; // Specialization that owns this private activation layout.
@@ -1776,6 +1777,7 @@ inline bool IsOwnedFrame(const TypeExpr *t) {
 }
 inline bool IsJoin(const TypeExpr *t) { return t && t->kind == TY_STRUCT && t->struc->st->taskjoin; }
 inline bool IsStream(const TypeExpr *t) { return t && t->kind == TY_STRUCT && t->struc->st->taskstream; }
+inline bool IsTaskReady(const TypeExpr *t) { return t && t->kind == TY_STRUCT && t->struc->st->taskready; }
 inline bool IsGroupHandle(const TypeExpr *t) { return IsJoin(t) || IsStream(t); }
 inline bool IsGroup(const TypeExpr *t) { return t && t->kind == TY_STRUCT && t->struc->st->taskgroup; }
 inline bool IsResource(const TypeExpr *t) { return IsFileReader(t) || IsOpenResult(t) || IsOwnedFrame(t) || IsGroupHandle(t); }

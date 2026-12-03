@@ -122,13 +122,29 @@ inline Val TypeCheck::CheckNamedCall(Call *c, Ident *id, TypeExpr *expected) {
     auto bd = LookupBuiltin(GlobalLeaf(id->name));
     if (!cands.empty()) {
         Node *nopre = nullptr;
-        // A user function set sharing a builtin's name (a `format`
-        // overload, §3.7) takes the calls it matches; the builtin the rest.
+        // Readiness arguments can be written separately or passed as one
+        // fixed array. Existing ordinary overloads get their normal match.
+        SFunction *select = nullptr;
+        if (c->args.size() > 1 && !c->trailing) {
+            for (auto sf : cands)
+                if (sf->name == "select" && ast.IsTaskModule(sf->line.fileidx)) select = sf;
+        }
         auto entry = SaveFlow();
-        auto nomatch = false;
-        auto v = ResolveCall(c, cands, env, id->name, nullptr, nopre,
-                             entry, bd ? &nomatch : nullptr, expected);
-        if (!nomatch) return v;
+        bool nomatch = select && cands.size() == 1;
+        if (!nomatch) {
+            auto v = ResolveCall(c, cands, env, id->name, nullptr, nopre,
+                                 entry, bd || select ? &nomatch : nullptr, expected);
+            if (!nomatch) return v;
+        }
+        if (select) {
+            RestoreFlow(entry);
+            auto choices = ast.New<ArrayLit>(c->line);
+            choices->end = c->end;
+            choices->elems.swap(c->args);
+            c->args.push_back(choices);
+            vector<SFunction *> operation = {select};
+            return ResolveCall(c, operation, env, id->name, nullptr, nopre, entry, nullptr, expected);
+        }
         // Without a cast, an argument might have matched a function (JudgeCastAt).
         auto fallback = builtinfallback;
         fallback.insert(c->args.begin(), c->args.end());
@@ -503,13 +519,19 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
         if (best.sf->name != "discard" && t->struc->st->coroframe->sf->streamitem)
             Error(c, "register an async producer with g.stream before reading it");
     }
+    if (ast.IsTaskModule(best.sf->line.fileidx) && best.sf->name == "select") {
+        auto t = best.paramtypes.front();
+        if (IsArrayKind(t, A_FIXED)) t = t->arr->sub;
+        if (!IsTaskReady(t))
+            Error(c, "task::select requires readiness tickets or a fixed array of tickets");
+    }
     if (!c->scopeop && !ast.IsTaskModule(c->line.fileidx) && ast.IsTaskModule(best.sf->line.fileidx) &&
         (best.sf->name == "open_group" || best.sf->name == "close_group" || best.sf->name == "end_group"))
         Error(c, "only an async scope can open or close its task group");
     if (!c->scopeop && !c->taskdriver && !ast.IsTaskModule(c->line.fileidx) && !ast.IsStreamModule(c->line.fileidx) && !ast.IsTimeModule(c->line.fileidx) && ast.IsTaskModule(best.sf->line.fileidx) &&
         best.sf->name != "run" && best.sf->name != "run_virtual" && best.sf->name != "discard" && best.sf->name != "checkpoint" &&
         best.sf->name != "fail" && best.sf->name != "join" && best.sf->name != "cancel" &&
-        best.sf->name != "request_cancel" && !TaskSpawn(best.sf))
+        best.sf->name != "request_cancel" && best.sf->name != "finished" && best.sf->name != "select" && !TaskSpawn(best.sf))
         Error(c, "the task executor driver is private");
     if (!c->scopeop && !c->taskdriver && !ast.IsTaskModule(c->line.fileidx) && !ast.IsTimeModule(c->line.fileidx) &&
         ((best.sf->corodriver && best.sf->corodriver->sf->isasync) ||

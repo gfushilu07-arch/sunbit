@@ -35,6 +35,8 @@ Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调
 
 导入 `time` 后可用 `await time::sleep_ms(ms)` 让当前任务休眠。`async scope g until time::after_ms(ms) { … }` 为组设置一次求值的绝对期限。到期由执行器取消该作用域，根观察到 `Cancelled { reason: task::DEADLINE }`（2）；用户请求取消的原因为 `task::REQUESTED`（1）。`task::run_virtual(op)` 使用从零开始的单调时钟，在没有就绪任务时推进到下次事件。同一时刻的期限优先于休眠唤醒；其余同刻唤醒按登记顺序处理。`time::now_ns()` 可读取实际使用的时钟。[休眠顺序、同刻取消与真实时钟](../test/codegen/async_clock.goose) · [子树清理与复用](../test/codegen/async_deadline_cleanup.goose)
 
+多路等待写作 `await task::select(a, b, …)`，参数也可以是单个票据或一个定长的票据数组。`time::ready_at(instant)` 观察单调时间，`task::finished(h)` 借用所属组的子任务句柄。返回值是从零开始的胜者序号。同一任务多次面对同时就绪的选项时，从上一次胜者的下一项开始选择。等待结束会注销其他选项，调用方仍可用原句柄 join。已领取结果的旧票据或另一执行器上的子任务票据触发 `task::CLOSED`。在执行器之外创建的定时器票据可用于真实时钟执行器；虚拟时间票据与创建它的根绑定。就绪票据必须由公开观察操作生成。编译器拒绝为它构造默认值，也拒绝将就绪票据或执行器等待事件写入或读出字节映像，包括嵌套在数组或结构中的情况。[就绪顺序与取消](../test/codegen/async_select.goose) · [票据生存期](../test/codegen/async_select_scope.goose) · [跨线程执行器隔离](../test/threads/async_observer_domain.goose)
+
 ## 已知失败与修复顺序
 
 按固定提交的夹具首行计数，共 **19** 个：11 个应拒绝却被接受，5 个合法程序在类型检查阶段遭拒，2 个合法程序在 C 生成阶段报错，1 个程序在特定优化级别产生错误输出。同一夹具可以在多个后端或优化级别各记录一次 XFAIL。表中条款是正确行为的依据，分级是 Sunbit 对候选包的处置建议。[上游测试判定规则](testing.md#known-fixture-failures)

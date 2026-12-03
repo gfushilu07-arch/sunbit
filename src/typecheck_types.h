@@ -434,6 +434,7 @@ inline bool TypeCheck::HoldsPlainRef(TypeExpr *t) {
 // so none of the three survives leaving the program. Self-relative
 // references do, which is the whole point.
 inline bool TypeCheck::ImageSafe(TypeExpr *t, string &why) {
+    if (TaskTicketHasNoImage(t, why)) return false;
     if (ClassOf(t) == SC_ROOT) {
         why = "a root owner has no contiguous byte image; serialize its fields separately";
         return false;
@@ -479,6 +480,7 @@ inline bool TypeCheck::VerifiableElem(TypeExpr *t, TypeExpr *elem, string &why) 
             return false;
         }
         case TY_STRUCT: case TY_ENUM: case TY_VARIANT:
+            if (TaskTicketHasNoImage(t, why)) return false;
             return !AnyField(t, [&](TypeExpr *ft) { return !VerifiableElem(ft, elem, why); });
         case TY_ARRAY: return VerifiableElem(t->arr->sub, elem, why);
         default: return ImageSafe(t, why);
@@ -504,6 +506,8 @@ inline bool TypeCheck::HoldsRelRef(TypeExpr *t) {
 // without a declared field default. default<T>() gives it for a fixed-size
 // T only; DefaultValue builds it for any.
 inline bool TypeCheck::HasDefault(TypeExpr *t, string &why) {
+    if (IsTaskReady(t)) { why = "readiness tickets must come from an observable operation"; return false; }
+    if (PrivateWaitVariant(t)) { why = "task wait tickets are created by the executor"; return false; }
     if (IsResource(t)) { why = "a resource has no default value"; return false; }
     if (IsCoroutineFrame(t)) {
         why = "a coroutine frame must be created by calling its coroutine";
