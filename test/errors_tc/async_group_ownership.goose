@@ -1,4 +1,5 @@
 import task;
+import file;
 
 async fn item() -> i64 { await task::checkpoint(); return 42; }
 
@@ -32,5 +33,37 @@ fn carry(g: task::Group) {}
 
 // error: task wait tickets are created by the executor
 async fn wait_ticket() { await task::Wait.Ticket { id: 12 }; }
+
+// error: resource r has no cleanup if spawn fails
+async fn close_after_admission(r: own file::Reader) {
+    async scope g {
+        g.spawn(item());
+        file::close(take r);
+    }
+}
+
+// error: resource after_break leaves its scope without being consumed
+async fn close_after_break(after_break: own file::Reader) {
+    loop {
+        async scope g { g.cancel(); break; }
+    }
+    file::close(take after_break);
+}
+
+// error: resource after_continue leaves its scope without being consumed
+async fn close_after_continue(after_continue: own file::Reader) {
+    for i in 2 { async scope g { g.cancel(); continue; } }
+    file::close(take after_continue);
+}
+
+fn finish(r: own file::Reader, n: i64) { file::close(take r); }
+// error: evaluate this possibly nonlocal call before transferring the resource
+async fn in_transit(r: own file::Reader) {
+    async scope g { finish(take r, { g.spawn(item()); 42 }); }
+}
+
+fn invoke<F>() { F(); }
+// error: spawn must report admission failure in its enclosing async fn
+async fn callback() { async scope g { invoke() { g.spawn(item()); } } }
 
 fn main() {}

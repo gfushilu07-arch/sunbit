@@ -20,8 +20,11 @@ inline void TypeCheck::PushScope(int kind, Node *node) {
     scopes.push_back(s);
 }
 
-inline void TypeCheck::ResourceExit(int scope, int base, bool apply) {
+inline void TypeCheck::ResourceExit(int scope, int base, bool apply, const Call *admission) {
     if (!ast.hasresources || !reachable) return;
+    if (apply && !frames.empty() && frames.back().sf && frames.back().sf->isasync &&
+        any_of(scopes.begin() + scope, scopes.end(), [](const Scope &s) { return s.taskgroup; }))
+        base = frames.back().varbase;  // Cancellation can also leave the enclosing function.
     for (int i = 0; i < (int)vars.size(); ++i) {
         auto v = vars[i];
         if (!IsResource(v->type) || IsJoin(v->type) || !v->assigned || v->moved) continue;
@@ -32,6 +35,9 @@ inline void TypeCheck::ResourceExit(int scope, int base, bool apply) {
                 v->cleanupscope = -1;
             }
         } else if (i >= base && !(v->isparam && v->ownerspec && ResourceClose(v->ownerspec->sf))) {
+            if (admission)
+                Error(admission, cat("resource ", v->name, " has no cleanup if spawn fails"),
+                      {{LocOf(v->line), "resource acquired here"}});
             Error(v->line, cat("resource ", v->name, " leaves its scope without being consumed or closed"));
         }
     }
@@ -1507,6 +1513,7 @@ inline Val TypeCheck::CheckBlockVal(Block *b, TypeExpr *expected, bool wantvalue
     auto onpath = argpath == b;
     auto onjoin = joinpath == b;
     PushScope(b->expansionboundary ? SK_EXPANSION : SK_PLAIN);
+    if (auto original = Is<Block>(b->Origin())) scopes.back().taskgroup = original->taskgroup;
     BlockScope bs(*this, b);
     CheckStmts(b);
     Val v = VoidVal();

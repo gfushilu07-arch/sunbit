@@ -55,7 +55,7 @@ inline void TypeCheck::CheckResourceUses() {
             if (application && IsJoin(t) && (!taskapi || sf->name != "spawn" ||
                 (use != JoinBinding && use != JoinOperand && use != Ordinary)))
                 Error(n, "a join handle cannot escape its task group");
-            if (pending && c->spec && !c->spec->needs.empty())
+            if (pending && c->spec && (!c->spec->needs.empty() || TaskFailure(sf) || TaskSpawn(sf)))
                 Error(c, "evaluate this possibly nonlocal call before transferring the resource",
                       {{LocOf(pending), "ownership would be in transit here"}});
             if (IsResource(t) && (!c->spec || c->builtin >= 0))

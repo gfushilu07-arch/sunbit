@@ -542,6 +542,14 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
             frames.back().isfunval || InDeferBody())
             Error(c, "task::fail must exit its enclosing async fn directly");
         ResourceExit(frames.back().scopebase, frames.back().varbase, false);
+    } else if (TaskSpawn(best.sf) && !frames.empty() && frames.back().sf && !frames.back().sf->corodriver &&
+               !ast.IsTaskModule(c->line.fileidx) && !InDeferBody()) {
+        // Admission may fail after the cold frame has taken its arguments.
+        // At that point the other live owners need the same exit coverage
+        // as at an explicit task::fail.
+        if (!frames.back().sf->isasync || frames.back().isfunval)
+            Error(c, "spawn must report admission failure in its enclosing async fn");
+        ResourceExit(frames.back().scopebase, frames.back().varbase, false, c);
     }
     ApplyCalleeFlow(spec);
     WarnDeprecatedCall(*this, c, name, best.sf);
@@ -899,7 +907,7 @@ inline bool TypeCheck::TryMatch(SFunction *sf, Call *c, vector<Val> &argvals, Ma
         return true;
     }();
     if (!paramsok) return false;
-    if (sf->name == "spawn" && ast.IsTaskModule(sf->line.fileidx)) {
+    if (TaskSpawn(sf)) {
         auto t = K == 2 ? argvals[1].type : nullptr;
         if (!t || !IsCoroutineFrame(t) || !t->struc->st->coroframe->sf->isasync || sf->generics.size() != 2) {
             why = "spawn requires a cold async operation";

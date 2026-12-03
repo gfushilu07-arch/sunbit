@@ -13,4 +13,8 @@ parent cleanup
 Cancelled { 1 }
 parent cleanup
 Failed { -2 }
+parent cleanup
+Cancelled { 1 }
+parent cleanup
+Cancelled { 1 }
 true

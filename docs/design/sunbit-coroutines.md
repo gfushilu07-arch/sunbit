@@ -279,6 +279,8 @@ async fn total() -> i64 {
 fn main() { print(task::run(total())); }
 ```
 
+任务组的两个隐式出口也要检查所有权。调用 spawn 时，新任务已接收的实参随冷帧清理，调用方仍持有的资源须有可执行的清理。编译器在 spawn 行报出遗漏并标注资源声明。break 或 continue 离开任务组时也可能因取消结束整个异步函数，留在组内的普通循环跳转则继续遵循原有规则。新增两条跳转路径后，任务组文件用例在宿主插桩下取得 15 次成功打开、15 次关闭。普通回调中发起的 spawn 目前需要移到所属异步函数，以便该函数处理准入失败。[拒绝用例](../../test/errors_tc/async_group_ownership.goose) · [文件归还顺序](../../test/codegen/async_group_reader.goose)
+
 ### C3 异步流的实现顺序
 
 下例是待实现的验收程序。第一次 next 输出 `first` 并交付 20。消费者随即关闭流，生产者执行一次 `closed`，第二个 print 和第二个 yield 都应保持未执行。若继续消费，第二次 next 经过一个调度检查点交付 22，第三次 next 执行清理并交付 Done(42)。

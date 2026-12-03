@@ -18,7 +18,21 @@ async fn inspect(r: own file::Reader) -> i64 {
 async fn parent(first: own file::Reader, second: own file::Reader, mode: i64) -> i64 {
     defer file::close(take first);
     defer print("parent cleanup");
+    if mode >= 5 {
+        file::close(take second);
+        for i in 1 {
+            async scope inner {
+                inner.cancel();
+                if mode == 6 { continue; }
+                break;
+            }
+        }
+        print("past cancellation");
+        return -1;
+    }
     async scope g {
+        // This loop exit stays inside g. The second input can still move below.
+        loop { break; }
         if mode == 3 {
             g.cancel();
             return await inspect(take second);
@@ -52,6 +66,6 @@ fn main() {
     var path: u8[>..] = "gs_task_group_reader_";
     format_uint(path, random_seed());
     print(write_file(path, "abcd"));
-    for mode in 5 { launch(path, mode); }
+    for mode in 7 { launch(path, mode); }
     print(delete_file(path));
 }

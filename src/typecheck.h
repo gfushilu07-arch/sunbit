@@ -309,6 +309,7 @@ struct TypeCheck {
         int serial = 0;              // Unique per scope opened: tells a later one at its index apart.
         int varbase = 0;
         int fnbase = 0;              // Into localfns.
+        bool taskgroup = false;      // Leaving this scope is a cancellation checkpoint.
         Node *node = nullptr;        // The loop / `block` / `defer` for SK_LOOP/SK_BLOCK/SK_DEFER.
         TypeExpr *breaktype = nullptr;
         Val breakvalue;             // Roots and permissions of all valued exits.
@@ -2512,13 +2513,16 @@ struct TypeCheck {
     bool TaskFailure(SFunction *sf) const {
         return sf && ast.IsTaskModule(sf->line.fileidx) && sf->name == "fail";
     }
+    bool TaskSpawn(SFunction *sf) const {
+        return sf && ast.IsTaskModule(sf->line.fileidx) && sf->name == "spawn";
+    }
     bool DriverSlot(Node *n) const {
         auto dot = Is<Dot>(n);
         auto id = dot ? Is<Ident>(dot->obj) : nullptr;
         return id && id->name == "#frame" && !frames.empty() && frames.back().sf &&
                frames.back().sf->corodriver;
     }
-    void ResourceExit(int scope, int base, bool apply);
+    void ResourceExit(int scope, int base, bool apply, const Call *admission = nullptr);
     void CheckResourceUses();
     void CheckVarDecl(VarDecl *vd, bool global);
     void CheckBindingRoot(VarDef *d, const Val &v, Node *at);

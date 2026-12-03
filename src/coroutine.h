@@ -137,7 +137,7 @@ struct CoroutineLowering {
         if (!n || Is<FnDecl>(n) || Is<FunVal>(n)) return false;
         if (auto c = Is<Call>(n); c && c->spec) {
             auto sf = c->spec->sf;
-            if (tc.TaskFailure(sf) || (include_spawn && sf->name == "spawn" && ast.IsTaskModule(sf->line.fileidx)))
+            if (tc.TaskFailure(sf) || (include_spawn && tc.TaskSpawn(sf)))
                 return true;
         }
         if (Is<Yield>(n) || Is<Return>(n) || Is<Break>(n) || Is<Continue>(n)) return true;
