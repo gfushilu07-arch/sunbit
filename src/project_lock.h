@@ -194,13 +194,12 @@ struct ProjectResolution {
     }
 
     void Read() {
-        if (!PathExists(lockfile)) {
+        auto contents = ReadFileSnapshot(lockfile);
+        if (!contents) {
             if (mode == UseLock) throw CompileError { cat("missing ", lockfile, ": run bit lock") };
             return;
         }
-        string contents;
-        if (!LoadFile(lockfile, contents)) throw CompileError { cat("cannot read ", lockfile) };
-        try { previous = ProjectLock::Decode(contents); }
+        try { previous = ProjectLock::Decode(*contents); }
         catch (CompileError &e) { throw CompileError { cat(lockfile, ": ", e.msg) }; }
         if (mode == WriteLock) original = std::move(contents);
         if (mode == UseLock && (previous.name != current.name || previous.entry != current.entry))
@@ -231,8 +230,7 @@ struct ProjectResolution {
         };
         verify(project.path, project.contents);
         for (auto &[path, source] : ast.sources) verify(path, *source);
-        string now;
-        if (original ? (!LoadFile(lockfile, now) || now != *original) : PathExists(lockfile))
+        if (ReadFileSnapshot(lockfile) != original)
             throw CompileError { cat(lockfile, " changed during dependency resolution: retry bit lock") };
         auto contents = current.Encode();
         if (original && contents == *original) return;

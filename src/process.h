@@ -33,6 +33,10 @@ string FindOnPath(const string &name, const char *path = nullptr);
 // process started from here see it.
 void SetEnvVar(const string &name, const string &value);
 
+// Read one generation while another process may atomically replace the file.
+// A missing file returns nullopt. Other I/O errors are reported to the caller.
+optional<string> ReadFileSnapshot(const string &path);
+
 // An exclusive cross-process lock on a persistent file. The OS releases it
 // when this object (or the process) exits; children do not inherit it. The
 // file must not be removed, since waiters may already have it open. While

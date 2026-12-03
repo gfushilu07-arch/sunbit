@@ -140,6 +140,37 @@ void SetEnvVar(const string &name, const string &value) {
     #endif
 }
 
+optional<string> ReadFileSnapshot(const string &path) {
+    string contents;
+    #ifdef _WIN32
+        // An ordinary CRT reader omits FILE_SHARE_DELETE. During an atomic
+        // rename it can both block the writer and be denied access itself.
+        filesystem::path name(u8string(path.begin(), path.end()));
+        HANDLE file = CreateFileW(name.c_str(), GENERIC_READ,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) {
+            auto error = GetLastError();
+            if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return nullopt;
+            throw CompileError { cat("cannot read ", path, " (Windows error ", (unsigned)error, ")") };
+        }
+        std::unique_ptr<void, decltype(&CloseHandle)> opened(file, CloseHandle);
+        char buffer[16384];
+        DWORD count;
+        do {
+            if (!ReadFile(file, buffer, sizeof buffer, &count, nullptr))
+                throw CompileError { cat("cannot read ", path, " (Windows error ", (unsigned)GetLastError(), ")") };
+            contents.append(buffer, count);
+        } while (count != 0);
+    #else
+        if (!LoadFile(path, contents)) {
+            if (errno == ENOENT) return nullopt;
+            throw CompileError { cat("cannot read ", path, ": ", strerror(errno)) };
+        }
+    #endif
+    return contents;
+}
+
 FileLock::FileLock(const string &path, const string &waiting) {
     ProgressStep step(waiting);
     #ifdef _WIN32

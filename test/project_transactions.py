@@ -10,6 +10,30 @@ from tempfile import TemporaryDirectory
 import threading
 
 
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+
+    create_file = ctypes.WinDLL("kernel32", use_last_error=True).CreateFileW
+    create_file.restype = wintypes.HANDLE
+    create_file.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                            wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+
+
+def open_snapshot(path, *, share_delete=True, delete_access=False):
+    if os.name != "nt":
+        return path.open("rb")
+    # Python's ordinary open denies delete sharing, even for a read handle.
+    # Request DELETE access to simulate the access a renamer already holds.
+    access = 0x80000000 | (0x00010000 if delete_access else 0)
+    share = 3 | (4 if share_delete else 0)
+    handle = create_file(str(path), access, share, None, 3, 0, None)
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    return os.fdopen(msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY), "rb")
+
+
 def check(bit, work):
     env = {**os.environ, "SUNBIT_HOME": str(work / "cache"), "GIT_ALLOW_PROTOCOL": "file"}
     app = work / "app"
@@ -56,7 +80,8 @@ def check(bit, work):
             jobs = [pool.submit(launch, command) for command in commands]
             while not all(job.done() for job in jobs):
                 # A concurrent reader always sees a complete generation.
-                assert len(json.loads(lock.read_bytes())["packages"]) == 2
+                with open_snapshot(lock) as reader:
+                    assert len(json.load(reader)["packages"]) == 2
                 threading.Event().wait(0.02)
             for job in jobs:
                 job.result()
@@ -68,6 +93,9 @@ def check(bit, work):
     together([([bit, "fetch"], cold)] * 4)
     assert run([bit, "run", "--offline"], environ=cold, check=True).stdout == b"22\n"
     assert lock.read_bytes() == snapshot
+    with open_snapshot(lock, delete_access=True) as reader:
+        run([bit, "check", "--locked", "--offline"], environ=cold, check=True)
+        assert reader.read() == snapshot
 
     # Stop the writer while its actual Git child is waiting for a response.
     entered, release = threading.Event(), threading.Event()
@@ -108,19 +136,8 @@ def check(bit, work):
     # without delete sharing so the atomic replace fails.
     (app / "main.goose").write_text("fn main() {}\n", encoding="utf-8")
     if os.name == "nt":
-        import ctypes
-        from ctypes import wintypes
-        api = ctypes.WinDLL("kernel32", use_last_error=True)
-        api.CreateFileW.restype = wintypes.HANDLE
-        api.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
-                                    wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
-        api.CloseHandle.argtypes = [wintypes.HANDLE]
-        handle = api.CreateFileW(str(lock), 0x80000000, 3, None, 3, 0, None)
-        assert handle != wintypes.HANDLE(-1).value, ctypes.get_last_error()
-        try:
+        with open_snapshot(lock, share_delete=False):
             failed = run([bit, "lock"])
-        finally:
-            api.CloseHandle(handle)
     else:
         import resource
         import signal
