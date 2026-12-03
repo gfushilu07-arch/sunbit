@@ -13,6 +13,35 @@
 
 附录和设计笔记沿用各自的规范性标记。解释实现限制时同时查阅[实现说明](implementation.md#10-where-the-compiler-is-more-conservative-than-the-specification)。后续采纳语义差异时，在此记录适用版本、对应条款、受影响的既有程序及回归用例，以便继续对照上游。
 
+## 工程模式预览的兼容范围与升级 · 2026-12-03
+
+新工程可以依赖下表所列行为。工程模式的最低**已验收工具链**是 `bit version` 报告的 `snapshot-ea3d704`，完整提交为 `ea3d70419686a5196815f6f009327c108162391d`。使用代码快照和校验值选工具链；正式稳定版版本号由后续发布决定。兼容评审参考 Go 1 对源码兼容范围的界定，以及 Cargo 对最低工具链的说明方式。[Go 1 兼容说明](https://go.dev/doc/go1compat) · [Cargo 最低 Rust 版本](https://doc.rust-lang.org/cargo/reference/rust-version.html) · [候选包与 SHA256SUMS](https://github.com/gfushilu07-arch/sunbit/actions/runs/47102950447)
+
+| 范围 | 已验收的契约 |
+| --- | --- |
+| 源码与标准库 | 文件模式继续接受固定应用使用的 `.goose` 模块、可增长数组、借用字节切片的结构体、尾随块、枚举匹配和多值返回。`logq` 验证 `json::parse/member/as_string`、按偏移分块读取、逐行读取和输出刷新。`packidx` 验证 `binary::u32be/u64be`、整文件读取、有长度上限的标准输入和流式查询。升级时以两份应用检查的 stdout、stderr 和退出码为兼容判据。 |
+| 工程与来源 | `bit.project` 的 `format = 1` 支持 `name`、`entry`、`paths` 和 `git`。`bit.lock` 的 JSON 格式 1 记录可达依赖及其边。Git 节点固定到完整提交。路径包随所在源码仓库版本交付，在工程外的路径由使用方提供。 |
+| 工具链和平台 | Windows x64、Linux x64、macOS arm64 与 macOS x64 的归档均通过 JIT 和系统 C 编译器原生重建。Windows 候选使用 MSVC，Linux 候选使用 Ubuntu 22.04，macOS 两种架构使用 macOS 15 runner；更低版本的操作系统尚待实机验收。应用与工具链分开部署时，按原生程序的系统依赖交付。 |
+| 演进边界 | 本次承诺覆盖上述应用与工程行为。协程、`own` 的扩展、运行时内部布局、通用二进制 ABI 和跨版本的性能下限继续按各自的规范与验收记录演进。公开依赖格式变化需提高格式版本，并为已有工程提供诊断和迁移说明。 |
+
+**已有工程升级。** 保留原入口源码及 `import … from`，先用原命令运行一次并保存结果。将候选工具链加入 PATH，在入口旁创建清单。下面以 `packidx` 为例；只有本地模块的 `logq` 可省略 `paths`。已有 Git 包可沿用源码声明，或在清单的 `git` 项中重复声明相同仓库和 ref。
+
+```text
+format = 1;
+name = "packidx";
+entry = "main.goose";
+paths = [["packindex", "./packindex"]];
+```
+
+```sh
+bit lock
+bit fetch --locked
+bit check --locked --offline
+bit build --locked --offline -o app
+```
+
+提交 `bit.project`、`bit.lock` 和本仓库内的路径包。在新的检出目录运行 `bit fetch --locked`，即可使用同一份锁离线构建。要更新某个 Git 标签，运行 `bit lock --update 包名`，评审锁的差异并重跑应用。仍需支持旧工具链时，保留入口中的来源声明，继续用 `bit build main.goose`。遇到缺失的提交，从仍保有它的仓库或缓存恢复；路径包则恢复对应版本的源码。[工程命令与缓存](packages.md) · [两版对照和性能数据](design/sunbit-direction.md#m4--工程模式预览的前后版本对照)
+
 ## 上游基线以外的工作区语义
 
 Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调用时按源顺序求值实参并构造冷帧，首次 `coro::resume(frame)` 才执行函数体。一次恢复交付一个 `coro::Step<Y, R>`，其分支为 `Yield { value: Y }` 和 `Done { value: R }`。没有完成值的结果为 `coro::Iteration<Y>`，其中 `Done` 没有载荷。声明 `receives X` 的协程用 `coro::start(frame)` 启动，之后用 `coro::resume(frame, x)` 把值送回暂停处。非法启动、重入和完成后恢复在驱动调用行报错。

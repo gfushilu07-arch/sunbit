@@ -19,7 +19,7 @@ described in [design/packages.md](design/packages.md).
 In a Sunbit source checkout, `bit check`, `bit build` and `bit run` read
 `bit.project` in the current directory when invoked without a source
 file. Each accepts `--project path/to/bit.project` from another directory.
-For example, place this manifest beside `examples/packidx/main.goose`.
+The shipped `examples/packidx/bit.project` selects this entry and path package.
 
 ```text
 format = 1;
