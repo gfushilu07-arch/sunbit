@@ -1614,6 +1614,7 @@ struct SStruct {
     Line line;
     Line end;                   // As SFunction::end.
     string_view doc;            // As SFunction::doc.
+    bool netresource = false;
     bool filereader = false;  // The standard library file resource declaration.
     bool channelend = false;  // Independently owned standard channel endpoint.
     bool taskgroup = false;   // A capability introduced by an async scope.
@@ -1657,6 +1658,7 @@ struct SVariant {
 };
 
 struct SEnum {
+    bool netresult = false;
     bool openresult = false;  // Contains the obligation returned by file::open_reader.
     bool channelresult = false;  // A resource payload makes this specialization move-only.
     string_view name;
@@ -1777,7 +1779,11 @@ inline bool IsFileReader(const TypeExpr *t) {
 inline bool IsChannelEnd(const TypeExpr *t) {
     return t && t->kind == TY_STRUCT && t->struc->st->channelend;
 }
-inline bool IsOwnedHandle(const TypeExpr *t) { return IsFileReader(t) || IsChannelEnd(t); }
+inline bool IsNetHandle(const TypeExpr *t) {
+    return t && t->kind == TY_STRUCT && t->struc->st->netresource;
+}
+inline bool IsNetResult(const TypeExpr *t) { return t && t->kind == TY_ENUM && t->enu->en->netresult; }
+inline bool IsOwnedHandle(const TypeExpr *t) { return IsFileReader(t) || IsChannelEnd(t) || IsNetHandle(t); }
 inline bool IsOpenResult(const TypeExpr *t) {
     return t && t->kind == TY_ENUM && t->enu->en->openresult;
 }
@@ -1785,7 +1791,7 @@ inline bool IsOwnedChannelResult(const TypeExpr *t) {
     return t && t->kind == TY_ENUM && t->enu->en->channelresult && t->enu->args.size() == 1 &&
            IsFileReader(t->enu->args.front());
 }
-inline bool IsOwnedResult(const TypeExpr *t) { return IsOpenResult(t) || IsOwnedChannelResult(t); }
+inline bool IsOwnedResult(const TypeExpr *t) { return IsOpenResult(t) || IsOwnedChannelResult(t) || IsNetResult(t); }
 inline bool IsOwnedFrame(const TypeExpr *t) {
     return t && IsCoroutineFrame(t) && t->struc->st->driverref;
 }
@@ -2719,6 +2725,8 @@ struct Ast {
     vector<Package> packages;
     vector<int> filepkg;                                // Per source, its package.
     int filemodule = -1;       // The configured stdlib/file.goose, including when opened as the entry file.
+    int netmodule = -1;
+    bool IsNetModule(int fileidx) const { return fileidx >= 0 && fileidx == netmodule; }
     int iomodule = -1;
     bool IsIOModule(int fileidx) const { return fileidx >= 0 && fileidx == iomodule; }
     int channelmodule = -1;

@@ -5,6 +5,8 @@ typedef struct gs_io_operation {
     void *request;
     int64_t result;
     FILE *opened;
+    gs_net_operation net;
+    uint64_t net_slot;
     uint8_t opening, cancelling;
     unsigned char bytes[4096];
 } gs_io_operation;
@@ -48,6 +50,10 @@ static void gs_io_drain(gs_task_slot *s) {
     if (s->io && gs_io_interrupt(s)) {
         while (s->io->request) gs_tasks.io_driver->poll(gs_tasks.io_loop, -1);
     }
+    if (s->io && s->io->net.acquired) {
+        gs_tasks.io_driver->net->close(s->io->net.acquired);
+        s->io->net.acquired = NULL;
+    }
     if (s->io && s->io->opened) {
         fclose(s->io->opened);
         s->io->opened = NULL;
@@ -56,6 +62,7 @@ static void gs_io_drain(gs_task_slot *s) {
 
 static void gs_io_dispose(gs_task_slot *s) {
     gs_io_drain(s);
+    if (s->io->net_slot) gs_task_release(gs_task_lookup(s->io->net_slot));
     free(s->io);
     s->io = NULL;
 }
@@ -145,3 +152,123 @@ GS_API int64_t gs_io_read_take(void *bytes) {
 }
 
 GS_API void gs_task_set_io_limit(uint32_t limit) { gs_tasks.io_limit = limit; }
+
+/* The language holds versioned tickets, never uv handles. Reserve the
+   destination slot before submitting an operation which creates a socket. */
+static gs_io_operation *gs_net_prepare(uint64_t driver, uint8_t kind, uint64_t domain, uint64_t target) {
+    gs_io_operation *r = gs_io_reserve(driver);
+    if (!r) return NULL;
+    r->net.kind = kind;
+    if (kind != GS_NET_CONNECT && kind != GS_NET_LISTEN) {
+        gs_task_slot *s = gs_task_lookup(target);
+        if (domain != gs_tasks.domain || !s || !s->socket ||
+            s->kind != (kind == GS_NET_ACCEPT ? GS_TASK_LISTENER : GS_TASK_SOCKET)) {
+            r->result = -EBADF;
+            return NULL;
+        }
+        r->net.socket = s->socket;
+    }
+    if (kind == GS_NET_LISTEN || kind == GS_NET_CONNECT || kind == GS_NET_ACCEPT) {
+        gs_task_slot *s = gs_task_allocate(kind == GS_NET_LISTEN ? GS_TASK_LISTENER : GS_TASK_SOCKET);
+        if (!s) { gs_task_set_error(gs_task_lookup(gs_tasks.current), GS_TASK_CAPACITY); return NULL; }
+        r->net_slot = s->id;
+    }
+    return r;
+}
+
+static void gs_net_submit(gs_io_operation *r) {
+    r->result = gs_tasks.io_driver->net->start(gs_tasks.io_loop, gs_tasks.domain, gs_tasks.current,
+                                               r->serial, &r->net, &r->request);
+    if (r->request) ++gs_tasks.io_pending;
+    if (r->net.committed) gs_task_lookup(gs_tasks.current)->write_committed = 1;
+}
+
+GS_API void gs_net_start_address(uint64_t driver, uint8_t kind, uint8_t family, sl_u8 address,
+                                  uint16_t port, uint32_t scope, int64_t backlog) {
+    if (kind != GS_NET_LISTEN && kind != GS_NET_CONNECT) abort();
+    gs_io_operation *r = gs_net_prepare(driver, kind, 0, 0);
+    if (!r) return;
+    if (address.len != 16 || (kind == GS_NET_LISTEN && (backlog <= 0 || backlog > INT32_MAX))) {
+        r->result = -EINVAL; return;
+    }
+    r->net.address.family = family;
+    r->net.address.port = port;
+    r->net.address.scope = scope;
+    memcpy(r->net.address.bytes, address.data, 16);
+    r->net.backlog = (int)backlog;
+    gs_net_submit(r);
+}
+
+GS_API void gs_net_start_socket(uint64_t driver, uint8_t kind, uint64_t domain, uint64_t target,
+                                sl_u8 bytes, int64_t count) {
+    if (kind != GS_NET_ACCEPT && kind != GS_NET_READ && kind != GS_NET_WRITE && kind != GS_NET_SHUTDOWN) abort();
+    gs_io_operation *r = gs_net_prepare(driver, kind, domain, target);
+    if (!r) return;
+    if (kind == GS_NET_WRITE && count == 0) return;
+    if (kind == GS_NET_READ || kind == GS_NET_WRITE) {
+        if (count <= 0 || count > (int64_t)sizeof r->bytes || (kind == GS_NET_WRITE && count > bytes.len)) {
+            r->result = -EINVAL; return;
+        }
+        r->net.size = (unsigned)count;
+        r->net.bytes = r->bytes;
+        if (kind == GS_NET_WRITE) memcpy(r->bytes, bytes.data, (size_t)count);
+    }
+    gs_net_submit(r);
+}
+
+GS_API int64_t gs_net_status(void) {
+    gs_task_slot *s = gs_task_lookup(gs_tasks.current);
+    if (!s || !s->io || s->io->request) abort();
+    return s->io->result;
+}
+
+GS_API uint64_t gs_net_take(void) {
+    gs_task_slot *job = gs_task_lookup(gs_tasks.current);
+    if (!job || !job->io || job->io->request) abort();
+    gs_io_operation *r = job->io;
+    uint64_t id = 0;
+    if (r->result >= 0) {
+        gs_task_slot *s = gs_task_lookup(r->net_slot);
+        if (!s || !r->net.acquired) abort();
+        id = r->net_slot;
+        s->socket = r->net.acquired;
+        r->net_slot = 0;
+        r->net.acquired = NULL;
+    }
+    gs_io_dispose(job);
+    return id;
+}
+
+GS_API int64_t gs_net_finish(uint8_t *unknown) {
+    gs_task_slot *job = gs_task_lookup(gs_tasks.current);
+    if (!job || !job->io || job->io->request) abort();
+    int64_t result = job->io->result;
+    *unknown = job->io->net.unknown_progress;
+    gs_io_dispose(job);
+    return result;
+}
+
+GS_API void gs_net_write_delivered(void) {
+    gs_task_lookup(gs_tasks.current)->write_committed = 0;
+}
+
+GS_API int64_t gs_net_local(uint64_t domain, uint64_t target, uint8_t *family, void *address,
+                            void *port, void *scope) {
+    gs_task_slot *s = gs_task_lookup(target);
+    if (!s || !s->socket || gs_tasks.domain != domain) return -EBADF;
+    gs_net_address a;
+    int rc = gs_tasks.io_driver->net->local_address(s->socket, &a);
+    if (!rc) {
+        /* Sunbit may pass the fields of a packed Address directly. */
+        *family = a.family;
+        memcpy(port, &a.port, sizeof a.port);
+        memcpy(scope, &a.scope, sizeof a.scope);
+        memcpy(address, a.bytes, sizeof a.bytes);
+    }
+    return rc;
+}
+
+GS_API void gs_net_close(uint64_t domain, uint64_t target) {
+    gs_task_slot *s = gs_task_lookup(target);
+    if (s && gs_tasks.domain == domain && s->socket) gs_task_release(s);
+}

@@ -1,7 +1,29 @@
 /* The native driver owns requests until their completion callback. The task
    runtime owns buffers and identifies a wait by root, job and request number.
-   Poll and all callbacks run on the creating thread. */
+   A submission may return an immediate result with no request. Otherwise
+   it publishes a request and poll delivers its final callback. Cancellation
+   does not invoke application callbacks inline. All phases use the creating thread. */
 typedef void (*gs_io_completion)(uint64_t domain, uint64_t job, uint64_t serial, int64_t result);
+enum gs_net_kind { GS_NET_LISTEN, GS_NET_ACCEPT, GS_NET_CONNECT, GS_NET_READ, GS_NET_WRITE, GS_NET_SHUTDOWN };
+typedef struct {
+    uint8_t bytes[16], family;
+    uint16_t port;
+    uint32_t scope;
+} gs_net_address;
+typedef struct {
+    gs_net_address address;
+    void *socket, *acquired;
+    unsigned char *bytes;
+    unsigned size;
+    int backlog;
+    uint8_t kind, committed, unknown_progress;
+} gs_net_operation;
+typedef struct {
+    int64_t (*start)(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
+                     gs_net_operation *op, void **request);
+    int (*local_address)(void *socket, gs_net_address *address);
+    void (*close)(void *socket);
+} gs_net_driver;
 typedef struct {
     void *(*open_loop)(gs_io_completion complete);
     void (*close_loop)(void *loop);
@@ -11,4 +33,5 @@ typedef struct {
     void (*cancel)(void *request);
     int (*open_reader)(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
                        const char *path, void **request);
+    const gs_net_driver *net;
 } gs_io_driver;

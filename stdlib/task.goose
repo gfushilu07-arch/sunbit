@@ -13,10 +13,10 @@ struct SourceSite { file: u8[], line: i64 }
 struct Failure { sequence: u64, code: i64, created: SourceSite, suspended: SourceSite, failed: SourceSite }
 
 const REQUESTED: i64 = 1;
-const DEADLINE: i64 = 2;
-const CLOSED: i64 = -1;
-const CAPACITY: i64 = -2;
-const STALLED: i64 = -3;
+const DEADLINE:  i64 = 2;
+const CLOSED:    i64 = -1;
+const CAPACITY:  i64 = -2;
+const STALLED:   i64 = -3;
 
 extern fn enter(max_children: u32) -> bool = "gs_task_enter";
 extern fn leave() = "gs_task_leave";
@@ -352,7 +352,7 @@ fn run_report<T>(operation: T, max_children: u32 = 4294967295, virtual_time: boo
     var failures: Failure[>..] = [];
     while report_next() {
         var sequence: u64 = 0;
-        var code: i64 = 0;
+        var code:     i64 = 0;
         report_codes(sequence, code);
         failures.push(Failure { sequence: sequence, code: code, created: copy_site(0), suspended: copy_site(1), failed: copy_site(2) });
     }

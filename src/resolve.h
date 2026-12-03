@@ -65,15 +65,17 @@ inline void ResolveTypeNames(Ast &ast) {
         ast.coroiteration = DeclareCoroutineResult(ast, protocol, false);
     }
     for (auto st : ast.structs) {
+        st->netresource = ast.IsNetModule(st->line.fileidx) && (st->qname == "net::Socket" || st->qname == "net::Listener");
         st->filereader = st->qname == "file::Reader" && ast.IsFileModule(st->line.fileidx);
         st->channelend = ast.IsChannelModule(st->line.fileidx) && (st->qname == "channel::Sender" || st->qname == "channel::Receiver");
         st->taskgroup = st->qname == "task::Group" && ast.IsTaskModule(st->line.fileidx);
         st->taskready = st->qname == "task::Ready" && ast.IsTaskModule(st->line.fileidx);
         st->taskstream = st->qname == "task::Stream" && ast.IsTaskModule(st->line.fileidx);
         st->taskjoin = st->qname == "task::Join" && ast.IsTaskModule(st->line.fileidx);
-        ast.hasresources |= st->filereader || st->channelend;
+        ast.hasresources |= st->filereader || st->channelend || st->netresource;
     }
     for (auto en : ast.enums) {
+        en->netresult = en->qname == "net::OpenResult" && ast.IsNetModule(en->line.fileidx);
         en->openresult = en->qname == "file::OpenResult" && ast.IsFileModule(en->line.fileidx);
         en->channelresult = ast.IsChannelModule(en->line.fileidx) &&
                             (en->qname == "channel::SendResult" || en->qname == "channel::ReceiveResult");
@@ -125,8 +127,10 @@ inline void ResolveTypeNames(Ast &ast) {
         if (t->kind != TY_UNRESOLVED) continue;
         auto nm = t->named;
         auto s = ast.LookupStruct(nm->name, nm->ns);
-        if (nm->owned && !(s && (s->filereader || s->channelend)) && !ast.LookupAlias(nm->name, nm->ns))
+        if (nm->owned && !(s && (s->filereader || s->channelend || s->netresource)) && !ast.LookupAlias(nm->name, nm->ns))
             ErrorAt(t, nm, "own requires a standard library resource type");
+        if (s && s->netresource && !nm->owned && !ast.IsNetModule(t->line.fileidx))
+            ErrorAt(t, nm, "write own for the network handle type");
         if (s && s->channelend && !nm->owned && !ast.IsChannelModule(t->line.fileidx))
             ErrorAt(t, nm, cat("write own ", s->qname, " for the channel endpoint type"));
         if (s && s->filereader && !nm->owned && !ast.IsFileModule(t->line.fileidx))

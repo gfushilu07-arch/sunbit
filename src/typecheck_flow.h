@@ -1561,13 +1561,13 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
     } else if (st->kind == TY_ENUM) {
         enumtype = st;
     }
-    if (IsOpenResult(enumtype)) {
+    if (IsOpenResult(enumtype) || IsNetResult(enumtype)) {
         auto wait = Is<Yield>(m->scrutinee);
         if (!Is<Take>(m->scrutinee) && !Is<Call>(m->scrutinee) && !(wait && wait->awaits))
-            Error(m->scrutinee, "match take the file open result to consume it");
+            Error(m->scrutinee, IsNetResult(enumtype) ? "match take the network open result to consume it" : "match take the file open result to consume it");
         for (auto &arm : m->arms)
             if (arm.pat.kind == P_WILDCARD || arm.pat.binder.empty() || arm.pat.byref)
-                Error(arm.body, "bind each file open result variant by value");
+                Error(arm.body, IsNetResult(enumtype) ? "bind each network open result variant by value" : "bind each file open result variant by value");
     }
     if (IsOwnedChannelResult(enumtype)) {
         if (!Is<Take>(m->scrutinee) && !Is<Yield>(m->scrutinee) && !Is<Call>(m->scrutinee))
@@ -1681,7 +1681,7 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
                 binder->depth = CurDepth() + 1;
                 binder->ownerspec = frames.back().spec;
                 binder->assigned = binder->maybeassigned = true;
-                if (IsOpenResult(enumtype) || (IsOwnedChannelResult(enumtype) && found->has_payload)) {
+                if (IsOpenResult(enumtype) || IsNetResult(enumtype) || (IsOwnedChannelResult(enumtype) && found->has_payload)) {
                     // Consuming this variant transfers its single field into the source binder.
                     binder->type = inst->vftypes[en->VariantIndex(found)].front();
                     binder->line = arm.pat.binderline;

@@ -2984,11 +2984,15 @@ def main():
 
     def runtime_io():
         from filescan_cli import check_filescan
+        from tcp_cli import check_loopback, check_native_driver
         from runtime_io import check_positioned_reads, check_reader_closes, check_runtime_io
         try:
             check_runtime_io(exe, gendir, jit=jit)
             check_positioned_reads(exe, gendir, jit=jit)
             check_filescan(exe, HERE.parent / "examples/filescan", jit=jit)
+            check_loopback(exe, HERE.parent / "examples/tcp-loopback", jit=jit)
+            check_native_driver(exe, gendir, cc, extra)
+            r.ok("TCP: loopback, half-close, backpressure, partial progress and cancelled writes")
             r.ok("filescan: complete and early stream consumption preserve binary file contents")
             r.ok("async positioned read: offsets, EOF, capacity, cancellation and relocated native binaries")
             check_reader_closes(exe, gendir, cc, extra)

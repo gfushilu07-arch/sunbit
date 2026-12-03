@@ -52,7 +52,7 @@ fn main() {
     let first = argv.len == 3 && argv[1] == "--first";
     if !first && (argv.len != 2 || argv[1] == "--first") { write_stderr(usage); exit(2); }
     input.append(argv[argv.len - 1]);
-    match task::run(copy(first)) {
+    match task::run(copy(first), 1, 0, 1) {
         Completed => { if !flush_stdout_checked() { write_stderr("filescan: write failed\n"); exit(1); } },
         Failed error => { write_stderr(str("filescan: ", input, ": I/O error ", error.code, "\n")); exit(1); },
         Cancelled => { write_stderr("filescan: cancelled\n"); exit(1); },

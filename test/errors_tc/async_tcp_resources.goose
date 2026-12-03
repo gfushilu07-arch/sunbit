@@ -1,0 +1,23 @@
+import net;
+import task;
+type Connection = own net::Socket;
+
+async fn detached(socket: own net::Socket) {
+    defer net::close(take socket);
+    // error: a network operation must be awaited by its owner
+    let saved = net::read_some(socket);
+    task::discard(take saved);
+}
+
+async fn missing(listener: own net::Listener) {
+    // error: network handle listener has no registered close at yield
+    await task::checkpoint();
+    net::close(take listener);
+}
+
+// error: network resources can only be constructed by the network module
+fn forge() { let socket = Connection { domain: 0, ticket: 1 }; net::close(take socket); }
+
+// error: the network driver is private
+extern fn early() = "gs_net_write_delivered";
+fn call_private() { early(); }

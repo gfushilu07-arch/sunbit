@@ -2536,6 +2536,9 @@ struct TypeCheck {
         return sf && sf->ns == "file" && ast.IsFileModule(sf->line.fileidx) &&
                (name.empty() || sf->name == name);
     }
+    bool NetFunction(SFunction *sf, string_view name = {}) const {
+        return sf && sf->ns == "net" && ast.IsNetModule(sf->line.fileidx) && (name.empty() || sf->name == name);
+    }
     bool IOFunction(SFunction *sf, string_view name = {}) const {
         return sf && sf->ns == "io" && ast.IsIOModule(sf->line.fileidx) && (name.empty() || sf->name == name);
     }
@@ -2546,7 +2549,7 @@ struct TypeCheck {
         return TaskSpawn(sf) || ChannelFunction(sf, "bounded") || ChannelFunction(sf, "clone");
     }
     bool ResourceClose(SFunction *sf) const {
-        return FileFunction(sf, "close") || ChannelFunction(sf, "close") || (sf && ast.IsTaskModule(sf->line.fileidx) && sf->name == "discard") ||
+        return NetFunction(sf, "close") || FileFunction(sf, "close") || ChannelFunction(sf, "close") || (sf && ast.IsTaskModule(sf->line.fileidx) && sf->name == "discard") ||
                (sf && sf->corodriver && (sf->name == "close" || sf->name == "dispose"));
     }
     bool TaskRoot(SFunction *sf) const {

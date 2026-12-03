@@ -1,7 +1,8 @@
 /* Single-threaded structured task executor. A public ticket names a slot and
    its incarnation. The ready list uses indices so growing the table cannot
    invalidate a link. Code that drives a frame can allocate more slots. */
-enum gs_task_kind { GS_TASK_FREE, GS_TASK_JOB, GS_TASK_GROUP, GS_TASK_CHANNEL, GS_TASK_SENDER, GS_TASK_RECEIVER };
+enum gs_task_kind { GS_TASK_FREE, GS_TASK_JOB, GS_TASK_GROUP, GS_TASK_CHANNEL, GS_TASK_SENDER, GS_TASK_RECEIVER,
+                    GS_TASK_LISTENER, GS_TASK_SOCKET };
 enum gs_task_state { GS_TASK_READY, GS_TASK_RUNNING, GS_TASK_WAITING, GS_TASK_IDLE, GS_TASK_ENDED };
 enum gs_task_cancel_reason { GS_CANCEL_REQUESTED = 1, GS_CANCEL_DEADLINE = 2 };
 /* Error codes exposed by stdlib/task.goose. */
@@ -46,6 +47,8 @@ typedef struct {
     gs_task_trace *trace;
     struct gs_task_calls *calls;
     struct gs_io_operation *io;
+    void *socket;
+    uint8_t write_committed;
     uint64_t id, parent, owner, scope, waiting;
     uint32_t next, timer_prev, timer_next;
     int64_t due;
@@ -259,6 +262,7 @@ static void gs_task_release(gs_task_slot *s) {
     }
     s->trace = NULL;
     if (s->io) gs_io_dispose(s);
+    if (s->socket) { gs_tasks.io_driver->net->close(s->socket); s->socket = NULL; }
     if (s->transfer.endpoint) gs_channel_drop_request(s);
     gs_task_clear_choices(s);
     gs_task_disarm(s);
@@ -319,6 +323,11 @@ GS_API void gs_task_leave(void) {
             if (gs_tasks.slots[i].io) gs_io_interrupt(&gs_tasks.slots[i]);
         }
         while (gs_tasks.io_pending) gs_tasks.io_driver->poll(gs_tasks.io_loop, -1);
+        for (uint32_t i = 0; i < gs_tasks.used; ++i) {
+            gs_task_slot *s = &gs_tasks.slots[i];
+            if (s->io) gs_io_dispose(s);
+            if (s->socket) { gs_tasks.io_driver->net->close(s->socket); s->socket = NULL; }
+        }
         gs_tasks.io_driver->close_loop(gs_tasks.io_loop);
     }
     for (gs_task_trace *t = gs_tasks.root_trace.next; t;) {
@@ -564,12 +573,20 @@ GS_API int64_t gs_task_cancel_reason(void) {
 GS_API uint8_t gs_task_cancelled(void) {
     if (gs_tasks.first_timer) gs_task_due(gs_task_now());
     gs_task_slot *job = gs_task_lookup(gs_tasks.current);
+    if (job && job->cancelled && job->write_committed) {
+        if (job->io) gs_io_interrupt(job);
+        return 0;
+    }
     if (job && job->cancelled && job->io) gs_io_drain(job);
     return job && job->cancelled;
 }
 
 GS_API uint8_t gs_task_failed(void) {
     gs_task_slot *s = gs_task_lookup(gs_tasks.current);
+    if (s && s->failed && s->write_committed) {
+        if (s->io) gs_io_interrupt(s);
+        return 0;
+    }
     if (s && s->failed && s->io) gs_io_drain(s);
     return s && s->failed;
 }
@@ -686,7 +703,7 @@ GS_API void gs_task_bind_callback(uint64_t id, gs_task_callback callback) {
 GS_API void gs_task_drive_current(int64_t sp, const gs_loc *at) {
     gs_task_slot *s = gs_task_lookup(gs_tasks.current);
     if (!s || s->state != GS_TASK_RUNNING) abort();
-    s->dropping = s->cancelled || s->failed;
+    s->dropping = (s->cancelled || s->failed) && !s->write_committed;
     if (s->dropping && s->transfer.endpoint) gs_channel_drop_request(s);
     if (s->calls) {
         if (gs_task_drive_call(s, sp, at)) return;
@@ -820,8 +837,12 @@ GS_API void gs_task_drain_close(uint64_t group, int64_t sp, const gs_loc *at) {
         if (!s->cancelled) s->cancelled = GS_CANCEL_REQUESTED;
         s->state = GS_TASK_RUNNING;
         gs_tasks.current = s->id;
+        uint64_t child = s->id;
         gs_task_drive_current(sp, at);
         gs_tasks.current = owner;
+        /* A committed write may deliver its progress before cancellation
+           reaches the next checkpoint. Finish this child before its owner. */
+        if (gs_task_lookup(child)->state != GS_TASK_ENDED) i = (uint32_t)child - 1;
         if (!gs_task_lookup(scan)->children && scan != group) {
             gs_task_slot *parent = gs_task_lookup(gs_task_lookup(scan)->owner);
             scan = parent->parent;

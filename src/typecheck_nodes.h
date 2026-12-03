@@ -325,6 +325,8 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
         tc.Error(this, "owning channel results are created by channel::send or channel::recv");
     if ((IsFileReader(t) || IsOpenResult(t) || (t->kind == TY_VARIANT && IsOpenResult(t->var->adt))) &&
         !tc.ast.IsFileModule(line.fileidx)) tc.Error(this, "file resources can only be constructed by file::open_reader");
+    if ((IsNetHandle(t) || IsNetResult(t) || (t->kind == TY_VARIANT && IsNetResult(t->var->adt))) &&
+        !tc.ast.IsNetModule(line.fileidx)) tc.Error(this, "network resources can only be constructed by the network module");
     if (IsChannelEnd(t) && !tc.ast.IsChannelModule(line.fileidx))
         tc.Error(this, "channel endpoints are created by channel::bounded or channel::clone");
     if (IsTaskReady(t) && !tc.ast.IsTaskModule(line.fileidx))
@@ -715,6 +717,11 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
                 auto protocol = tc.coroutines.at(child).step;
                 if (protocol->enu->args.size() == 2) v.type = protocol->enu->args[1];
             }
+            if (tc.NetFunction(child->sf, "listening") || tc.NetFunction(child->sf, "connecting") || tc.NetFunction(child->sf, "accepting")) {
+                auto name = tc.NetFunction(child->sf, "listening") ? "net::Listener" : "net::Socket";
+                auto handle = tc.ast.StructOf(tc.ast.LookupStruct(name, {}), {}, line);
+                v.type = tc.ast.EnumOf(tc.ast.LookupEnum("net::OpenResult", {}), { handle }, false, line);
+            }
             if (tc.IOFunction(child->sf, "opening"))
                 v.type = tc.ast.EnumOf(tc.ast.LookupEnum("file::OpenResult", {}), {}, false, line);
             if (tc.ChannelFunction(child->sf, "sending_reader") || tc.ChannelFunction(child->sf, "receiving_reader")) {
@@ -735,6 +742,7 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
         if (tc.reachable && IsResource(local->type)) {
             if (IsGroupHandle(local->type)) continue;
             if (local->moved) continue;  // Its old bytes carry no cleanup obligation.
+            if (IsNetResult(local->type)) tc.Error(this, cat("consume network open result ", local->name, " before yield"));
             if (IsOpenResult(local->type))
                 tc.Error(this, cat("consume file open result ", local->name, " before yield"),
                          {{LocOf(local->line), "open result acquired here"}});
@@ -743,8 +751,8 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
             if (IsOwnedFrame(local->type))
                 tc.Error(this, cat("cannot store an owning coroutine frame ", local->name, " across yield"));
             if (!local->reserved)
-                tc.Error(this, cat(IsChannelEnd(local->type) ? "channel endpoint " : "reader ", local->name, " has no registered close at yield"),
-                         {{LocOf(local->line), IsChannelEnd(local->type) ? "endpoint acquired here" : "reader acquired here"}});
+                tc.Error(this, cat(IsNetHandle(local->type) ? "network handle " : IsChannelEnd(local->type) ? "channel endpoint " : "reader ", local->name, " has no registered close at yield"),
+                         {{LocOf(local->line), IsNetHandle(local->type) ? "handle acquired here" : IsChannelEnd(local->type) ? "endpoint acquired here" : "reader acquired here"}});
             continue;
         }
         if (tc.CoroutineStaticSlice(local->type, local->ref)) continue;

@@ -654,6 +654,7 @@ inline void TypeCheck::ResolveMemberLValue(LVal &lv, Dot *d) {
     if (IsTaskReady(lv.type) && !ast.IsTaskModule(d->line.fileidx))
         Error(d, "readiness ticket fields are private to the task executor");
     auto t = lv.type;
+    if (IsNetHandle(t) && !ast.IsNetModule(d->line.fileidx)) Error(d, "the representation of a network handle is private");
     if (IsChannelEnd(t) && !ast.IsChannelModule(d->line.fileidx))
         Error(d, "the representation of a channel endpoint is private");
     if (IsFileReader(t) && !ast.IsFileModule(d->line.fileidx) && !ast.IsIOModule(d->line.fileidx))

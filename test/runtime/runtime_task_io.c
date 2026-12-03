@@ -103,7 +103,18 @@ static void cancel(void *request) {
     check(request == &current && pending, "cancel an outstanding operation");
     ++cancels;
 }
-static const gs_io_driver driver = { open_host, close_host, poll_host, submit, cancel, submit_open };
+static int local_address(void *socket, gs_net_address *address) {
+    check(socket == &current, "query live socket");
+    memset(address, 0, sizeof *address);
+    address->family = 6;
+    address->bytes[15] = 1;
+    address->port = 43123;
+    address->scope = 0x12345678;
+    return 0;
+}
+static void close_socket(void *socket) { check(socket == &current, "close live socket"); }
+static const gs_net_driver network = { NULL, local_address, close_socket };
+static const gs_io_driver driver = { open_host, close_host, poll_host, submit, cancel, submit_open, &network };
 static void start(void) { gs_io_read_begin((uint64_t)(uintptr_t)&driver, (uint64_t)(uintptr_t)file, 0, 1); }
 
 static void child(uint64_t job, int64_t mode, int64_t sp, const gs_loc *at) {
@@ -183,6 +194,26 @@ int main(void) {
         gs_task_leave();
     }
     check(adopted == 3 && abandoned == 2, "every successful open has one owner");
+    check(gs_task_enter(0), "root for address query");
+    gs_tasks.io_driver = &driver;
+    gs_tasks.io_loop = open_host(gs_io_complete);
+    gs_task_slot *listener = gs_task_allocate(GS_TASK_LISTENER);
+    check(listener != NULL, "listener slot");
+    uint64_t ticket_id = listener->id;
+    listener->socket = &current;
+    uint32_t storage[6] = {0};
+    uint8_t *packed = (uint8_t *)storage;
+    check(gs_net_local(gs_tasks.domain, ticket_id, packed, packed + 1, packed + 17, packed + 19) == 0,
+          "copy to packed address");
+    uint16_t port;
+    uint32_t scope;
+    memcpy(&port, packed + 17, sizeof port);
+    memcpy(&scope, packed + 19, sizeof scope);
+    check(packed[0] == 6 && packed[16] == 1 && port == 43123 && scope == 0x12345678, "address fields");
+    gs_net_close(gs_tasks.domain, ticket_id);
+    check(gs_net_local(gs_tasks.domain, ticket_id, packed, packed + 1, packed + 17, packed + 19) < 0,
+          "retired socket ticket");
+    gs_task_leave();
     fclose(file);
     puts("host request lifetime verified");
     return 0;

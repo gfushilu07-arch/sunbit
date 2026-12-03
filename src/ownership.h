@@ -35,6 +35,7 @@ inline void TypeCheck::CheckResourceUses() {
                 Error(n, "a resource move needs a consuming destination");
             if (find(borrowed.begin(), borrowed.end(), take->source) != borrowed.end())
                 Error(n, IsOwnedFrame(t) ? "cannot move a frame while the same call drives it"
+                                         : IsNetHandle(t) ? "cannot move a network handle while the same call borrows it"
                                          : IsChannelEnd(t) ? "cannot move a channel endpoint while the same call borrows it"
                                          : "cannot move a reader while the same call borrows it");
             return;
@@ -76,6 +77,10 @@ inline void TypeCheck::CheckResourceUses() {
                                IsOwnedFrame(c->spec->argtypes.front()->ref->sub);
             if (application && IOFunction(sf, "open_reader") && use != AwaitOperand)
                 Error(n, "io::open_reader must be awaited to receive its owned result");
+            bool netborrow = NetFunction(sf, "accept") || NetFunction(sf, "read_some") ||
+                             NetFunction(sf, "write_some") || NetFunction(sf, "shutdown_write");
+            if (application && (netborrow || NetFunction(sf, "listen") || NetFunction(sf, "connect")) && use != AwaitOperand)
+                Error(n, "a network operation must be awaited by its owner");
             const bool read_at = IOFunction(sf, "read_at");
             if (application && read_at && use != AwaitOperand)
                 Error(n, "io::read_at must be awaited by the reader owner");
@@ -86,15 +91,17 @@ inline void TypeCheck::CheckResourceUses() {
                 Error(n, "channel::send and channel::recv must be awaited by the endpoint owner");
             const bool endpoint = channelio || ChannelFunction(sf, "clone") || ChannelFunction(sf, "readable");
             const bool streamread = streamapi && sf->name == "next";
+            const bool borrows_first = netborrow || NetFunction(sf, "local_addr") || read || drive || observe || endpoint || streamread;
             auto outerpending = pending;
             Saved<const Node *> arguments(pending, outerpending);
             for (size_t i = 0; i < an.size(); ++i) {
                 auto pt = c->spec && i < c->spec->argtypes.size() ? c->spec->argtypes[i] : nullptr;
                 auto arg = an[i];
-                if (i == 0 && (read || drive || observe || endpoint || streamread)) {
+                if (i == 0 && borrows_first) {
                     if (auto ref = Is<Unary>(arg); ref && ref->synth) arg = ref->child;
                     auto id = Is<Ident>(arg);
                     if (!id) {
+                        if (netborrow || NetFunction(sf, "local_addr")) Error(arg, "a network operation requires a named handle");
                         if (endpoint) Error(arg, "a channel operation requires a named endpoint");
                         if (streamread) Error(arg, "stream::next requires a named stream handle");
                         if (observe) Error(arg, sf->name == "finished" ? "task observation requires a named join handle"
@@ -114,7 +121,7 @@ inline void TypeCheck::CheckResourceUses() {
             pending = outerpending;   // The call now owns its evaluated arguments.
             if (c->fvbody) visit(c->fvbody, use);
             if (c->defaultinit) visit(c->defaultinit, use);
-            if (read || drive || streamread || observe || endpoint) borrowed.pop_back();
+            if (borrows_first) borrowed.pop_back();
             return;
         }
         if (auto vd = Is<VarDecl>(n)) {
@@ -169,7 +176,7 @@ inline void TypeCheck::CheckResourceUses() {
         CheckItem([&] { visit(g, Ordinary); });
     }
     for (auto sp : ast.fnspecs) {
-        if (sp->failed || !sp->body || FileFunction(sp->sf) || IOFunction(sp->sf) || ChannelFunction(sp->sf) || ast.IsTaskModule(sp->sf->line.fileidx) ||
+        if (sp->failed || !sp->body || FileFunction(sp->sf) || IOFunction(sp->sf) || NetFunction(sp->sf) || ChannelFunction(sp->sf) || ast.IsTaskModule(sp->sf->line.fileidx) ||
             ast.IsStreamModule(sp->sf->line.fileidx) || sp->sf->isextern ||
             sp->sf->corosource || sp->sf->corodriver) continue;
         borrowed.clear();

@@ -138,6 +138,21 @@ def gfx_link(exe, cc):
     return native_link(exe, cc, "gfx")
 
 
+def async_driver_link(exe, cc):
+    """Link a C probe to the same host event loop as an installed compiler."""
+    parent = Path(exe).resolve().parent
+    roots = [parent / "tcclib", parent.parent / "tcclib"]
+    if os.environ.get("GOOSE_TCCLIB"):
+        roots.insert(0, Path(os.environ["GOOSE_TCCLIB"]))
+    name = "sunbit-io.lib" if IS_WINDOWS else "sunbit-io.a"
+    for root in roots:
+        lib = root / "async"
+        if (lib / name).is_file():
+            response = "link-msvc.rsp" if cc.style == "msvc" else "link-cc.rsp"
+            return [lib / name, "@" + str(lib / response)]
+    raise RuntimeError("the compiler's bundled host I/O archive is missing")
+
+
 # The blessed packages' modules with a native part, and the pattern of a
 # program's own import of one. The ui module draws through gfx, so a program
 # showing its ui imports both.

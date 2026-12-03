@@ -200,6 +200,13 @@ inline void TypeCheck::BuildVariant(EnumInst *inst, size_t vi) {
     inst->vbuilt[vi] = 1;
     auto en = inst->en;
     auto &v = en->variants[vi];
+    if (en->netresult) {
+        auto opened = v.name == "Opened";
+        if (inst->args.size() != 1 || !IsNetHandle(inst->args.front()) || en->variants.size() != 2 ||
+            (!opened && v.name != "OpenError") || v.fields.size() != 1 ||
+            !TypeEq(inst->vftypes[vi].front(), opened ? inst->args.front() : ast.inttypes[IS_I64]))
+            Error(en->line, "net::OpenResult requires an owned socket or listener and an integer error");
+    }
     if (en->openresult) {
         auto opened = v.name == "Opened";
         if (en->variants.size() != 2 || (!opened && v.name != "OpenError") ||
@@ -213,7 +220,7 @@ inline void TypeCheck::BuildVariant(EnumInst *inst, size_t vi) {
     for (auto i = 0; i < (int)v.fields.size(); i++) {
         if (v.fields[i].ispad) continue;
         auto ft = inst->vftypes[vi][i];
-        ValidateType(ft, en->line, (en->openresult || en->channelresult) && IsFileReader(ft) ? VT_LOCAL : VT_FIELD);
+        ValidateType(ft, en->line, ((en->openresult || en->channelresult) && IsFileReader(ft)) || (en->netresult && IsNetHandle(ft)) ? VT_LOCAL : VT_FIELD);
         if (auto zs = ZeroSizeKind(ft))
             Error(en->line, cat("field ", v.fields[i].name, " of variant ", en->name, ".", v.name,
                                 " cannot be ", zs, ": ", TypeStr(ft), " (§3.4)"));
@@ -630,6 +637,7 @@ inline void TypeCheck::RequireComplete(TypeExpr *t, Line l) {
 }
 
 inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
+    if (IsNetResult(t) && t->enu->varmode) Error(l, "the network open result is a fixed ownership value");
     if (IsOpenResult(t) && t->enu->varmode)
         Error(l, "the file open result is a fixed ownership value");
     if (IsOwnedChannelResult(t) && t->enu->varmode)
@@ -638,6 +646,7 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
         Error(l, "a task group must remain in its enclosing async scope");
     if (IsResource(t) && (pos == VT_FIELD || pos == VT_ELEM || pos == VT_GLOBAL ||
         (pos == VT_POINTEE && !IsOwnedFrame(t) && !ast.IsFileModule(l.fileidx) &&
+         !(IsNetHandle(t) && ast.IsNetModule(l.fileidx)) &&
          !(IsFileReader(t) && ast.IsIOModule(l.fileidx)) &&
          !(IsChannelEnd(t) && ast.IsChannelModule(l.fileidx)) &&
          !(IsGroupHandle(t) && (ast.IsTaskModule(l.fileidx) || ast.IsStreamModule(l.fileidx))))))
@@ -697,6 +706,8 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
         case TY_VARIANT: {
             if (t->var->adt->kind != TY_ENUM)
                 Error(l, cat("variant type of non-ADT type ", TypeStr(t->var->adt)));
+            if (IsNetResult(t->var->adt) && !ast.IsNetModule(l.fileidx))
+                Error(l, "consume the network open result with match instead of naming its payload type");
             if (IsOpenResult(t->var->adt) && !ast.IsFileModule(l.fileidx))
                 Error(l, "consume the file open result with match instead of naming its payload type");
             if (IsOwnedChannelResult(t->var->adt) && !ast.IsChannelModule(l.fileidx))

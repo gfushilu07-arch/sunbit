@@ -712,6 +712,9 @@ def check_lsp_protocol(exe, base):
     reader = fixtures / "file_reader.goose"
     reader_text = reader.read_text(encoding="utf-8")
     queries(reader, reader_text, open_fixture(reader, reader_text))
+    tcp = fixtures / "async_tcp.goose"
+    tcp_text = tcp.read_text(encoding="utf-8")
+    queries(tcp, tcp_text, open_fixture(tcp, tcp_text))
     channels = fixtures / "async_channel.goose"
     channel_text = channels.read_text(encoding="utf-8")
     queries(channels, channel_text, open_fixture(channels, channel_text))

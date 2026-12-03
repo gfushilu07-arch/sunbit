@@ -376,7 +376,13 @@ struct CoroutineLowering {
         done->stmts.push_back(StopAtWait(l, poll));
         if (target) {
             Node *result = ast.New<Dot>(l, Id(l, "#completed"), "value");
-            if (IsOpenResult(y->exprtype)) {
+            if (IsNetResult(y->exprtype)) {
+                bool listener = tc.NetFunction(childtype->struc->st->coroframe->sf, "listening");
+                auto complete = ast.New<Call>(l, Id(l, listener ? "net::finish_listener" : "net::finish_socket"));
+                complete->scopeop = true;
+                complete->args.push_back(result);
+                result = complete;
+            } else if (IsOpenResult(y->exprtype)) {
                 auto complete = ast.New<Call>(l, Id(l, "file::finish_open"));
                 complete->scopeop = true;
                 complete->args.push_back(result);
@@ -389,6 +395,11 @@ struct CoroutineLowering {
                 result = complete;
             }
             done->stmts.push_back(Write(l, target, result));
+        }
+        if (tc.NetFunction(childtype->struc->st->coroframe->sf, "writing")) {
+            auto delivered = ast.New<Call>(l, Id(l, "net::write_delivered"));
+            delivered->scopeop = true;
+            done->stmts.push_back(delivered);
         }
         done->stmts.push_back(drive(child.close, true));
         done->stmts.push_back(Transition(l, next));
@@ -802,7 +813,7 @@ struct CoroutineLowering {
         cold->stmts.push_back(Write(line, FieldAt(line, CoroutinePC), Int(line, CoroutineRunning)));
         for (auto p : source->params) {
             if (!IsOwnedHandle(p->type)) continue;
-            auto close = ast.New<Call>(p->line, Id(p->line, IsChannelEnd(p->type) ? "channel::close" : "file::close"));
+            auto close = ast.New<Call>(p->line, Id(p->line, IsChannelEnd(p->type) ? "channel::close" : IsNetHandle(p->type) ? "net::close" : "file::close"));
             close->resourcecleanup = true;
             close->args.push_back(ast.New<Take>(p->line, FieldAt(p->line, fields.at(p))));
             auto cleanup = ast.New<Block>(p->line);

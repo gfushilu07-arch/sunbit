@@ -1,15 +1,20 @@
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include <uv.h>
 #include "runtime/runtime_io_abi.h"
 
+typedef struct { void (*cancel)(void *); } gs_uv_pending;
+typedef struct gs_uv_net_request gs_uv_net_request;
 typedef struct {
     uv_loop_t loop;
+    gs_uv_net_request *done_head, *done_tail;
     uv_timer_t timer;
     gs_io_completion complete;
 } gs_uv_loop;
 
 typedef struct {
+    gs_uv_pending pending;
     uv_fs_t fs;
     uv_buf_t buffer;
     uint64_t domain, job, serial;
@@ -39,14 +44,18 @@ static void gs_uv_close(void *loop) {
 
 static void gs_uv_timeout(uv_timer_t *timer) { (void)timer; }
 
+static void gs_uv_deliver_net(gs_uv_loop *host);
+
 static void gs_uv_poll(void *loop, int64_t timeout_ms) {
     gs_uv_loop *host = (gs_uv_loop *)loop;
+    if (host->done_head) timeout_ms = 0;
     if (timeout_ms > 0) {
         uv_update_time(&host->loop);
         uv_timer_start(&host->timer, gs_uv_timeout, (uint64_t)timeout_ms, 0);
     }
     uv_run(&host->loop, timeout_ms == 0 ? UV_RUN_NOWAIT : UV_RUN_ONCE);
     if (timeout_ms > 0) uv_timer_stop(&host->timer);
+    gs_uv_deliver_net(host);
 }
 
 static void gs_uv_fs_done(uv_fs_t *fs) {
@@ -58,9 +67,12 @@ static void gs_uv_fs_done(uv_fs_t *fs) {
     free(r);
 }
 
+static void gs_uv_cancel_fs(void *request);
+
 static gs_uv_fs *gs_uv_request(uint64_t domain, uint64_t job, uint64_t serial) {
     gs_uv_fs *r = (gs_uv_fs *)calloc(1, sizeof *r);
     if (r) {
+        r->pending.cancel = gs_uv_cancel_fs;
         r->domain = domain;
         r->job = job;
         r->serial = serial;
@@ -96,13 +108,17 @@ static int gs_uv_open_reader(void *loop, uint64_t domain, uint64_t job, uint64_t
     return gs_uv_submitted(r, rc, request);
 }
 
-static void gs_uv_cancel(void *request) {
+static void gs_uv_cancel_fs(void *request) {
     gs_uv_fs *r = (gs_uv_fs *)request;
     /* UV_EBUSY still owes the original completion. */
     (void)uv_cancel((uv_req_t *)&r->fs);
 }
 
+static void gs_uv_cancel(void *request) { ((gs_uv_pending *)request)->cancel(request); }
+
+#include "async_tcp_uv.h"
+
 uint64_t gs_uv_backend_token(void) {
-    static const gs_io_driver driver = { gs_uv_open, gs_uv_close, gs_uv_poll, gs_uv_read_at, gs_uv_cancel, gs_uv_open_reader };
+    static const gs_io_driver driver = { gs_uv_open, gs_uv_close, gs_uv_poll, gs_uv_read_at, gs_uv_cancel, gs_uv_open_reader, &gs_uv_network };
     return (uint64_t)(uintptr_t)&driver;
 }
