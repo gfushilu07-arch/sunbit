@@ -196,11 +196,16 @@ def check_release(package, target, root, env, indexes):
     exercises(root, env, [[exe, "run", "--offline", src, "--"]], indexes)
     rebuilt = project / ("rebuilt-packidx" + EXE_SUFFIX)
     run([exe, "build", "--offline", "-O2", "-o", rebuilt, src], cwd=root, env=env)
+    shipped = package / "examples" / "packidx"
+    snapshot = (shipped / "bit.lock").read_bytes()
+    locked = root / ("locked-packidx" + EXE_SUFFIX)
+    run([exe, "build", "--locked", "--offline", "-O2", "-o", locked], cwd=shipped, env=env)
+    assert (shipped / "bit.lock").read_bytes() == snapshot
     deployed = root / "standalone"
     deployed.mkdir()
     runtime_env = {k: v for k, v in os.environ.items() if not k.startswith(("GOOSE_", "SUNBIT_"))}
     runtime_env["PATH"] = ""
-    for binary in (rebuilt, package / ("packidx" + EXE_SUFFIX)):
+    for binary in (rebuilt, locked, package / ("packidx" + EXE_SUFFIX)):
         standalone = deployed / binary.name
         shutil.copy2(binary, standalone)
         check_release_target(standalone, target)

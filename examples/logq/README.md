@@ -2,14 +2,16 @@
 
 `logq` 读取 JSON Lines 日志。每一行必须是一个 UTF-8 JSON 对象。默认输出所有行，`--level VALUE` 按顶层字符串字段筛选，`--count` 只输出匹配条数。重复键取第一个值。匹配的行保留原始拼写，输出以 LF 换行。
 
-把工具链目录加入 PATH，进入一个空目录。下面的路径指向随包提供的示例源码。原生构建需要系统 C 编译器。
+把工具链目录加入 PATH，进入一个空目录。原生构建需要系统 C 编译器。工程清单和依赖锁随示例一起分发，可以直接离线构建。
 
 ```sh
-bit build -o logq "/path/to/sunbit/examples/logq/main.goose"
+bit build --locked --offline --project "/path/to/sunbit/examples/logq/bit.project" -o logq
 printf '%s\n' '{"level":"info","msg":"ready"}' '{"level":"error","msg":"disk"}' | ./logq --level error
 # {"level":"error","msg":"disk"}
 ./logq --level error --count app.jsonl
 ```
+
+进入示例源码目录后，运行 `bit build --locked --offline -o logq` 会自动读取清单。文件模式也可使用 `bit build --offline main.goose -o logq`。
 
 以下命令读到第二行时退出，退出码为 1。stderr 中的 `stdin:2:` 指出第一个无效记录的位置。计数模式只有成功读完才输出结果。用法错误返回 2，正常完成返回 0。
 

@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "project": {"name":"packidx","entry":"main.goose"},
+  "roots": ["packindex"],
+  "packages": [
+    {"name":"packindex","kind":"path","path":"packindex","requires":[]}
+  ]
+}

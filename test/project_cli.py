@@ -48,7 +48,7 @@ def check(bit, work):
 
     def example(name, paths=""):
         root = work / f"{name} project"
-        shutil.copytree(EXAMPLES / name, root)
+        shutil.copytree(EXAMPLES / name, root, ignore=shutil.ignore_patterns("bit.lock", ".bit.lock.guard"))
         path = root / "bit.project"
         config = manifest(name) + paths
         path.write_text(config, encoding="utf-8")

@@ -54,6 +54,8 @@ def main():
         subprocess.run([sys.executable, PACKAGER, "--stage-windows", "--build", build, "--out", staged],
                        env=env, check=True)
         for rel in ("stdlib/os.goose", "examples/logq/query.goose", "examples/logq/input.goose",
+                    "examples/logq/bit.project", "examples/logq/bit.lock",
+                    "examples/packidx/bit.project", "examples/packidx/bit.lock",
                     "examples/packidx/packindex/packindex.goose", "examples/filescan/main.goose",
                     "examples/tcp-loopback/main.goose"):
             assert (staged / rel).read_bytes() == (ROOT / rel).read_bytes(), rel

@@ -5,7 +5,7 @@
 下例在解包后的工具链根目录使用 POSIX shell，`repo` 指向一个已有 pack 的 Git 仓库。在 Sunbit 源码树的根目录复验时，将 `./bit` 换成本次构建的 `build/bit`。Windows 原生程序的文件名为 `packidx.exe`。
 
 ```sh
-./bit build --offline -O2 examples/packidx/main.goose -o rebuilt-packidx
+./bit build --locked --offline -O2 --project examples/packidx/bit.project -o rebuilt-packidx
 repo=/path/to/packed/repository
 set -- "$(git -C "$repo" rev-parse --path-format=absolute --git-path objects/pack)"/pack-*.idx
 idx="$1"
@@ -15,6 +15,8 @@ EOF
 ./rebuilt-packidx "$idx" "$oid"
 printf 'Git: %s\n' "$expected"
 ```
+
+示例自带的 `bit.lock` 记录了路径包 `packindex`。把工具链目录加入 PATH，在示例目录中运行 `bit build --locked --offline -O2 -o rebuilt-packidx` 会读取同一份锁。文件模式可使用 `bit build --offline -O2 main.goose -o rebuilt-packidx`。
 
 批量输入使用 `packidx INDEX --stdin sha1` 或 `packidx INDEX --stdin sha256`。每行一个完整对象名。程序验证一次索引，每读完一行就输出并刷新该行结果，管道保持打开时也能读到回复。LF、CRLF 和没有终止换行的末行均可使用。空输入会校验索引并返回 0。空行、长度错误或非十六进制字符会报告行号并返回 2，已写出的结果保留。未命中的行输出 `-` 并继续，正常读完后返回 1。
 

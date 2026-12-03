@@ -190,6 +190,14 @@ def main():
         count += exercise([standalone], deployed, runtime_env)
         if args.measure:
             measure(exe, standalone, deployed)
+        if args.release_platform:
+            shipped = args.project.resolve()
+            snapshot = (shipped / "bit.lock").read_bytes()
+            subprocess.run([exe, "build", "--locked", "--offline", "-O2", "-o", standalone],
+                           cwd=shipped, env=build_env, check=True, timeout=120)
+            assert (shipped / "bit.lock").read_bytes() == snapshot
+            check_release_target(standalone, target)
+            count += exercise([standalone], deployed, runtime_env)
         if args.native:
             shutil.copy2(args.native, standalone)
             count += exercise([standalone], deployed, runtime_env)

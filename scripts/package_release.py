@@ -186,8 +186,8 @@ def finish_release(out):
         outputs = [Path("man/bit.1"), Path("man/goose.1")]
         for name in EXAMPLE_PROGRAMS:
             program = Path(name + EXE_SUFFIX)
-            subprocess.run([exe, "build", "--offline", "-O2", "-o", temp / program,
-                            out / "examples" / name / "main.goose"], cwd=out, env=env, check=True)
+            subprocess.run([exe, "build", "--locked", "--offline", "-O2", "-o", temp / program],
+                           cwd=out / "examples" / name, env=env, check=True)
             outputs.append(program)
         for name in ("bit", "goose"):
             man = subprocess.run([out / (name + EXE_SUFFIX), "help", "--man"], capture_output=True)
