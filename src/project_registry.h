@@ -25,6 +25,8 @@ struct RegistrySnapshot {
                 if (auto err = RenamePath(tmp, dest)) throw CompileError { err.message() };
             } catch (CompileError &) { RemoveTree(tmp); throw; }
         }
+        auto type = RunGit(ProjectGit(), { "--no-replace-objects", "-C", dest, "cat-file", "-t", oid });
+        if (type != "commit\n" && type != "commit\r\n") throw CompileError { "registry HEAD must name a commit" };
         RegistrySnapshot snapshot { dest, oid };
         auto header = snapshot.Record("registry.json", { "format" });
         auto format = header.Get("format");
@@ -60,7 +62,10 @@ struct RegistrySnapshot {
     }
 
     PackageSource Release(const string &name, const string &version) const {
-        auto path = cat("packages/", name, "/", version, ".json");
+        auto suffix = cat(name, "/", version, ".json");
+        if (!Entry("yanked/" + suffix).empty())
+            throw CompileError { cat("registry release ", name, "@", version, " was withdrawn at ", commit) };
+        auto path = "packages/" + suffix;
         auto record = Record(path, { "name", "version", "url", "objectFormat", "commit" });
         auto url = record.Str("url"), oid = record.Str("commit");
         if (record.Str("name") != name || record.Str("version") != version ||

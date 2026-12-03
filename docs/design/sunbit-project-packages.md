@@ -98,8 +98,17 @@ python3 scripts/setup_pack_projects.py --exe build/bit --out build/independent-p
 
 ### 私有索引的精确版本解析 · 2026-12-03
 
-工程清单格式 2 增加 `registries` 和 `releases`。注册表别名与包名由小写 ASCII 字母开头，后续可用小写字母、数字和下划线。包名还须是 Sunbit 的有效导入名。版本用三个点分十进制数组成，各段仅允许零本身带前导零。索引根的 `registry.json` 为 `{"format":1}`。例如 `packages/packindex/1.0.0.json` 含 `name`、`version`、`url`、`objectFormat`、`commit`，后两个字段须匹配，名称与版本须和文件路径一致。索引与源码使用显式 Git URL；认证交给 Git。读取发布记录只访问 Git 树中的普通文件，索引不做工作树检出。
+工程清单格式 2 增加 `registries` 和 `releases`。注册表别名与包名由小写 ASCII 字母开头，后续可用小写字母、数字和下划线。包名还须是 Sunbit 的有效导入名。版本用三个点分十进制数组成，各段除 `0` 本身外不能以零开头。索引根的 `registry.json` 为 `{"format":1}`。例如 `packages/packindex/1.0.0.json` 含 `name`、`version`、`url`、`objectFormat`、`commit`，后两个字段须匹配，名称与版本须和文件路径一致。索引与源码使用显式 Git URL；认证交给 Git。读取发布记录只访问 Git 树中的普通文件，索引不做工作树检出。
 
 首次锁定时，同一批待解析的版本共享一个索引提交。格式 2 的锁记录索引 URL 和提交、精确版本、源码 URL、对象格式与完整提交。重复执行普通 `bit lock` 复用已有选择。显式更新某个发布版本时再核对索引。项目中可同时使用路径、Git 和注册表依赖。已有格式 1 工程继续用原先的锁；需要新增注册表依赖时先升级工具链。检验用两个独立 Git 工程及各自的缓存，包含移走索引后用空缓存按锁获取、断开两个仓库后编译，以及从 LSP 跳转到已锁源码。[包指南](../packages.md) · [两工程验收](../../test/project_registry.py)
 
 Cargo 的索引将包版本与来源元数据分开，Go 的模块协议则要求同一发布版本交付相同内容。Sunbit 使用精确版本和已有的 Git 提交缓存，在记录里同时保留版本目录与源码的身份；读取索引对象复用 Git 的树和 blob 接口。实现未引入常驻服务或版本范围求解器。[Cargo registry index](https://doc.rust-lang.org/cargo/reference/registry-index.html) · [Go module proxy protocol](https://go.dev/ref/mod#goproxy-protocol) · [Git ls-tree](https://git-scm.com/docs/git-ls-tree)
+
+
+### 撤回、旧锁与索引评审 · 2026-12-03
+
+撤回一份已发布的版本时，保留原始发布记录，并增加 `yanked/packindex/1.0.0.json`，内容为 `{"name":"packindex","version":"1.0.0"}`。首次解析和显式更新都在同一个索引提交上检查撤回路径，返回带有包名、版本与索引提交的诊断。已确认的锁可继续使用原始源码提交。验收覆盖撤回后新工程无锁、失败的更新保留旧锁、两份既有锁断网重建，以及移走索引后从冷缓存获取源码。[撤回与离线验收](../../test/project_registry.py)
+
+索引仓库的维护者可用 `python3 tools/check_registry.py --base <历史提交> --head <待审提交>` 对照两棵 Git 树。检查器校验目录拼写、文件类型和 JSON 字段，逐一比较已发布版本的来源与提交，拒绝删除版本、重新指派版本、孤立的撤回记录和删除已发布的撤回记录。格式化发布记录只要身份相同仍可通过。示例索引包含 GitHub 拉取请求工作流，从基线提交取出检查器读取合并候选树。实际托管仓库由维护者将 `check-index` 加入受保护分支的必需检查。[检查器](../../scripts/check_registry.py) · [索引工作流](../../scripts/registry-review.yml)
+
+Cargo 的 yank 同样保护现有锁，Go 模块撤回则允许显式选取已撤回的版本。Sunbit v0 让新选择统一返回撤回诊断，恢复供应时由发布者提交新的版本记录。[Cargo yank](https://doc.rust-lang.org/cargo/commands/cargo-yank.html) · [Go retract](https://go.dev/ref/mod#go-mod-file-retract)

@@ -56,6 +56,16 @@ To try this on one computer, use
 `python3 scripts/setup_pack_projects.py --registry --exe /path/to/bit --out /new/directory`.
 The two independent applications each get their own cache and lock. [Index layout and resolution](design/sunbit-project-packages.md#私有索引的精确版本解析--2026-12-03)
 
+Index maintainers withdraw a version by adding `yanked/<name>/<version>.json` with its
+`name` and `version`. Fresh locks and explicit updates report the withdrawal. Previously
+locked projects can still fetch that source commit or rebuild offline from their cache.
+The setup script installs a pull request check in the example index. To check a proposed
+change locally, run `python3 tools/check_registry.py --base <published-commit> --head HEAD`
+in that index. It compares committed trees, including on case-insensitive filesystems.
+The check rejects deleted or retargeted versions, withdrawn markers removed from the
+index, and noncanonical metadata paths. A team hosting the index can make
+`check-index` a required status check on its publication branch.
+
 `bit lock` writes `bit.lock` beside the manifest, with one node for each
 reachable package. A Git node records its requested ref, object format and
 full commit ID. A path node records its directory relative to the manifest.

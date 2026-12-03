@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,9 +13,13 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 from setup_pack_projects import VERSION, setup
+from check_registry import RESERVED
 
 
 def check(bit, work):
+    lexer = (REPO / "src/lexer.h").read_text(encoding="utf-8")
+    keywords = lexer.split("#define TOKENS_KEYWORDS", 1)[1].split("\n\n", 1)[0]
+    assert set(re.findall(r'"([a-z0-9_]+)"', keywords)) == RESERVED
     projects = work / "team projects"
     source_oid = setup(bit, projects, registry=True)
     index, library = projects / "index", projects / "packindex"
@@ -91,13 +96,82 @@ def check(bit, work):
         assert lock.read_bytes() == original
     record.write_text(body, encoding="utf-8")
     git(index, "commit", "-qam", "restore record")
+    def review(base, expected=None):
+        r = subprocess.run([sys.executable, "-I", index / "tools/check_registry.py", "--repo", index,
+                            "--base", base, "--head", "HEAD"], capture_output=True, env=env, timeout=30)
+        assert (r.returncode == 0 if expected is None else r.returncode == 1 and expected in r.stderr), r
+    record.write_text(json.dumps(json.loads(body), indent=2) + "\n", encoding="utf-8")
+    git(index, "commit", "-qam", "reformat release")
+    review(index_oid)
+    record.unlink()
+    git(index, "commit", "-qam", "remove release")
+    review(index_oid, b"immutable release")
+    git(index, "revert", "--no-edit", "HEAD")
+    # A withdrawal affects a fresh choice or explicit update. Ordinary lock,
+    # fetch and build keep using their previously acknowledged source commit.
+    marker = index / "yanked/packindex/1.0.0.json"
+    marker.parent.mkdir(parents=True)
+    marker.write_text(json.dumps(dict(name="packindex", version=VERSION)) + "\n", encoding="utf-8")
+    git(index, "add", "yanked")
+    git(index, "commit", "-qm", "withdraw release")
+    withdrawn = git(index, "rev-parse", "HEAD")
+    review(index_oid)
+    run(root, "lock", "--update", "packindex", error=b"withdrawn")
+    assert lock.read_bytes() == original
+    run(root, "lock")
+    assert lock.read_bytes() == original
+    fresh = projects / "new-client"
+    fresh.mkdir()
+    (fresh / "bit.project").write_text(config, encoding="utf-8")
+    (fresh / "main.goose").write_text(code, encoding="utf-8")
+    run(fresh, "lock", error=b"withdrawn")
+    assert not (fresh / "bit.lock").exists()
+    for path, replacement, message in (
+        (record, body.replace(source_oid, git(library, "rev-parse", "HEAD")), b"immutable release"),
+        (record, None, b"withdrawal has no release"),
+        (marker, None, b"withdrawal removed"),
+        (marker, '{"name":"foo","version":"1.0.0"}', b"differs from path"),
+    ):
+        if replacement is None:
+            path.unlink()
+        else:
+            path.write_text(replacement, encoding="utf-8")
+        git(index, "commit", "-qam", "review candidate")
+        review(withdrawn, message)
+        git(index, "revert", "--no-edit", "HEAD")
+    # Another version remains selectable, including a SHA-256 source object.
+    second = projects / "sha256-source"
+    second.mkdir()
+    git(second, "init", "-q", "--object-format=sha256")
+    shutil.copyfile(library / "packindex.goose", second / "packindex.goose")
+    git(second, "add", "packindex.goose")
+    git(second, "commit", "-qm", "release 1.0.1")
+    next_oid = git(second, "rev-parse", "HEAD")
+    next_record = dict(name="packindex", version="1.0.1", url=second.as_uri(), objectFormat="sha256", commit=next_oid)
+    (record.parent / "1.0.1.json").write_text(json.dumps(next_record) + "\n", encoding="utf-8")
+    git(index, "add", "packages")
+    git(index, "commit", "-qm", "publish next version")
+    review(withdrawn)
+    (fresh / "bit.project").write_text(config.replace(VERSION, "1.0.1"), encoding="utf-8")
+    run(fresh, "lock")
+    chosen, = json.loads((fresh / "bit.lock").read_bytes())["packages"]
+    assert (chosen["version"], chosen["objectFormat"], chosen["commit"]) == ("1.0.1", "sha256", next_oid)
+    # Git can store case-colliding paths even on a case-insensitive working tree.
+    blob = git(index, "rev-parse", "HEAD:packages/packindex/1.0.0.json")
+    git(index, "update-index", "--add", "--cacheinfo", f"100644,{blob},packages/Packindex/1.0.0.json")
+    git(index, "commit", "-qm", "case collision")
+    review(withdrawn, b"registry directory")
+    # Use a different case-sensitive Git index entry only; never check out the collision.
+    git(index, "update-index", "--force-remove", "--", "packages/Packindex/1.0.0.json")
+    git(index, "commit", "-qm", "clear collision")
+    review(withdrawn)
     # A locked fetch into a new, empty cache needs only the source Git repository.
     index.rename(projects / "index unavailable")
     shutil.move(projects / "caches" / root.name, work / "original cache")
     run(root, "fetch", "--locked")
     library.rename(projects / "source unavailable")
     for name in ("packstat", "packwhere"):
-        run(projects / name, "check", "--locked", "--offline", offline=True)
+        run(projects / name, "build", "--locked", "--offline", "-o", work / (name + "-withdrawn"), offline=True)
     assert lock.read_bytes() == original
 
     # LSP opens the exact source in the CLI's populated cache with both
@@ -131,4 +205,4 @@ if __name__ == "__main__":
     bit = parser.parse_args().exe.resolve()
     with TemporaryDirectory(prefix="sunbit-registry-") as tmp:
         check(bit, Path(tmp).resolve())
-    print("Verified exact registry resolution, source provenance, independent caches and locked offline use")
+    print("Verified exact releases, withdrawals, index review, independent offline builds and editor definitions")

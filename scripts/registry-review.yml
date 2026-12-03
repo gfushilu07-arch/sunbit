@@ -1,0 +1,19 @@
+# Installed into the generated private index by setup_pack_projects.py.
+name: Private registry review
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  check-index:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare proposed releases against the trusted base
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git show "$BASE:tools/check_registry.py" > "$RUNNER_TEMP/check_registry.py"
+          python3 -I "$RUNNER_TEMP/check_registry.py" --repo . --base "$BASE" --head HEAD

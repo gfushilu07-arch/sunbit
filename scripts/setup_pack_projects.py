@@ -49,7 +49,12 @@ def setup(bit, out, *, registry=False):
             records.mkdir(parents=True)
             release = dict(name="packindex", version=VERSION, url=library.as_uri(), objectFormat="sha1", commit=oid)
             (records / f"{VERSION}.json").write_text(json.dumps(release) + "\n", encoding="utf-8")
-            git(index, "add", "registry.json", "packages")
+            scripts = Path(__file__).resolve().parent
+            (index / "tools").mkdir()
+            (index / ".github/workflows").mkdir(parents=True)
+            shutil.copyfile(scripts / "check_registry.py", index / "tools/check_registry.py")
+            shutil.copyfile(scripts / "registry-review.yml", index / ".github/workflows/registry.yml")
+            git(index, "add", "registry.json", "packages", "tools", ".github")
             git(index, "commit", "-qm", f"Index packindex {VERSION}")
         for name in ("packstat", "packwhere"):
             project = init(name)
