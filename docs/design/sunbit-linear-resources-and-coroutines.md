@@ -117,3 +117,43 @@ fn consume_reader(r: own Reader) {
 python3 bench/logq_reader/compare.py --bit /path/to/bit --repeats 7
 python3 test/logq_cli.py --exe /path/to/bit
 ```
+
+## 文件复制试点 · Writer 与定位写的接口评审
+
+2026-12-03。本节是下一阶段的设计，候选版 `snapshot-ea3d704` 中已提供 `Reader` 和定位读。试点的可观察结果是复制后的字节、失败或取消时可确认的前缀长度，以及每个已领取句柄的关闭次数。
+
+### 创建、借用与消费
+
+* `await io::create_new(path)` 以排他方式创建普通文件，返回拟议的 `file::CreateResult`。成功分支 `Created { value: own file::Writer }`，失败分支 `CreateError { code: i64 }`。路径在调用时复制。已有目标，包括源与目标同名、硬链接或符号链接指向已有输入，均须在写入前失败。这样复制工具可以直接在结果中说明哪个新文件可能保留了部分数据。
+* 与 Reader 相同，`match take opened` 消费命名结果。直接打开后在下一次暂停前登记 `defer file::close(take writer);`。显式关闭也消费句柄，即使报告宿主错误。构造 token、复制、丢弃拥有型成功结果、从应用取得底层 fd，以及把 writer 传入只接受 reader 的通道，都应在编译时被拒绝。应用试点只需要通过异步入口创建写端。
+* `await io::write_at(writer, offset, bytes)` 只在直接等待期间借用 writer。偏移以字节计数，有效载荷为 1 至 4096 字节。调用时把载荷复制到任务拥有的缓冲区，发出一次定位写。非空请求返回 `Written { count: i64 }` 时满足 `1 <= count <= bytes.len`。零进度须返回错误，防止调用者永久重试。负偏移、偏移加长度溢出或载荷越界须在提交前失败。
+* 复制程序只在前一段写成功后递增偏移。短写后继续写同一块剩余的切片。空文件仍要创建目标。正常完成表示请求交还且内容可读取。需要断电持久性、覆盖原目标或事务发布的应用另选明确提供这些保证的接口。
+
+拟议语法沿用现有的 `await`、`own`、`take` 和枚举匹配。下面是一段块内循环，`offset` 是这一块在文件中的起点，`report_error` 代表复制应用记录进度与退出的错误处理。
+
+```goose
+var done: i64 = 0;
+while done < part.len {
+    match await io::write_at(writer, offset + done, part.bytes[done..part.len]) {
+        Written result => { done += result.count; },
+        WriteError error => { report_error(offset + done, error); return; },
+    }
+}
+```
+
+### 写入进度与取消
+
+| 宿主所处阶段 | 调用者可以依赖的结果 |
+| --- | --- |
+| 提交前 | 参数错误或同步拒绝排队时，`WriteError { code, progress: Known { count: 0 } }`。先到达的取消可在检查点结束任务。 |
+| 已提交，回调尚未交还 | 保留请求、fd 和载荷。发出取消请求后仍等待同一序号的最终回调，期间不得关闭该句柄或重复提交同一段。 |
+| 回调报告正数 | 优先交付 `Written { count }`，使调用方能累计已确认的字节。已请求的取消在下一个取消检查点传播，包括部分成功后立即取消的情况。 |
+| 回调报告失败 | 驱动能证明没有落下字节时报告 `Known { count: 0 }`，否则报告 `Unknown`。前面已经成功的块保留其确认长度。进度未知时停止复制，错误输出区分已确认前缀和本次未确认范围。 |
+
+复用 TCP 已有的已提交写进度交付约定，保持网络模块现有的公开类型身份。文件模块提供自己的写结果。宿主在运行时的请求表中保存带代际号的请求和稳定的字节缓冲区，由 libuv 反馈实际写入数。打开成功但调用方尚未来得及领取的句柄由请求持有；驱动交还后由领取者或运行时其中一方关闭。试点的两个 owner 分别在各自的词法作用域管理。[现有所有权检查](../../src/ownership.h) · [等待与进度交付](../../src/coroutine.h) · [宿主请求的生命周期](../../src/runtime/runtime_task_io.h)
+
+### 设计依据与验收
+
+* OCaml Eio 区分单次定位写与完整写入，短写重试属于后一层。Tokio 1.48.0 的接口文档区分 `write` 和可能已写出前缀的 `write_all`。Sunbit 选择公开单次写入的字节数，由应用管理已确认偏移。[Eio 0.13 文件接口](https://ocaml.org/p/eio/0.13/doc/eio/Eio/File/index.html) · [Tokio 1.48.0 写接口](https://docs.rs/tokio/1.48.0/tokio/io/trait.AsyncWriteExt.html)
+* libuv 1.53.0 随当前工具链交付。`uv_fs_write` 可指定文件偏移；`uv_cancel` 可能返回忙，取消成功也要等回调再释放请求。采用现有的 C 驱动，并将取消确认和逻辑关闭分别计数。Osprey 2026 年 10 月的结构化取消规范仍是待实施设计，只作为清理隔离的对照。[libuv 文件操作](https://docs.libuv.org/en/v1.x/fs.html) · [libuv 请求取消](https://docs.libuv.org/en/v1.x/request.html) · [Osprey 规范状态](https://www.ospreylang.dev/spec/0036-structuredconcurrency/)
+* 用真实后端逐字节比较空文件、1 字节、恰好 4096 字节及跨多块输入，并验证已存在目标的原字节。用确定性的测试驱动安排短写、零进度、提交失败、完成与取消竞争、打开后未领取。核对每次提交的偏移和后缀、调用方最终记下的进度、回调结束与关闭的顺序以及打开和关闭次数。分别运行 JIT、原生 `-O0` 和 `-O2`；反例检查复用已移动句柄、借用逃逸、未登记清理就等待以及双重关闭。试点代码合入后再根据真实的跨函数转移决定是否需要允许普通用户结构体持有 owner。
