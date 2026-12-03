@@ -34,4 +34,10 @@ typedef struct {
     int (*open_reader)(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
                        const char *path, void **request);
     const gs_net_driver *net;
+    int (*create_new)(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
+                      const char *path, void **request);
+    /* On completion with a negative result, report whether bytes may have landed. */
+    int (*write_at)(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
+                    int fd, int64_t offset, unsigned char *bytes, unsigned size,
+                    uint8_t *unknown, void **request);
 } gs_io_driver;

@@ -3,6 +3,8 @@
 namespace file;
 
 struct Reader { token: u64 }
+struct Writer { token: u64 }
+enum CreateResult { Created { value: own Writer }, CreateError { code: i64 } }
 enum OpenResult { Opened { value: own Reader }, OpenError { code: i64 } }
 
 extern fn native_open(path: const u8[:], error: i64&) -> u64 = "gs_file_reader_open";
@@ -32,3 +34,11 @@ fn read_into(reader: const own Reader&, out: u8[>..]&, max: i64 = 65536) -> i64 
 
 // Consumes the reader even if closing fails. Returns zero on success or a host error code.
 fn close(reader: own Reader) -> i64 { return native_close(reader.token); }
+
+fn finish_create(error: i64) -> CreateResult {
+    let token = take_opened();
+    if token == 0 { return CreateResult.CreateError { code: error }; }
+    return CreateResult.Created { value: Writer { token: token } };
+}
+
+fn close(writer: own Writer) -> i64 { return native_close(writer.token); }

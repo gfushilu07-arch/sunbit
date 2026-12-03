@@ -1615,7 +1615,7 @@ struct SStruct {
     Line end;                   // As SFunction::end.
     string_view doc;            // As SFunction::doc.
     bool netresource = false;
-    bool filereader = false;  // The standard library file resource declaration.
+    bool filehandle = false;  // The standard library file resource declaration.
     bool channelend = false;  // Independently owned standard channel endpoint.
     bool taskgroup = false;   // A capability introduced by an async scope.
     bool taskready = false;          // A library-created, non-consuming observation.
@@ -1659,7 +1659,7 @@ struct SVariant {
 
 struct SEnum {
     bool netresult = false;
-    bool openresult = false;  // Contains the obligation returned by file::open_reader.
+    bool openresult = false;  // A file open or create result owns its successful handle.
     bool channelresult = false;  // A resource payload makes this specialization move-only.
     string_view name;
     string_view ns;             // As SFunction::ns / qname.
@@ -1773,8 +1773,12 @@ inline Node *LocationBase(Node *n) {
 // Keep that distinction even for roots with no resizable fields.
 enum SizeClass { SC_FIXED, SC_VARIABLE, SC_RESIZABLE, SC_ROOT };
 
+inline bool IsFileHandle(const TypeExpr *t) {
+    return t && t->kind == TY_STRUCT && t->struc->st->filehandle;
+}
+inline bool IsFileWriter(const TypeExpr *t) { return IsFileHandle(t) && t->struc->st->name == "Writer"; }
 inline bool IsFileReader(const TypeExpr *t) {
-    return t && t->kind == TY_STRUCT && t->struc->st->filereader;
+    return IsFileHandle(t) && t->struc->st->name == "Reader";
 }
 inline bool IsChannelEnd(const TypeExpr *t) {
     return t && t->kind == TY_STRUCT && t->struc->st->channelend;
@@ -1783,7 +1787,7 @@ inline bool IsNetHandle(const TypeExpr *t) {
     return t && t->kind == TY_STRUCT && t->struc->st->netresource;
 }
 inline bool IsNetResult(const TypeExpr *t) { return t && t->kind == TY_ENUM && t->enu->en->netresult; }
-inline bool IsOwnedHandle(const TypeExpr *t) { return IsFileReader(t) || IsChannelEnd(t) || IsNetHandle(t); }
+inline bool IsOwnedHandle(const TypeExpr *t) { return IsFileHandle(t) || IsChannelEnd(t) || IsNetHandle(t); }
 inline bool IsOpenResult(const TypeExpr *t) {
     return t && t->kind == TY_ENUM && t->enu->en->openresult;
 }

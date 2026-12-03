@@ -323,8 +323,12 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
         tc.Error(this, "task wait tickets are created by the executor");
     if (IsOwnedChannelResult(t->kind == TY_VARIANT ? t->var->adt : t) && !tc.ast.IsChannelModule(line.fileidx))
         tc.Error(this, "owning channel results are created by channel::send or channel::recv");
-    if ((IsFileReader(t) || IsOpenResult(t) || (t->kind == TY_VARIANT && IsOpenResult(t->var->adt))) &&
-        !tc.ast.IsFileModule(line.fileidx)) tc.Error(this, "file resources can only be constructed by file::open_reader");
+    auto filetype = t->kind == TY_VARIANT ? t->var->adt : t;
+    if (!tc.ast.IsFileModule(line.fileidx) && (IsFileHandle(t) || IsOpenResult(filetype))) {
+        if (IsFileWriter(t) || (IsOpenResult(filetype) && filetype->enu->en->name == "CreateResult"))
+            tc.Error(this, "file writers can only be constructed by io::create_new");
+        tc.Error(this, "file resources can only be constructed by file::open_reader");
+    }
     if ((IsNetHandle(t) || IsNetResult(t) || (t->kind == TY_VARIANT && IsNetResult(t->var->adt))) &&
         !tc.ast.IsNetModule(line.fileidx)) tc.Error(this, "network resources can only be constructed by the network module");
     if (IsChannelEnd(t) && !tc.ast.IsChannelModule(line.fileidx))
@@ -722,8 +726,10 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
                 auto handle = tc.ast.StructOf(tc.ast.LookupStruct(name, {}), {}, line);
                 v.type = tc.ast.EnumOf(tc.ast.LookupEnum("net::OpenResult", {}), { handle }, false, line);
             }
-            if (tc.IOFunction(child->sf, "opening"))
-                v.type = tc.ast.EnumOf(tc.ast.LookupEnum("file::OpenResult", {}), {}, false, line);
+            if (tc.IOFunction(child->sf, "opening") || tc.IOFunction(child->sf, "creating")) {
+                auto name = child->sf->name == "creating" ? "file::CreateResult" : "file::OpenResult";
+                v.type = tc.ast.EnumOf(tc.ast.LookupEnum(name, {}), {}, false, line);
+            }
             if (tc.ChannelFunction(child->sf, "sending_reader") || tc.ChannelFunction(child->sf, "receiving_reader")) {
                 auto reader = tc.ast.StructOf(tc.ast.LookupStruct("file::Reader", {}), {}, line);
                 auto result = tc.ast.LookupEnum(child->sf->name == "sending_reader" ? "channel::SendResult" : "channel::ReceiveResult", {});
@@ -750,9 +756,13 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
                 tc.Error(this, cat("consume owning channel result ", local->name, " before yield"));
             if (IsOwnedFrame(local->type))
                 tc.Error(this, cat("cannot store an owning coroutine frame ", local->name, " across yield"));
-            if (!local->reserved)
-                tc.Error(this, cat(IsNetHandle(local->type) ? "network handle " : IsChannelEnd(local->type) ? "channel endpoint " : "reader ", local->name, " has no registered close at yield"),
-                         {{LocOf(local->line), IsNetHandle(local->type) ? "handle acquired here" : IsChannelEnd(local->type) ? "endpoint acquired here" : "reader acquired here"}});
+            if (!local->reserved) {
+                auto kind = IsNetHandle(local->type) ? "network handle" : IsChannelEnd(local->type) ? "channel endpoint"
+                          : IsFileWriter(local->type) ? "writer" : "reader";
+                auto origin = IsNetHandle(local->type) ? "handle" : IsChannelEnd(local->type) ? "endpoint" : kind;
+                tc.Error(this, cat(kind, " ", local->name, " has no registered close at yield"),
+                         {{LocOf(local->line), cat(origin, " acquired here")}});
+            }
             continue;
         }
         if (tc.CoroutineStaticSlice(local->type, local->ref)) continue;

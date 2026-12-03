@@ -37,6 +37,7 @@ inline void TypeCheck::CheckResourceUses() {
                 Error(n, IsOwnedFrame(t) ? "cannot move a frame while the same call drives it"
                                          : IsNetHandle(t) ? "cannot move a network handle while the same call borrows it"
                                          : IsChannelEnd(t) ? "cannot move a channel endpoint while the same call borrows it"
+                                         : IsFileWriter(t) ? "cannot move a writer while the same call borrows it"
                                          : "cannot move a reader while the same call borrows it");
             return;
         }
@@ -75,8 +76,8 @@ inline void TypeCheck::CheckResourceUses() {
             auto an = c->ArgNodes();
             const bool drive = c->spec && c->spec->sf->corodriver && !ResourceClose(c->spec->sf) &&
                                IsOwnedFrame(c->spec->argtypes.front()->ref->sub);
-            if (application && IOFunction(sf, "open_reader") && use != AwaitOperand)
-                Error(n, "io::open_reader must be awaited to receive its owned result");
+            if (application && (IOFunction(sf, "open_reader") || IOFunction(sf, "create_new")) && use != AwaitOperand)
+                Error(n, cat(sf->qname, " must be awaited to receive its owned result"));
             bool netborrow = NetFunction(sf, "accept") || NetFunction(sf, "read_some") ||
                              NetFunction(sf, "write_some") || NetFunction(sf, "shutdown_write");
             if (application && (netborrow || NetFunction(sf, "listen") || NetFunction(sf, "connect")) && use != AwaitOperand)
@@ -84,6 +85,9 @@ inline void TypeCheck::CheckResourceUses() {
             const bool read_at = IOFunction(sf, "read_at");
             if (application && read_at && use != AwaitOperand)
                 Error(n, "io::read_at must be awaited by the reader owner");
+            const bool write_at = IOFunction(sf, "write_at");
+            if (application && write_at && use != AwaitOperand)
+                Error(n, "io::write_at must be awaited by the writer owner");
             const bool read = read_at || FileFunction(sf, "read_into");
             const bool observe = taskapi && (sf->name == "request_cancel" || sf->name == "finished");
             const bool channelio = ChannelFunction(sf, "send") || ChannelFunction(sf, "recv");
@@ -91,7 +95,7 @@ inline void TypeCheck::CheckResourceUses() {
                 Error(n, "channel::send and channel::recv must be awaited by the endpoint owner");
             const bool endpoint = channelio || ChannelFunction(sf, "clone") || ChannelFunction(sf, "readable");
             const bool streamread = streamapi && sf->name == "next";
-            const bool borrows_first = netborrow || NetFunction(sf, "local_addr") || read || drive || observe || endpoint || streamread;
+            const bool borrows_first = netborrow || NetFunction(sf, "local_addr") || read || write_at || drive || observe || endpoint || streamread;
             auto outerpending = pending;
             Saved<const Node *> arguments(pending, outerpending);
             for (size_t i = 0; i < an.size(); ++i) {
@@ -102,6 +106,7 @@ inline void TypeCheck::CheckResourceUses() {
                     auto id = Is<Ident>(arg);
                     if (!id) {
                         if (netborrow || NetFunction(sf, "local_addr")) Error(arg, "a network operation requires a named handle");
+                        if (write_at) Error(arg, "a file write requires a short borrow of its binding");
                         if (endpoint) Error(arg, "a channel operation requires a named endpoint");
                         if (streamread) Error(arg, "stream::next requires a named stream handle");
                         if (observe) Error(arg, sf->name == "finished" ? "task observation requires a named join handle"

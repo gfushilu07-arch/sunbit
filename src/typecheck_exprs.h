@@ -657,8 +657,8 @@ inline void TypeCheck::ResolveMemberLValue(LVal &lv, Dot *d) {
     if (IsNetHandle(t) && !ast.IsNetModule(d->line.fileidx)) Error(d, "the representation of a network handle is private");
     if (IsChannelEnd(t) && !ast.IsChannelModule(d->line.fileidx))
         Error(d, "the representation of a channel endpoint is private");
-    if (IsFileReader(t) && !ast.IsFileModule(d->line.fileidx) && !ast.IsIOModule(d->line.fileidx))
-        Error(d, "the representation of an owned file reader is private");
+    if (IsFileHandle(t) && !ast.IsFileModule(d->line.fileidx) && !ast.IsIOModule(d->line.fileidx))
+        Error(d, IsFileWriter(t) ? "the representation of an owned file writer is private" : "the representation of an owned file reader is private");
     // Steps the path into the named field of a field run; a frame
     // object's resizable tail has a header of its own to address (C.2).
     auto step = [&](const vector<Field> &fields, const vector<TypeExpr *> &ftypes,

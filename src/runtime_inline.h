@@ -4478,6 +4478,10 @@ GS_API int64_t gs_file_reader_read(uint64_t token, int64_t max, gs_rref out);
 GS_API int64_t gs_file_reader_close(uint64_t token);
 extern uint64_t gs_uv_backend_token(void);
 GS_API void gs_io_open_begin(uint64_t driver, sl_u8 path, int64_t size);
+GS_API void gs_io_create_begin(uint64_t driver, sl_u8 path, int64_t size);
+GS_API void gs_io_write_begin(uint64_t driver, uint64_t token, int64_t offset, sl_u8 bytes, int64_t size);
+GS_API int64_t gs_io_write_take(uint8_t *unknown);
+GS_API void gs_io_write_delivered(void);
 GS_API int64_t gs_io_open_error(void);
 GS_API uint64_t gs_io_open_take(void);
 GS_API void gs_io_read_begin(uint64_t driver, uint64_t token, int64_t offset, int64_t size);
@@ -4604,12 +4608,12 @@ GS_API int64_t gs_f64_digits(double x, sl_u8 dig, int64_t *point);
    a checked copy of the runtime's span tree (runtime_os.h): `nodes` is a
    node[>..] of GS_SPAN_NODE-byte nodes, and `tree` its header, a field
    beside it. A corrupt tree is reported at `at`, where the program called
-   slice_pool (SFunction::takesloc). */
+)GSRT"
+R"GSRT(   slice_pool (SFunction::takesloc). */
 GS_API int64_t gs_slice_pool_place(gs_rref nodes, void *tree, int64_t len, int64_t cnt,
                                    const gs_loc *at);
 GS_API void gs_slice_pool_free(gs_rref nodes, void *tree, int64_t idx, int64_t cnt,
-)GSRT"
-R"GSRT(                               const gs_loc *at);
+                               const gs_loc *at);
 GS_API int64_t gs_slice_pool_regrow(gs_rref nodes, void *tree, int64_t len, int64_t idx,
                                     int64_t ol, int64_t cnt, const gs_loc *at);
 /* slice_pool's trim: discards the complete pages inside every free span of
@@ -6211,6 +6215,12 @@ typedef struct {
     int (*open_reader)(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
                        const char *path, void **request);
     const gs_net_driver *net;
+    int (*create_new)(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
+                      const char *path, void **request);
+    /* On completion with a negative result, report whether bytes may have landed. */
+    int (*write_at)(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
+                    int fd, int64_t offset, unsigned char *bytes, unsigned size,
+                    uint8_t *unknown, void **request);
 } gs_io_driver;
 )GSRT"
     ) },
@@ -7619,7 +7629,8 @@ typedef struct gs_io_operation {
     FILE *opened;
     gs_net_operation net;
     uint64_t net_slot;
-    uint8_t opening, cancelling;
+    unsigned write_size;
+    uint8_t opening, creating, cancelling, unknown_progress;
     unsigned char bytes[4096];
 } gs_io_operation;
 
@@ -7630,12 +7641,13 @@ R"GSRT(static void gs_io_complete(uint64_t domain, uint64_t job, uint64_t serial
     s->io->request = NULL;
     s->io->result = result;
     if (s->io->opening && result >= 0) {
-        /* Keep the newly opened reader with the request across the caller's
+        /* Keep the newly opened file with the request across the caller's
            cancellation checkpoint. An unclaimed success is closed on drop. */
+        const char *mode = s->io->creating ? "wb" : "rb";
 #ifdef _WIN32
-        s->io->opened = _fdopen((int)result, "rb");
+        s->io->opened = _fdopen((int)result, mode);
 #else
-        s->io->opened = fdopen((int)result, "rb");
+        s->io->opened = fdopen((int)result, mode);
 #endif
         s->io->result = s->io->opened ? 0 : -errno;
         if (!s->io->opened) {
@@ -7703,19 +7715,39 @@ R"GSRT(static gs_io_operation *gs_io_reserve(uint64_t driver) {
 }
 
 )GSRT"
-R"GSRT(GS_API void gs_io_open_begin(uint64_t driver, sl_u8 path, int64_t size) {
+R"GSRT(static void gs_io_start_open(uint64_t driver, sl_u8 path, int64_t size, uint8_t creating) {
     gs_io_operation *r = gs_io_reserve(driver);
     if (!r) return;
     r->opening = 1;
+    r->creating = creating;
     if (size < 0 || size >= GS_OS_PATH_MAX || size > path.len) { r->result = -EINVAL; return; }
     path.len = size;
     gs_os_char native[GS_OS_PATH_MAX];
     if (gs_os_native(path, native) < 0) { r->result = -EINVAL; return; }
     memcpy(r->bytes, path.data, (size_t)size);
     r->bytes[size] = 0;
-    r->result = gs_tasks.io_driver->open_reader(gs_tasks.io_loop, gs_tasks.domain, gs_tasks.current,
-                                                r->serial, (const char *)r->bytes, &r->request);
+    const gs_io_driver *io = gs_tasks.io_driver;
+    r->result = (creating ? io->create_new : io->open_reader)(gs_tasks.io_loop, gs_tasks.domain, gs_tasks.current,
+                                                             r->serial, (const char *)r->bytes, &r->request);
     if (r->request) ++gs_tasks.io_pending;
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_io_open_begin(uint64_t driver, sl_u8 path, int64_t size) {
+    gs_io_start_open(driver, path, size, 0);
+}
+GS_API void gs_io_create_begin(uint64_t driver, sl_u8 path, int64_t size) {
+    gs_io_start_open(driver, path, size, 1);
+}
+
+)GSRT"
+R"GSRT(static int gs_io_file_descriptor(uint64_t token) {
+    FILE *file = (FILE *)(uintptr_t)token;
+#ifdef _WIN32
+    return _fileno(file);
+#else
+    return fileno(file);
+#endif
 }
 
 )GSRT"
@@ -7724,16 +7756,41 @@ R"GSRT(GS_API void gs_io_read_begin(uint64_t driver, uint64_t token, int64_t off
     gs_io_operation *r = gs_io_reserve(driver);
     if (!r) return;
     if (offset < 0 || size <= 0 || size > (int64_t)sizeof r->bytes) { r->result = -EINVAL; return; }
-    FILE *file = (FILE *)(uintptr_t)token;
-#ifdef _WIN32
-    int fd = _fileno(file);
-#else
-    int fd = fileno(file);
-#endif
+    int fd = gs_io_file_descriptor(token);
     if (fd < 0) { r->result = -errno; return; }
     r->result = gs_tasks.io_driver->read_at(gs_tasks.io_loop, gs_tasks.domain, gs_tasks.current, r->serial,
                                             fd, offset, r->bytes, (unsigned)size, &r->request);
     if (r->request) ++gs_tasks.io_pending;
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_io_write_begin(uint64_t driver, uint64_t token, int64_t offset, sl_u8 bytes, int64_t size) {
+    if (!token) abort();
+    gs_io_operation *r = gs_io_reserve(driver);
+    if (!r) return;
+    if (size <= 0 || size > (int64_t)sizeof r->bytes || size > bytes.len ||
+        offset < 0 || offset > INT64_MAX - size) { r->result = -EINVAL; return; }
+    int fd = gs_io_file_descriptor(token);
+    if (fd < 0) { r->result = -errno; return; }
+    r->write_size = (unsigned)size;
+    memcpy(r->bytes, bytes.data, (size_t)size);
+    r->result = gs_tasks.io_driver->write_at(gs_tasks.io_loop, gs_tasks.domain, gs_tasks.current, r->serial,
+                                             fd, offset, r->bytes, r->write_size, &r->unknown_progress, &r->request);
+    if (r->request) ++gs_tasks.io_pending;
+    if (r->request || r->result > 0) gs_task_lookup(gs_tasks.current)->write_committed = 1;
+}
+
+)GSRT"
+R"GSRT(GS_API int64_t gs_io_write_take(uint8_t *unknown) {
+    gs_task_slot *s = gs_task_lookup(gs_tasks.current);
+    if (!s || !s->io || s->io->request) abort();
+    gs_io_operation *r = s->io;
+    int64_t n = r->result;
+    *unknown = r->unknown_progress;
+    if (n > r->write_size) { n = -EIO; *unknown = 1; }
+    if (n == 0) n = -EIO;
+    gs_io_dispose(s);
+    return n;
 }
 
 )GSRT"
@@ -7880,7 +7937,10 @@ R"GSRT(GS_API int64_t gs_net_finish(uint8_t *unknown) {
 }
 
 )GSRT"
-R"GSRT(GS_API void gs_net_write_delivered(void) {
+R"GSRT(GS_API void gs_net_write_delivered(void) { gs_io_write_delivered(); }
+
+)GSRT"
+R"GSRT(GS_API void gs_io_write_delivered(void) {
     gs_task_lookup(gs_tasks.current)->write_committed = 0;
 }
 

@@ -383,7 +383,7 @@ struct CoroutineLowering {
                 complete->args.push_back(result);
                 result = complete;
             } else if (IsOpenResult(y->exprtype)) {
-                auto complete = ast.New<Call>(l, Id(l, "file::finish_open"));
+                auto complete = ast.New<Call>(l, Id(l, y->exprtype->enu->en->name == "CreateResult" ? "file::finish_create" : "file::finish_open"));
                 complete->scopeop = true;
                 complete->args.push_back(result);
                 result = complete;
@@ -396,8 +396,9 @@ struct CoroutineLowering {
             }
             done->stmts.push_back(Write(l, target, result));
         }
-        if (tc.NetFunction(childtype->struc->st->coroframe->sf, "writing")) {
-            auto delivered = ast.New<Call>(l, Id(l, "net::write_delivered"));
+        auto childfn = childtype->struc->st->coroframe->sf;
+        if (tc.NetFunction(childfn, "writing") || tc.IOFunction(childfn, "writing")) {
+            auto delivered = ast.New<Call>(l, Id(l, tc.IOFunction(childfn) ? "io::write_delivered" : "net::write_delivered"));
             delivered->scopeop = true;
             done->stmts.push_back(delivered);
         }

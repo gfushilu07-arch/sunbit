@@ -114,8 +114,8 @@ inline Val TypeCheck::CheckNamedCall(Call *c, Ident *id, TypeExpr *expected) {
             // extend the namespace without replacing an internal overload.
             erase_if(cands, [&](SFunction *sf) {
                 if ((c->scopeop || ast.IsNetModule(c->line.fileidx)) && sf->ns == "net" && !NetFunction(sf)) return true;
-                if (c->scopeop && sf->ns == "file" && sf->name == "finish_open" && !FileFunction(sf)) return true;
-                if (ast.IsIOModule(c->line.fileidx) && sf->ns == "io" && !ast.IsIOModule(sf->line.fileidx))
+                if (c->scopeop && sf->ns == "file" && (sf->name == "finish_open" || sf->name == "finish_create") && !FileFunction(sf)) return true;
+                if ((c->scopeop || ast.IsIOModule(c->line.fileidx)) && sf->ns == "io" && !ast.IsIOModule(sf->line.fileidx))
                     return true;
                 if ((ast.IsChannelModule(c->line.fileidx) || c->scopeop) && sf->ns == "channel" && !ast.IsChannelModule(sf->line.fileidx))
                     return true;
@@ -418,7 +418,8 @@ inline void TypeCheck::CheckCallProtocol(Call *c, const MatchInfo &best) {
                                               "write_some", "shutdown_write", "ipv4", "ipv6", "loopback" };
         if (!api.count(best.sf->name)) Error(c, "the network driver is private");
     }
-    if (IOFunction(best.sf) && !ast.IsIOModule(c->line.fileidx) && best.sf->name != "read_at" && best.sf->name != "open_reader")
+    if (IOFunction(best.sf) && !ast.IsIOModule(c->line.fileidx) && !c->scopeop && best.sf->name != "read_at" &&
+        best.sf->name != "open_reader" && best.sf->name != "write_at" && best.sf->name != "create_new")
         Error(c, "the asynchronous I/O driver is private");
     if (ChannelFunction(best.sf) && !c->scopeop && !ast.IsChannelModule(c->line.fileidx) &&
         best.sf->name != "bounded" && best.sf->name != "clone" && best.sf->name != "close" &&
@@ -449,7 +450,7 @@ inline void TypeCheck::CheckCallProtocol(Call *c, const MatchInfo &best) {
         ((best.sf->corodriver && best.sf->corodriver->sf->isasync) ||
          (best.sf->isextern && ast.IsTaskModule(best.sf->line.fileidx))))
         Error(c, "the task executor driver is private");
-    if (FileFunction(best.sf, "finish_open") && !c->scopeop)
+    if ((FileFunction(best.sf, "finish_open") || FileFunction(best.sf, "finish_create")) && !c->scopeop)
         Error(c, "the asynchronous I/O driver is private");
     if (best.sf->isextern && FileFunction(best.sf) && !ast.IsFileModule(c->line.fileidx))
         Error(c, "the native file resource bridge is private");

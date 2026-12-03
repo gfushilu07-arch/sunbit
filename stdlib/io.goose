@@ -1,4 +1,4 @@
-// Positioned reads on an owned file. Only the direct await borrows the reader.
+// Positioned I/O on owned files. A direct await borrows its handle.
 namespace io;
 import file;
 import task;
@@ -33,8 +33,40 @@ async fn opening(path: Path) -> i64 {
     return open_error();
 }
 
-fn open_reader(path: const u8[:]) {
+fn snapshot_path(path: const u8[:]) -> Path {
     var saved = Path { size: path.len };
     if path.len < 4096 { for i in path.len { saved.bytes[i] = path[i]; } }
-    return opening(saved);
+    return saved;
+}
+
+fn open_reader(path: const u8[:]) { return opening(snapshot_path(path)); }
+
+extern fn submit_create(driver: u64, bytes: const u8[:], size: i64) = "gs_io_create_begin";
+async fn creating(path: Path) -> i64 {
+    submit_create(backend(), path.bytes, path.size);
+    await task::io_wait();
+    return open_error();
+}
+fn create_new(path: const u8[:]) { return creating(snapshot_path(path)); }
+
+enum Progress { Known { count: i64 }, Unknown }
+enum WriteResult { Written { count: i64 }, WriteError { code: i64, progress: Progress } }
+struct Payload { size: i64, bytes: u8[4096] = [0; 4096] }
+extern fn submit_write(driver: u64, token: u64, offset: i64, bytes: const u8[:], size: i64) = "gs_io_write_begin";
+extern fn finish_write(unknown: u8&) -> i64 = "gs_io_write_take";
+extern fn write_delivered() = "gs_io_write_delivered";
+
+async fn writing(token: u64, offset: i64, payload: Payload) -> WriteResult {
+    submit_write(backend(), token, offset, payload.bytes, payload.size);
+    await task::io_wait();
+    var unknown: u8 = 0;
+    let n = finish_write(unknown);
+    if n > 0 { return WriteResult.Written { count: n }; }
+    if unknown != 0 { return WriteResult.WriteError { code: n, progress: Progress.Unknown }; }
+    return WriteResult.WriteError { code: n, progress: Progress.Known { count: 0 } };
+}
+fn write_at(writer: const own file::Writer&, offset: i64, bytes: const u8[:]) {
+    var payload = Payload { size: bytes.len };
+    if bytes.len <= 4096 { for i in bytes.len { payload.bytes[i] = bytes[i]; } }
+    return writing(writer.token, offset, payload);
 }

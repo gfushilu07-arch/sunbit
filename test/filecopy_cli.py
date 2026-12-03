@@ -1,0 +1,147 @@
+"""Verify exclusive file copying and drive the generated application through short writes."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+REPO = Path(__file__).resolve().parents[1]
+FIXTURES = REPO / "test/runtime/fixtures"
+SOURCE = REPO / "examples/filecopy/main.goose"
+
+
+def run(argv, root, env=None):
+    return subprocess.run(argv, cwd=root, env=env, capture_output=True, timeout=90)
+
+
+def expect(r, code=0, stdout=b"", contains=b""):
+    if (r.returncode != code or r.stdout != stdout or contains not in r.stderr
+            or (code == 0 and r.stderr)):
+        raise RuntimeError(f"{r.args}: exit {r.returncode}, stdout={r.stdout!r}, stderr={r.stderr!r}")
+
+
+def real_files(command, root):
+    src, dest = root / "源 file", root / "目标 file"
+    usage = b"usage: filecopy SOURCE NEW_TARGET\n"
+    expect(run([*command, "--help"], root), stdout=usage)
+    expect(run(command, root), 2, contains=usage)
+    for size in (0, 1, 4096, 4097, 33029):
+        data = (bytes(range(256)) * ((size + 255) // 256))[:size]
+        src.write_bytes(data)
+        expect(run([*command, src.name, dest.name], root))
+        if dest.read_bytes() != data:
+            raise RuntimeError(f"copy mismatch at length {size}")
+        dest.unlink()
+    if len(command) == 1:
+        rival = root / "other source"
+        rival.write_bytes(b"another complete file")
+        writers = [subprocess.Popen([*command, path.name, dest.name], cwd=root, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE) for path in (src, rival)]
+        outputs = [p.communicate(timeout=90) for p in writers]
+        if sorted(p.returncode for p in writers) != [0, 1]:
+            raise RuntimeError(f"competing creates: {outputs!r}")
+        winner = next(i for i, p in enumerate(writers) if p.returncode == 0)
+        if dest.read_bytes() != (src, rival)[winner].read_bytes() or b"cannot create" not in outputs[1-winner][1]:
+            raise RuntimeError("overlapping creates did not preserve the winning file")
+        dest.unlink()
+    def refused(existing):
+        r = run([*command, src.name, existing.name], root)
+        expect(r, 1, contains=b"cannot create")
+        if b"confirmed 0 bytes" not in r.stderr or src.read_bytes() != data:
+            raise RuntimeError(f"exclusive create changed source or progress: {r.stderr!r}")
+    dest.write_bytes(b"keep original")
+    refused(dest)
+    if dest.read_bytes() != b"keep original":
+        raise RuntimeError("existing destination replaced")
+    dest.unlink()
+    refused(src)
+    os.link(src, dest)
+    refused(dest)
+    dest.unlink()
+    try:
+        dest.symlink_to(src)
+    except OSError:
+        if os.name != "nt":
+            raise
+    else:
+        refused(dest)
+        dest.unlink()
+    expect(run([*command, "missing", dest.name], root), 1, contains=b"cannot open")
+    if dest.exists():
+        raise RuntimeError("a missing source created a destination")
+
+
+def check_filecopy(exe, base, cc, *, jit=True, extra=()):
+    import toolchain as tc
+    exe = Path(exe).resolve()
+    with tempfile.TemporaryDirectory(prefix="filecopy-", dir=base) as tmp:
+        root = Path(tmp)
+        app = root / ("filecopy" + tc.EXE_SUFFIX)
+        libs = tc.async_driver_link(exe, cc)
+        generated = root / "program.c"
+        wrapper = root / "probe.c"
+        wrapper.write_text(f'#include "{(FIXTURES / "file_handles.h").as_posix()}"\n#include "program.c"\n')
+        trace = root / "handles.trace"
+
+        def instrument(entry):
+            expect(run([exe, level, "--standalone", "-o", generated, entry], root))
+            ok, log = cc.compile([wrapper, FIXTURES.parent / "mock_file_driver.c"], app,
+                                 opt=opt, libs=libs, extra=extra)
+            if not ok:
+                raise RuntimeError(log)
+
+        def injected(mode, args, events, code=0, stdout=b"", contains=b""):
+            trace.unlink(missing_ok=True)
+            env = dict(os.environ, SUNBIT_FILE_WRITE_TEST=mode)
+            r = run([app, *args], root, env)
+            expect(r, code, stdout, contains)
+            if trace.read_text().splitlines() != events.split():
+                raise RuntimeError(f"{mode}: wrong handle lifetime: {trace.read_text()}")
+            return r
+
+        for opt in (0, 2):
+            level = f"-O{opt}"
+            r = run([exe, "build", level, "--offline", "-o", app, SOURCE], root)
+            if r.returncode:
+                raise RuntimeError(r.stderr.decode(errors="replace"))
+            real_files([app], root)
+            if jit:
+                real_files([exe, "run", level, "--offline", SOURCE, "--"], root)
+            instrument(SOURCE)
+            data = bytes(range(256)) * 37
+            (root / "input").write_bytes(data)
+            out = root / "output"
+            for mode in ("short", "reject", "zero", "unknown"):
+                r = injected(mode, ["input", "output"], "+r +w -w -r", 0 if mode == "short" else 1,
+                             contains=b"" if mode == "short" else b"confirmed 733 bytes")
+                if (out.read_bytes() != (data if mode == "short" else data[:733])
+                        or (b"next 3363 bytes have unknown progress" in r.stderr) != (mode == "unknown")):
+                    raise RuntimeError(f"{mode}: incorrect destination or uncertain range: {r.stderr!r}")
+                out.unlink()
+            injected("short", ["input", "input"], "+r -r", 1, contains=b"cannot create")
+            instrument(FIXTURES / "file_write_bounds.goose")
+            injected("bounds", [], "+w -w", stdout=b"true Known { 0 }\n" * 4 + b"Completed { 0 }\n")
+            (root / "bounds").unlink()
+            instrument(FIXTURES / "file_write_progress.goose")
+            for mode, line in (("cancel-short", "written 2"), ("cancel-unknown", "failure -55 Progress.Unknown"),
+                               ("cancel-zero", "failure -55 Known { 0 }")):
+                output = f"{line}\nCancelled {{ 1 }}\n{line}\nCompleted {{ 7 }}\n".encode()
+                injected(mode, [], "+w -w +w -w", stdout=output)
+                for name in ("early", "cancel"):
+                    path = root / name
+                    expected = b"ab" if mode == "cancel-short" else b""
+                    if path.read_bytes() != expected:
+                        raise RuntimeError(f"{mode}: wrong bytes on disk")
+                    path.unlink()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--exe", required=True)
+    parser.add_argument("--no-jit", action="store_true")
+    args = parser.parse_args()
+    sys.path.insert(0, str(REPO / "scripts"))
+    import toolchain
+    check_filecopy(args.exe, None, toolchain.test_cc(os.environ.get("GOOSE_CC")), jit=not args.no_jit)
+    print("filecopy: exclusive creation, binary copies, short writes, cancellation progress and closes verified")

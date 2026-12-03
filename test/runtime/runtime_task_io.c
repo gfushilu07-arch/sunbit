@@ -114,7 +114,7 @@ static int local_address(void *socket, gs_net_address *address) {
 }
 static void close_socket(void *socket) { check(socket == &current, "close live socket"); }
 static const gs_net_driver network = { NULL, local_address, close_socket };
-static const gs_io_driver driver = { open_host, close_host, poll_host, submit, cancel, submit_open, &network };
+static const gs_io_driver driver = { open_host, close_host, poll_host, submit, cancel, submit_open, &network, submit_open, NULL };
 static void start(void) { gs_io_read_begin((uint64_t)(uintptr_t)&driver, (uint64_t)(uintptr_t)file, 0, 1); }
 
 static void child(uint64_t job, int64_t mode, int64_t sp, const gs_loc *at) {
@@ -172,28 +172,30 @@ int main(void) {
     check(!gs_tasks.head && gs_tasks.io_pending == 1, "retired root");
     gs_task_leave();
     check(cancels == 2 && closes == 2 && completes == 5, "shutdown acknowledgement");
-    for (int mode = 0; mode < 3; ++mode) {
+    for (int mode = 0; mode < 6; ++mode) {
         check(gs_task_enter(0), "open root");
         root = gs_task_next();
         unsigned char name[] = "abc";
         sl_u8 view = { name, 3 };
-        gs_io_open_begin((uint64_t)(uintptr_t)&driver, view, 3);
+        /* The second three schedules exercise unclaimed exclusive creates. */
+        if (mode >= 3) gs_io_create_begin((uint64_t)(uintptr_t)&driver, view, 3);
+        else gs_io_open_begin((uint64_t)(uintptr_t)&driver, view, 3);
         name[0] = 'x';
         gs_io_park(root);
-        if (mode == 1) gs_task_cancel_job(gs_task_lookup(root), GS_CANCEL_REQUESTED);
+        if (mode % 3 == 1) gs_task_cancel_job(gs_task_lookup(root), GS_CANCEL_REQUESTED);
         finish();
-        if (mode == 2) gs_task_cancel_job(gs_task_lookup(root), GS_CANCEL_REQUESTED);
+        if (mode % 3 == 2) gs_task_cancel_job(gs_task_lookup(root), GS_CANCEL_REQUESTED);
         check(gs_task_next() == root && !gs_tasks.io_pending, "wake with open result");
-        if (mode == 0) {
+        if (mode % 3 == 0) {
             check(gs_io_open_error() == 0, "open succeeded");
             FILE *owned = (FILE *)(uintptr_t)gs_io_open_take();
             check(owned && !fclose(owned), "caller owns successful open");
         } else {
-            check(gs_task_cancelled() && abandoned == mode, "unclaimed open closed before cleanup");
+            check(gs_task_cancelled() && abandoned == mode - mode / 3, "unclaimed open closed before cleanup");
         }
         gs_task_leave();
     }
-    check(adopted == 3 && abandoned == 2, "every successful open has one owner");
+    check(adopted == 6 && abandoned == 4, "every successful open has one owner");
     check(gs_task_enter(0), "root for address query");
     gs_tasks.io_driver = &driver;
     gs_tasks.io_loop = open_host(gs_io_complete);

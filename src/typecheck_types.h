@@ -208,19 +208,23 @@ inline void TypeCheck::BuildVariant(EnumInst *inst, size_t vi) {
             Error(en->line, "net::OpenResult requires an owned socket or listener and an integer error");
     }
     if (en->openresult) {
-        auto opened = v.name == "Opened";
-        if (en->variants.size() != 2 || (!opened && v.name != "OpenError") ||
+        bool writer = en->name == "CreateResult";
+        auto opened = v.name == (writer ? "Created" : "Opened");
+        if (en->variants.size() != 2 || (!opened && v.name != (writer ? "CreateError" : "OpenError")) ||
             v.fields.size() != 1 || v.fields.front().ispad ||
             v.fields.front().name != (opened ? "value" : "code") ||
-            (opened ? !IsFileReader(inst->vftypes[vi].front())
+            (opened ? !(writer ? IsFileWriter(inst->vftypes[vi].front()) : IsFileReader(inst->vftypes[vi].front()))
                     : !TypeEq(inst->vftypes[vi].front(), ast.inttypes[IS_I64])))
-            Error(en->line, "file::OpenResult must have Opened { value: own Reader } and OpenError { code: i64 }");
+            Error(en->line, writer ? "file::CreateResult must have Created { value: own Writer } and CreateError { code: i64 }"
+                                   : "file::OpenResult must have Opened { value: own Reader } and OpenError { code: i64 }");
     }
     auto lastreal = LastRealField(v.fields);
     for (auto i = 0; i < (int)v.fields.size(); i++) {
         if (v.fields[i].ispad) continue;
         auto ft = inst->vftypes[vi][i];
-        ValidateType(ft, en->line, ((en->openresult || en->channelresult) && IsFileReader(ft)) || (en->netresult && IsNetHandle(ft)) ? VT_LOCAL : VT_FIELD);
+        bool owned = (en->openresult && IsFileHandle(ft)) || (en->channelresult && IsFileReader(ft)) ||
+                     (en->netresult && IsNetHandle(ft));
+        ValidateType(ft, en->line, owned ? VT_LOCAL : VT_FIELD);
         if (auto zs = ZeroSizeKind(ft))
             Error(en->line, cat("field ", v.fields[i].name, " of variant ", en->name, ".", v.name,
                                 " cannot be ", zs, ": ", TypeStr(ft), " (§3.4)"));
@@ -647,7 +651,7 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
     if (IsResource(t) && (pos == VT_FIELD || pos == VT_ELEM || pos == VT_GLOBAL ||
         (pos == VT_POINTEE && !IsOwnedFrame(t) && !ast.IsFileModule(l.fileidx) &&
          !(IsNetHandle(t) && ast.IsNetModule(l.fileidx)) &&
-         !(IsFileReader(t) && ast.IsIOModule(l.fileidx)) &&
+         !(IsFileHandle(t) && ast.IsIOModule(l.fileidx)) &&
          !(IsChannelEnd(t) && ast.IsChannelModule(l.fileidx)) &&
          !(IsGroupHandle(t) && (ast.IsTaskModule(l.fileidx) || ast.IsStreamModule(l.fileidx))))))
         Error(l, "a resource cannot be stored in this location or borrowed by ordinary reference");

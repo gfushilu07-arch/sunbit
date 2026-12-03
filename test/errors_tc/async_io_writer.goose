@@ -1,0 +1,49 @@
+import channel;
+import file;
+import io;
+import task;
+
+// error: io::create_new must be awaited to receive its owned result
+fn detached_create() { task::discard(io::create_new("out")); }
+
+async fn detached_write(writer: own file::Writer) {
+    defer file::close(take writer);
+    // error: io::write_at must be awaited by the writer owner
+    let saved = io::write_at(writer, 0, "x");
+    task::discard(take saved);
+}
+
+async fn unprotected(writer: own file::Writer) {
+    // error: writer writer has no registered close at yield
+    print(await io::write_at(writer, 0, "x"));
+    file::close(take writer);
+}
+
+fn reused(writer: own file::Writer) {
+    file::close(take writer);
+    // error: was already moved
+    file::close(take writer);
+}
+
+// error: the asynchronous I/O driver is private
+fn forged() { match file::finish_create(0) { Created w => { file::close(take w); }, CreateError code => {} } }
+
+fn token(writer: own file::Writer) {
+    // error: the representation of an owned file writer is private
+    print(writer.token);
+    file::close(take writer);
+}
+
+fn send_writer() {
+    // error: a channel message must be a nonempty fixed value
+    let tx, rx = channel::bounded<own file::Writer>(1);
+    channel::close(take tx);
+    channel::close(take rx);
+}
+
+fn consume(writer: own file::Writer) -> i64 { return file::close(take writer); }
+async fn overlap(writer: own file::Writer) {
+    // error: cannot move a writer while the same call borrows it
+    let result = await io::write_at(writer, consume(take writer), "x");
+    print(result);
+}

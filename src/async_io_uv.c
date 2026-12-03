@@ -17,6 +17,7 @@ typedef struct {
     gs_uv_pending pending;
     uv_fs_t fs;
     uv_buf_t buffer;
+    uint8_t *unknown_progress;
     uint64_t domain, job, serial;
 } gs_uv_fs;
 
@@ -62,6 +63,7 @@ static void gs_uv_fs_done(uv_fs_t *fs) {
     gs_uv_fs *r = (gs_uv_fs *)fs->data;
     gs_uv_loop *host = (gs_uv_loop *)fs->loop->data;
     int64_t result = fs->result;
+    if (r->unknown_progress) *r->unknown_progress = result < 0 && result != UV_ECANCELED;
     uv_fs_req_cleanup(fs);
     host->complete(r->domain, r->job, r->serial, result);
     free(r);
@@ -99,13 +101,36 @@ static int gs_uv_read_at(void *loop, uint64_t domain, uint64_t job, uint64_t ser
     return gs_uv_submitted(r, rc, request);
 }
 
-static int gs_uv_open_reader(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
-                             const char *path, void **request) {
+static int gs_uv_write_at(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
+                          int fd, int64_t offset, unsigned char *bytes, unsigned size,
+                          uint8_t *unknown, void **request) {
     gs_uv_loop *host = (gs_uv_loop *)loop;
     gs_uv_fs *r = gs_uv_request(domain, job, serial);
     if (!r) return UV_ENOMEM;
-    int rc = uv_fs_open(&host->loop, &r->fs, path, UV_FS_O_RDONLY, 0, gs_uv_fs_done);
+    r->buffer = uv_buf_init((char *)bytes, size);
+    r->unknown_progress = unknown;
+    int rc = uv_fs_write(&host->loop, &r->fs, fd, &r->buffer, 1, offset, gs_uv_fs_done);
     return gs_uv_submitted(r, rc, request);
+}
+
+static int gs_uv_open_file(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
+                           const char *path, int flags, int mode, void **request) {
+    gs_uv_loop *host = (gs_uv_loop *)loop;
+    gs_uv_fs *r = gs_uv_request(domain, job, serial);
+    if (!r) return UV_ENOMEM;
+    int rc = uv_fs_open(&host->loop, &r->fs, path, flags, mode, gs_uv_fs_done);
+    return gs_uv_submitted(r, rc, request);
+}
+
+static int gs_uv_open_reader(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
+                             const char *path, void **request) {
+    return gs_uv_open_file(loop, domain, job, serial, path, UV_FS_O_RDONLY, 0, request);
+}
+
+static int gs_uv_create_new(void *loop, uint64_t domain, uint64_t job, uint64_t serial,
+                            const char *path, void **request) {
+    return gs_uv_open_file(loop, domain, job, serial, path,
+                           UV_FS_O_WRONLY | UV_FS_O_CREAT | UV_FS_O_EXCL, 0666, request);
 }
 
 static void gs_uv_cancel_fs(void *request) {
@@ -119,6 +144,6 @@ static void gs_uv_cancel(void *request) { ((gs_uv_pending *)request)->cancel(req
 #include "async_tcp_uv.h"
 
 uint64_t gs_uv_backend_token(void) {
-    static const gs_io_driver driver = { gs_uv_open, gs_uv_close, gs_uv_poll, gs_uv_read_at, gs_uv_cancel, gs_uv_open_reader, &gs_uv_network };
+    static const gs_io_driver driver = { gs_uv_open, gs_uv_close, gs_uv_poll, gs_uv_read_at, gs_uv_cancel, gs_uv_open_reader, &gs_uv_network, gs_uv_create_new, gs_uv_write_at };
     return (uint64_t)(uintptr_t)&driver;
 }

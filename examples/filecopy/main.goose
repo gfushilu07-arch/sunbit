@@ -1,0 +1,65 @@
+// Copy into a newly created file. A failed copy leaves its confirmed prefix.
+import file;
+import io;
+import os;
+import task;
+
+const usage = "usage: filecopy SOURCE NEW_TARGET\n";
+var source: u8[>..] = [];
+var target: u8[>..] = [];
+var confirmed: i64 = 0;
+var unconfirmed: i64 = 0;
+
+async fn copy() -> i64 {
+    match await io::open_reader(source) {
+        OpenError code => { write_stderr(str("filecopy: cannot open ", source, "\n")); return code; },
+        Opened reader => {
+            defer file::close(take reader);
+            match await io::create_new(target) {
+                CreateError code => { write_stderr(str("filecopy: cannot create ", target, "\n")); return code; },
+                Created writer => {
+                    defer file::close(take writer);
+                    loop {
+                        match await io::read_at(reader, confirmed) {
+                            Eof => { return 0; },
+                            ReadError error => { return error.code; },
+                            Data part => {
+                                var done: i64 = 0;
+                                while done < part.len {
+                                    match await io::write_at(writer, confirmed, part.bytes[done..part.len]) {
+                                        Written result => { done += result.count; confirmed += result.count; },
+                                        WriteError error => {
+                                            match error.progress {
+                                                Known progress => { confirmed += progress.count; },
+                                                Unknown => { unconfirmed = part.len - done; },
+                                            }
+                                            return error.code;
+                                        },
+                                    }
+                                }
+                            },
+                        }
+                    }
+                },
+            }
+        },
+    }
+}
+fn main() {
+    let argv = args();
+    if argv.len == 2 && argv[1] == "--help" { write_stdout(usage); return; }
+    if argv.len != 3 { write_stderr(usage); exit(2); }
+    source.append(argv[1]);
+    target.append(argv[2]);
+    var status: i64 = 0;
+    match task::run(copy()) {
+        Completed result => { status = result.value; },
+        Failed error => { status = error.code; },
+        Cancelled => { write_stderr("filecopy: cancelled\n"); status = 1; },
+    }
+    if status != 0 {
+        write_stderr(str("filecopy: error ", status, ", confirmed ", confirmed, " bytes\n"));
+        if unconfirmed > 0 { write_stderr(str("filecopy: next ", unconfirmed, " bytes have unknown progress\n")); }
+        exit(1);
+    }
+}
