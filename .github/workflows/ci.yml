@@ -112,6 +112,7 @@ jobs:
           python test/release_retries.py --exe "$compiler"
           python test/logq_cli.py --exe "$compiler" ${{ runner.os == 'Linux' && '--measure' || '' }}
           python test/packidx_cli.py --exe "$compiler"
+          python test/pack_consumers.py --exe "$compiler"
 
       - name: Test
         run: python test/run_tests.py --exe build/${{ runner.os == 'Windows' && 'Debug/goose.exe' || 'goose' }} --profile baseline --cc native --require-clang

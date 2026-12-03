@@ -1,0 +1,4 @@
+format = 1;
+name = "packstat";
+entry = "main.goose";
+paths = [["packindex", "../packidx/packindex"]];
