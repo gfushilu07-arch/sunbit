@@ -2586,7 +2586,7 @@ def main():
                        "checkfree is not verified under --no-bce" in err, out + err))
         # The help: `goose --help` on the commands, `goose <command> --help`
         # and `goose help <topic>` on each, which between them name every
-        # option the driver reads, but for the hidden shader ones.
+        # shared option the driver reads, except the hidden shader ones.
         code, overview, err = tc.run_capture([exe, "--help"])
         checks.append(("--help", code == 0 and "build" in overview and
                        "--multi-test" not in overview, overview + err))
@@ -2601,10 +2601,23 @@ def main():
             code, out, err = tc.run_capture([exe, "help", topic])
             checks.append((f"help {topic}", code == 0 and out.startswith("usage:"), out + err))
             pages += out
+        # The same executable exposes the project commands under its bit name.
+        # Each applicable command documents both switches. The file-only entry
+        # point keeps its own help and still covers all the shared options.
+        project_options = {"--project", "--locked"}
+        bit = exe.with_name("bit" + tc.EXE_SUFFIX)
+        for cmd in ["run", "build", "check", "fetch"]:
+            code, out, err = tc.run_capture([bit, cmd, "--help"])
+            checks.append((f"bit {cmd} project help", code == 0 and
+                           all(flag in out for flag in project_options), out + err))
+        code, out, err = tc.run_capture([bit, "lock", "--help"])
+        checks.append(("bit lock help", code == 0 and out.startswith("usage: bit lock") and
+                       "--update PACKAGE" in out and "--project FILE" in out, out + err))
+        checks.append(("goose file-mode help", all(flag not in pages for flag in project_options), ""))
         hidden = {"--compile-shader", "--shader-source"}
         options = set(re.findall(r'arg == "(-[^"]+)"',
                                  (HERE.parent / "src" / "main.cpp").read_text(encoding="utf-8")))
-        missing = sorted(o for o in options - hidden if not re.search(re.escape(o) + r"\b", pages))
+        missing = sorted(o for o in options - hidden - project_options if not re.search(re.escape(o) + r"\b", pages))
         checks.append(("help on every option", len(options) > 20 and not missing,
                        f"in no help: {missing}"))
         code, out, err = tc.run_capture([exe, "help", "build"])
