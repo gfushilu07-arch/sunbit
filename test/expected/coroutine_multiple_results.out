@@ -1,0 +1,7 @@
+pair 20
+Yield { 20 }
+pair 22
+Yield { 24 }
+Done { 22 }
+pair 20
+Completed { 42 }

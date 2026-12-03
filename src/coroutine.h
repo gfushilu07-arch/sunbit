@@ -550,12 +550,35 @@ struct CoroutineLowering {
             if (oncontinue < 0) tc.Error(n, "expected a coroutine loop for this continue");
             return Leave(l, loopbase, oncontinue);
         }
+        auto vd = Is<VarDecl>(n);
+        if (vd && vd->byref) tc.Error(n, "a borrowed coroutine binding cannot cross a suspension");
+        if (vd && vd->defs.size() > 1 && vd->inits.size() != 1) {
+            // Separate initializers bind from left to right. A later one
+            // may use an earlier binding or suspend before producing its value.
+            for (size_t i = vd->inits.size(); i-- > 0;) {
+                auto store = Write(l, FieldAt(l, fields.at(vd->defs[i])), vd->inits[i]);
+                next = Lower(store, next, onbreak, oncontinue);
+            }
+            return next;
+        }
         int k = State(l);
         auto b = states[k];
         Node *target = nullptr, *rhs = nullptr;
-        if (auto vd = Is<VarDecl>(n)) {
-            if (vd->defs.size() != 1 || vd->inits.size() > 1 || vd->byref)
-                tc.Error(n, "this coroutine binding requires a single value");
+        if (vd && vd->defs.size() > 1) {
+            // Receive all results of one call before moving them to their
+            // frame slots. The ordinary declaration preserves its return ABI.
+            auto values = Is<VarDecl>(Copy(vd));
+            auto receive = ast.New<Block>(l);
+            receive->stmts.push_back(values);
+            for (size_t i = 0; i < vd->defs.size(); ++i) {
+                auto field = fields.at(vd->defs[i]);
+                values->names[i] = ast.Intern(cat("#result", i));
+                Node *value = Id(l, values->names[i]);
+                if (IsResource(vd->defs[i]->type)) value = ast.New<Take>(l, value);
+                receive->stmts.push_back(Write(l, FieldAt(l, field), value));
+            }
+            b->stmts.push_back(receive);
+        } else if (vd) {
             target = FieldAt(l, fields.at(vd->defs[0]));
             if (!vd->inits.empty()) rhs = vd->inits.front();
         } else if (auto a = Is<Assign>(n); a && a->op == T_ASSIGN) {
