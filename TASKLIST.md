@@ -1,6 +1,6 @@
 # Sunbit 开发任务清单
 
-更新于 2026-12-03。当前优先交付工程清单与依赖锁，让开发者在另一台机器上也能构建相同版本的依赖。路径工程、编辑器与依赖锁已接通，下一项是从四个平台的候选归档离线重建示例。[开发路线图](docs/design/sunbit-direction.md) · [工程与包设计](docs/design/sunbit-project-packages.md)
+更新于 2026-12-03。当前优先交付工程清单与依赖锁，让开发者在另一台机器上也能构建相同版本的依赖。工程模式预览已通过四平台离线重建，下一项是用前后两版工具链对照验证应用兼容性。[开发路线图](docs/design/sunbit-direction.md) · [工程与包设计](docs/design/sunbit-project-packages.md)
 
 ## 1. P1 · 用清单检查路径工程
 
@@ -24,7 +24,9 @@
 
 - [x] 让构建和 LSP 读取一致的只读锁快照。验证锁定的递归子模块，检测残缺或被修改的缓存。
 - [x] 实现并发获取和锁文件的原子替换。覆盖对象缺失、锁过期、并发更新和写入中断，确认诊断能定位原因，失败后旧锁仍可读。
-- [ ] 为两个示例补齐工程用法，在 Windows x64、Linux x64、macOS arm64 和 macOS x64 的解包目录执行 `bit build --locked --offline`，与文件模式比对结果。P1、P2 共同验收后发布工程模式预览。
+- [x] 为两个示例补齐工程用法，在 Windows x64、Linux x64、macOS arm64 和 macOS x64 的解包目录执行 `bit build --locked --offline`，与文件模式比对结果。P1、P2 共同验收后发布工程模式预览。
+
+候选版 `snapshot-ea3d704` 已在四个平台分别从解包目录重建两个应用，并比对文件模式的输出和退出码。四份工具链归档和四份独立 `logq` 的 SHA-256 均已在下载后复核。[候选归档与校验清单](https://github.com/gfushilu07-arch/sunbit/actions/runs/47102950447)
 
 ## 5. M4 · 兼容与升级
 
