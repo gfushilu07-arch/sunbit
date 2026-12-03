@@ -53,6 +53,7 @@
 #include "builtin.h"
 #include "build.h"
 #include "packages.h"
+#include "project.h"
 #include "native.h"
 #include "format.h"
 #include "lsp_rpc.h"
@@ -192,6 +193,7 @@ struct DeclaredPackage {
     PackageSource source;
     int pkg = 0;             // Its index in Ast::packages.
     int line = 0;            // Where the root declared it.
+    bool manifest = false;   // The declaration is still only in bit.project.
 };
 
 // An error at an import in the file named `file`: over the whole `import ...;`.
@@ -227,7 +229,7 @@ static Diagnostic ImportDiagnostic(const string &file, const Import &imp, const 
 // would have loaded: the names it would have declared are unknown where
 // they are used.
 void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlibdirs,
-                  const string &exedir, const SourceProvider &sources = {}) {
+                  const string &exedir, const SourceProvider &sources, const ProjectManifest *project) {
     auto available = [&](const string &path) {
         return (sources && sources(path)) || FileExists(path);
     };
@@ -243,6 +245,9 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
         return (int)ast.packages.size() - 1;
     };
     map<string, DeclaredPackage> declared;
+    if (project)
+        for (auto &[name, p] : project->packages)
+            declared.emplace(name, DeclaredPackage { p.source, -1, p.line, true });
     // A package is its directory: every .goose file under its root is its
     // own, and its native part is built in a directory named by that root.
     // Two packages cannot share one; the program can share its root with one.
@@ -253,6 +258,17 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                                          " have the same root, ", root,
                                          ": each package needs a directory of its own") };
     };
+    // An unused manifest declaration never touches its source or native sidecar.
+    auto materialize = [&](const string &name, DeclaredPackage &p) {
+        if (p.pkg >= 0) return p.pkg;
+        auto root = PackageRoot(p.source, name);
+        checkroot(name, root);
+        Package package { name, root, false };
+        if (!p.source.ispath) package.cachekey = GitCacheKey(p.source);
+        LoadSidecar(package, false);
+        ast.packages.push_back(std::move(package));
+        return p.pkg = (int)ast.packages.size() - 1;
+    };
     // Loads a blessed package (§4.5) once, under its package name among the
     // declared ones: from where the compiler's build put it, or a release
     // beside the compiler, when it is compiled in, else from its source as a
@@ -260,7 +276,7 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
     // source tree the standard library is found in).
     auto loadblessed = [&](const BlessedEntry &be) -> int {
         auto it = declared.find(be.package);
-        if (it != declared.end()) return it->second.pkg;
+        if (it != declared.end()) return materialize(it->first, it->second);
         auto builtin = BuiltinLookup(be.package);
         auto builtindir = builtin ? BuiltinSrcDir(*builtin, exedir) : string();
         PackageSource src;
@@ -363,22 +379,20 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                     auto it = declared.find(imp.path);
                     if (fileidx == 0) {
                         // The root declares the package, and imports its entry.
-                        if (it != declared.end())
+                        if (it != declared.end() && !it->second.manifest)
                             ImportError(filename, imp, cat("the package ", imp.path,
                                                                 " is declared twice"));
-                        string root;
-                        try {
-                            root = PackageRoot(src, imp.path);
-                            checkroot(imp.path, root);
-                        } catch (CompileError &e) {
-                            ImportError(filename, imp, e.msg);
+                        if (it == declared.end()) {
+                            it = declared.emplace(imp.path, DeclaredPackage { src, -1, imp.line.line }).first;
+                        } else {
+                            auto &d = it->second;
+                            if (!SameSource(d.source, src) || d.source.ref != src.ref)
+                                ImportError(filename, imp, cat(imp.path, " from ", src.text,
+                                    " conflicts with ", project->path, ":", d.line,
+                                    " declaring ", d.source.text));
+                            d.manifest = false;
+                            d.line = imp.line.line;
                         }
-                        ast.packages.push_back(Package { imp.path, root, false });
-                        if (!src.ispath) ast.packages.back().cachekey = GitCacheKey(src);
-                        LoadSidecar(ast.packages.back(), false);
-                        auto dp = DeclaredPackage { src, (int)ast.packages.size() - 1,
-                                                    imp.line.line };
-                        it = declared.emplace(imp.path, dp).first;
                     } else {
                         // A requirement: satisfied by the root's declaration, or
                         // by the blessed table where the root declared nothing.
@@ -399,7 +413,8 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                     } else if (fileidx != 0 && !SameSource(it->second.source, src)) {
                         ImportError(filename, imp,
                                     cat(ast.packages[pkg].name, " needs the package ", imp.path,
-                                        " from ", src.text, ", which ", rootpath, ":",
+                                        " from ", src.text, ", which ",
+                                        it->second.manifest ? project->path : rootpath, ":",
                                         it->second.line, " declared from a different source, ",
                                         it->second.source.text));
                     } else if (fileidx != 0 && it->second.source.ref != src.ref) {
@@ -408,13 +423,7 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                                      " at ", src.ref, ", which ", rootpath, ":", it->second.line,
                                      " declares at ", it->second.source.ref));
                     }
-                    imppkg = it->second.pkg;
-                    // What a package requires links after it (§5.5).
-                    if (fileidx != 0 && pkg != imppkg) {
-                        auto &req = ast.packages[pkg].required;
-                        if (std::find(req.begin(), req.end(), imppkg) == req.end())
-                            req.push_back(imppkg);
-                    }
+                    imppkg = materialize(it->first, it->second);
                     imppath = cat(ast.packages[imppkg].root, imp.path, ".goose");
                 } else if (imp.relative) {
                     imppath = cat(DirOf(path), imp.path, ".goose");
@@ -430,7 +439,7 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                     auto it = declared.find(first);
                     // A package's own name, from inside it, is its own file.
                     if (it != declared.end() && it->second.pkg == pkg) it = declared.end();
-                    if (it == declared.end() && failedpkgs.count(first)) continue;
+                    if (failedpkgs.count(first)) continue;
                     auto blessed = it == declared.end() && !available(local) ? BlessedLookup(first)
                                                                                : nullptr;
                     if (blessed) pkgname = blessed->package;
@@ -439,7 +448,7 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                             ImportError(filename, imp,
                                         cat(imp.path, " is both a file of this package (", local,
                                             ") and the declared package ", first, "'s module"));
-                        imppkg = it->second.pkg;
+                        imppkg = materialize(it->first, it->second);
                         imppath = cat(ast.packages[imppkg].root, rest, ".goose");
                     } else if (blessed) {
                         try {
@@ -485,6 +494,14 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                         }
                     }
                 }
+                // What a package requires links after it (§5.5). In a project
+                // a plain import can also refer to a manifest-declared package.
+                if (pkg != imppkg && fileidx != 0 &&
+                    (!imp.source.empty() || (project && !ast.packages[imppkg].stdlib))) {
+                    auto &req = ast.packages[pkg].required;
+                    if (std::find(req.begin(), req.end(), imppkg) == req.end())
+                        req.push_back(imppkg);
+                }
                 importsof[fileidx].push_back(imppath);
                 ast.imports.push_back({ imp.line, imp.end, imppath });
                 if (loaded.insert(imppath).second) {
@@ -494,7 +511,9 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
             } catch (CompileError &e) {
                 if (e.diags.empty()) ast.Report(ImportDiagnostic(filename, imp, e.msg));
                 for (auto &d : e.diags) ast.Report(d);
-                if (!pkgname.empty() && !declared.count(pkgname)) failedpkgs.insert(pkgname);
+                auto it = declared.find(pkgname);
+                if (!pkgname.empty() && (it == declared.end() || it->second.pkg < 0))
+                    failedpkgs.insert(pkgname);
             }
         }
     }
@@ -870,7 +889,8 @@ Parses and typechecks the program and what it imports, and writes and runs
 nothing.
 
 Options:
-)", COMPILEOPTIONS);
+)", sunbit_driver ? "  --project FILE        Check the entry and path packages in a Sunbit manifest.\n" : "",
+               COMPILEOPTIONS);
     if (topic == "fetch") return
 R"(usage: @cmd@ fetch [--update] file.goose
 
@@ -1036,13 +1056,16 @@ string HelpText(const string &topic) { return DriverText(HelpTemplate(topic)); }
 // and one past its last byte as endLine and endCol, each left out where
 // unknown), the related lines after the message the same way, and the text
 // the terminal would have shown.
-string DiagnosticsJson(const vector<Diagnostic> &diags, const Ast *ast) {
+string DiagnosticsJson(const vector<Diagnostic> &diags, const Ast *ast, const string &input = "") {
     string s = "[";
     auto where = [&](const DiagLoc &w) {
-        if (!ast || w.fileidx < 0 || w.fileidx >= (int)ast->sources.size()) return;
+        const string *file = &input;
+        if (ast && w.fileidx >= 0 && w.fileidx < (int)ast->sources.size())
+            file = &ast->sources[w.fileidx].first;
+        if (file->empty()) return;
         s += ", \"file\": ";
-        JsonQuote(s, ast->sources[w.fileidx].first);
-        Append(s, ", \"line\": ", w.line);
+        JsonQuote(s, *file);
+        if (w.line > 0) Append(s, ", \"line\": ", w.line);
         if (w.col > 0) Append(s, ", \"col\": ", w.col);
         if (w.endline > 0) Append(s, ", \"endLine\": ", w.endline, ", \"endCol\": ", w.endcol);
     };
@@ -1476,7 +1499,7 @@ int Main(int argc, char **argv) {
     }
     if (verb == "lsp") return RunLsp(exe, vector<string>(argv + firstarg, argv + argc));
     if (verb == "format") return RunFormat(vector<string>(argv + firstarg, argv + argc));
-    string outname, headername, stdlibdir, shaderfile, shadersource, dumpfile;
+    string outname, headername, stdlibdir, shaderfile, shadersource, dumpfile, projectpath;
     auto dump = false, dumpdocs = false, tokens = false, parseonly = false, specs = false;
     auto nocgen = false;
     auto roundtrip = false, multitest = false;
@@ -1527,6 +1550,14 @@ int Main(int argc, char **argv) {
             cdefines.push_back(cat("GS_STACK_RESERVE=", size, "ull"));
         }
         else if (arg == "--check") nocgen = true;
+        else if (sunbit_driver && arg == "--project") {
+            if (verb != "check" || !projectpath.empty() || i + 1 == argc || !argv[i + 1][0] ||
+                argv[i + 1][0] == '-') {
+                fprintf(stderr, "bit check accepts one --project FILE\n");
+                return 1;
+            }
+            projectpath = argv[++i];
+        }
         else if (arg == "--diagnostics" && i + 1 < argc) {
             string how = argv[++i];
             if (how == "json") jsondiag = true;
@@ -1684,6 +1715,27 @@ int Main(int argc, char **argv) {
         }
         return 0;
     }
+    ProjectManifest project;
+    if (!projectpath.empty()) {
+        if (!files.empty() || multitest) {
+            fprintf(stderr, "--project cannot be combined with input files or --multi-test\n");
+            return 1;
+        }
+        try {
+            project = ReadProject(projectpath);
+        } catch (CompileError &e) {
+            if (jsondiag) {
+                if (e.diags.empty()) {
+                    Diagnostic d;
+                    d.text = d.message = e.msg;
+                    e.diags.push_back(std::move(d));
+                }
+                fputs(DiagnosticsJson(e.diags, nullptr, projectpath).c_str(), stdout);
+            } else PrintDiagnosticText(e.msg);
+            return 1;
+        }
+        files.push_back(project.entry);
+    }
     if (files.empty()) {
         auto help = HelpText(verb);
         fprintf(stderr, "%s\n%s%s\n", help.substr(0, help.find("\n\n") + 1).c_str(), DriverName(),
@@ -1736,7 +1788,7 @@ int Main(int argc, char **argv) {
         auto &ast = *astp;
         if (jsondiag) ast.sink = [&](const Diagnostic &d) { found.push_back(d); };
         auto stdlibdirs = StdlibDirs(stdlibdir, exe);
-        ParseProgram(ast, filename, stdlibdirs, DirOf(exe));
+        ParseProgram(ast, filename, stdlibdirs, DirOf(exe), {}, projectpath.empty() ? nullptr : &project);
         // The parser reported what it recovered from as it went; nothing
         // further is asked of a program with a syntax error.
         if (!ast.errors.empty()) return 1;

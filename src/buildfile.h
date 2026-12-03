@@ -13,6 +13,7 @@ struct BuildValue {
     int64_t i = 0;
     bool b = false;
     vector<BuildValue> list;
+    int line = 0;
 };
 
 struct BuildFile {
@@ -75,6 +76,7 @@ struct BuildFile {
 
 inline BuildValue ParseBuildValue(Lexer &lex) {
     BuildValue v;
+    v.line = lex.tokline;
     switch (lex.tok) {
         case T_STRLIT:
             v.kind = BuildValue::STR;
@@ -112,17 +114,17 @@ inline BuildValue ParseBuildValue(Lexer &lex) {
 inline BuildFile ParseBuildFile(const string &path, const string &source) {
     BuildFile bf;
     bf.path = path;
-    Lexer lex(path, source.c_str());
+    Lexer lex(path, source.c_str(), 0, source.data() + source.size());
     while (lex.tok != T_EOF) {
         if (lex.tok != T_IDENT) lex.Error("expected a key (an identifier) at the start of an entry");
         string key(lex.attr);
+        if (bf.entries.count(key)) lex.Error(cat("the key ", key, " is given twice"));
         lex.Next();
         if (lex.tok != T_ASSIGN) lex.Error(cat("expected = after the key ", key));
         lex.Next();
         auto value = ParseBuildValue(lex);
         if (lex.tok != T_SEMI) lex.Error(cat("expected ; after the value of ", key));
         lex.Next();
-        if (bf.entries.count(key)) lex.Error(cat("the key ", key, " is given twice"));
         bf.entries[key] = std::move(value);
         bf.order.push_back(key);
     }

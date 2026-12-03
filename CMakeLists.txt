@@ -18,6 +18,7 @@ add_executable(goose
     src/progress.cpp
     src/progress.h
     src/buildfile.h
+    src/project.h
     src/toolchain.h
     src/build.h
     src/packages.h

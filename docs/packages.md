@@ -16,6 +16,22 @@ use libraries that are not part of the compiler, and how to make such a
 library. The design behind this, and how the compiler implements it, are
 described in [design/packages.md](design/packages.md).
 
+In a Sunbit source checkout, `bit check --project path/to/bit.project`
+checks the manifest's entry file. For example, place this file beside
+`examples/packidx/main.goose` to check the example from another directory.
+
+```text
+format = 1;
+name = "packidx";
+entry = "main.goose";
+paths = [["packindex", "./packindex"]];
+```
+
+The entry and package directories are relative to the manifest. An
+`import packindex;` uses the declared directory. An entry file that also
+declares the source can be used as long as both paths resolve to the same
+directory. The compiler only opens packages reached by an import.
+
 ## 1. Running and building
 
 `goose foo.goose` (or `goose run foo.goose`) compiles the program into the
