@@ -10,3 +10,5 @@ bit build --locked --offline -o packstat
 ```
 
 正常退出码为 0，用法、输入或输出错误为 2。`wide_offsets` 统计索引选择用 64 位表示的偏移，Git 也可以把较小的偏移放入这张表。对象数据与尾部校验和可另用 `git verify-pack` 核验。[共享读取库](../packidx/packindex/packindex.goose) · [Git 索引格式](https://git-scm.com/docs/gitformat-pack)
+
+本目录自带路径依赖的工程清单。要生成带有独立 Git 历史和缓存、按版本号依赖 `packindex 1.0.0` 的工程，可使用仓库的初始化脚本。[独立工程用法](../../docs/design/sunbit-project-packages.md#两个独立消费工程与共享版本)
