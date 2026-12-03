@@ -654,7 +654,7 @@ inline void MatchExpr::CgAny(CodeGen &cg, const Dst &d) {
                 : (isref ? cat("((uint8_t *)&((", cg.CT(enumtype), " *)", p, ")->u.v_",
                                cg.Sanitize(variant->name), ")")
                          : "");
-            if (IsOpenResult(enumtype)) {
+            if (IsOpenResult(enumtype) || (IsOwnedChannelResult(enumtype) && variant->has_payload)) {
                 cg.FixedLocal(arm.binder->type, bn, cat(sv, ".u.v_", cg.Sanitize(variant->name),
                               ".", cg.Sanitize(variant->fields.front().name)), true);
             } else if (arm.pat.byref) {

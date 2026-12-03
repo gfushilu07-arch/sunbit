@@ -126,7 +126,7 @@ struct CoroutineLowering {
             if (tc.coroutines.at(child).checking)
                 tc.Error(v->line, "recursive task storage requires an indirect task frame");
             tc.FinishCoroutine(child);
-        } else if (!IsOwnedHandle(v->type) && !IsOpenResult(v->type) && !IsGroupHandle(v->type) &&
+        } else if (!IsOwnedHandle(v->type) && !IsOwnedResult(v->type) && !IsGroupHandle(v->type) &&
                    !tc.CoroutineStaticSlice(v->type, v->ref)) CheckStored(v->type, v->line);
         auto name = ast.Intern(cat("#slot", fields.size()));
         fields.emplace(v, name);
@@ -330,7 +330,17 @@ struct CoroutineLowering {
         pending->stmts.push_back(Ret(l, Event(l, 0, ast.New<Dot>(l, Id(l, "#pending"), "value"))));
         auto done = arm("Done", target ? "#completed" : "");
         done->stmts.push_back(StopAtWait(l, poll));
-        if (target) done->stmts.push_back(Write(l, target, ast.New<Dot>(l, Id(l, "#completed"), "value")));
+        if (target) {
+            Node *result = ast.New<Dot>(l, Id(l, "#completed"), "value");
+            if (IsOwnedChannelResult(y->exprtype)) {
+                auto fn = y->exprtype->enu->en->name == "SendResult" ? "channel::finish_reader_send" : "channel::finish_reader_recv";
+                auto complete = ast.New<Call>(l, Id(l, fn));
+                complete->scopeop = true;
+                complete->args.push_back(result);
+                result = complete;
+            }
+            done->stmts.push_back(Write(l, target, result));
+        }
         done->stmts.push_back(drive(child.close, true));
         done->stmts.push_back(Transition(l, next));
         MarkTaskSite(states[poll], l);
@@ -421,7 +431,7 @@ struct CoroutineLowering {
     }
 
     string_view Scratch(TypeExpr *t, Line l) {
-        CheckStored(t, l);
+        if (!IsOwnedChannelResult(t)) CheckStored(t, l);
         auto name = ast.Intern(cat("#scratch", layout->fields.size()));
         AddField(name, t, l);
         return name;
@@ -484,6 +494,7 @@ struct CoroutineLowering {
             auto slot = Scratch(awaiting->exprtype, m->line);
             entry = AwaitChild(awaiting, FieldAt(m->line, slot), k);
             scrutinee = FieldAt(m->line, slot);
+            if (IsOwnedChannelResult(awaiting->exprtype)) scrutinee = ast.New<Take>(m->line, scrutinee);
         } else scrutinee = Copy(m->scrutinee);
         auto dispatch = ast.New<MatchExpr>(m->line, scrutinee);
         for (auto &arm : m->arms) {

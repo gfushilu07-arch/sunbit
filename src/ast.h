@@ -1256,7 +1256,6 @@ NODE_END
 // A { stmt* expr? } sequence; tail is the value-producing trailing expression.
 NODE(Block)
     BCE_WALK
-    bool channelend = false;  // Independently owned standard channel endpoint.
     bool taskgroup = false;  // The first declaration binds the source scope name.
     vector<Node *> stmts;
     Node *tail = nullptr;
@@ -1657,6 +1656,7 @@ struct SVariant {
 
 struct SEnum {
     bool openresult = false;  // Contains the obligation returned by file::open_reader.
+    bool channelresult = false;  // A resource payload makes this specialization move-only.
     string_view name;
     string_view ns;             // As SFunction::ns / qname.
     string_view qname;
@@ -1779,6 +1779,11 @@ inline bool IsOwnedHandle(const TypeExpr *t) { return IsFileReader(t) || IsChann
 inline bool IsOpenResult(const TypeExpr *t) {
     return t && t->kind == TY_ENUM && t->enu->en->openresult;
 }
+inline bool IsOwnedChannelResult(const TypeExpr *t) {
+    return t && t->kind == TY_ENUM && t->enu->en->channelresult && t->enu->args.size() == 1 &&
+           IsFileReader(t->enu->args.front());
+}
+inline bool IsOwnedResult(const TypeExpr *t) { return IsOpenResult(t) || IsOwnedChannelResult(t); }
 inline bool IsOwnedFrame(const TypeExpr *t) {
     return t && IsCoroutineFrame(t) && t->struc->st->driverref;
 }
@@ -1787,7 +1792,7 @@ inline bool IsStream(const TypeExpr *t) { return t && t->kind == TY_STRUCT && t-
 inline bool IsTaskReady(const TypeExpr *t) { return t && t->kind == TY_STRUCT && t->struc->st->taskready; }
 inline bool IsGroupHandle(const TypeExpr *t) { return IsJoin(t) || IsStream(t); }
 inline bool IsGroup(const TypeExpr *t) { return t && t->kind == TY_STRUCT && t->struc->st->taskgroup; }
-inline bool IsResource(const TypeExpr *t) { return IsOwnedHandle(t) || IsOpenResult(t) || IsOwnedFrame(t) || IsGroupHandle(t); }
+inline bool IsResource(const TypeExpr *t) { return IsOwnedHandle(t) || IsOwnedResult(t) || IsOwnedFrame(t) || IsGroupHandle(t); }
 
 // One checked variable: a global, local, parameter, or binding (for/match/
 // function value). Created per specialization, so generic code has concrete

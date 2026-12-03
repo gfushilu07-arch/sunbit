@@ -150,7 +150,7 @@ inline void TypeCheck::CheckResourceUses() {
             return;
         }
         if (auto m = Is<MatchExpr>(n)) {
-            visit(m->scrutinee, IsOpenResult(m->scrutinee->exprtype) ? Consume : Ordinary);
+            visit(m->scrutinee, IsOwnedResult(m->scrutinee->exprtype) ? Consume : Ordinary);
             for (auto &arm : m->arms) visit(arm.body, use);
             return;
         }

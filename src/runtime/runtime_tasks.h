@@ -25,6 +25,7 @@ typedef struct {
     uint64_t endpoint, channel;
     uint32_t prev, next;
     void *payload;
+    void (*drop)(const void *);
     size_t bytes;
     uint8_t sending, linked, result;
 } gs_channel_request;
@@ -71,6 +72,8 @@ typedef struct {
 
 /* The queue implementation follows the executor in the runtime image. */
 static void gs_channel_drop_request(gs_task_slot *s);
+static void gs_channel_dispose_payload(gs_channel_request *r);
+static void gs_channel_discard_ring(gs_task_slot *s);
 static int gs_channel_readable(uint64_t receiver);
 
 static GS_TLS gs_task_loop gs_tasks;
@@ -244,6 +247,7 @@ static void gs_task_release(gs_task_slot *s) {
     gs_task_clear_choices(s);
     gs_task_disarm(s);
     uint32_t index = (uint32_t)s->id;
+    if (s->kind == GS_TASK_CHANNEL) gs_channel_discard_ring(s);
     free(s->box);
     free(s->item);
     if (s->kind == GS_TASK_JOB && s->parent) --gs_tasks.jobs;
@@ -294,10 +298,11 @@ GS_API void gs_task_leave(void) {
         t = next;
     }
     for (uint32_t i = 0; i < gs_tasks.used; ++i) {
+        if (gs_tasks.slots[i].kind == GS_TASK_CHANNEL) gs_channel_discard_ring(&gs_tasks.slots[i]);
+        gs_channel_dispose_payload(&gs_tasks.slots[i].transfer);
         free(gs_tasks.slots[i].box);
         free(gs_tasks.slots[i].item);
         free(gs_tasks.slots[i].selection.choices);
-        free(gs_tasks.slots[i].transfer.payload);
     }
     free(gs_tasks.slots);
     memset(&gs_tasks, 0, sizeof gs_tasks);

@@ -235,7 +235,8 @@ inline bool TypeCheck::ConstQueryValue(ConstQuery *q) {
         ConstNamesIn(raw);
         auto t = Subst(raw);
         // Validation reports an unknown name before it could pass as a generic.
-        if (t->kind != TY_FN) ValidateType(t, q->line, VT_POINTEE);
+        // Comparing an owner type introduces neither a reference nor a copy.
+        if (t->kind != TY_FN) ValidateType(t, q->line, IsResource(t) ? VT_LOCAL : VT_POINTEE);
         if (HasGenerics(t)) Error(q, cat("same requires concrete types, got ", TypeStr(t)));
         ts[i] = t;
     }

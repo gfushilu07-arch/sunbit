@@ -157,7 +157,9 @@ inline vector<string> CodeGen::EmitExternCall(Call *c, FnSpec *sp) {
             auto id = Snapshot(sp->argtypes[1], GenXD(an[1], sp->argtypes[1]));
             auto value = T();
             FixedLocal(sp->argtypes[2], value, GenXD(an[2], sp->argtypes[2]));
-            L("gs_channel_stage_send(", domain, ", ", id, ", &", value, ", sizeof(", value, "));");
+            if (IsFileReader(sp->argtypes[2]))
+                L("gs_channel_stage_reader(", domain, ", ", id, ", ", value, ".", Sanitize("token"), ");");
+            else L("gs_channel_stage_send(", domain, ", ", id, ", &", value, ", sizeof(", value, "));");
             return {};
         }
         if (op == "gs_channel_get_value") {

@@ -213,7 +213,7 @@ inline void TypeCheck::BuildVariant(EnumInst *inst, size_t vi) {
     for (auto i = 0; i < (int)v.fields.size(); i++) {
         if (v.fields[i].ispad) continue;
         auto ft = inst->vftypes[vi][i];
-        ValidateType(ft, en->line, en->openresult && IsFileReader(ft) ? VT_LOCAL : VT_FIELD);
+        ValidateType(ft, en->line, (en->openresult || en->channelresult) && IsFileReader(ft) ? VT_LOCAL : VT_FIELD);
         if (auto zs = ZeroSizeKind(ft))
             Error(en->line, cat("field ", v.fields[i].name, " of variant ", en->name, ".", v.name,
                                 " cannot be ", zs, ": ", TypeStr(ft), " (§3.4)"));
@@ -632,6 +632,8 @@ inline void TypeCheck::RequireComplete(TypeExpr *t, Line l) {
 inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
     if (IsOpenResult(t) && t->enu->varmode)
         Error(l, "the file open result is a fixed ownership value");
+    if (IsOwnedChannelResult(t) && t->enu->varmode)
+        Error(l, "an owning channel result is a fixed ownership value");
     if (IsGroup(t) && pos != VT_LOCAL && !ast.IsTaskModule(l.fileidx))
         Error(l, "a task group must remain in its enclosing async scope");
     if (IsResource(t) && (pos == VT_FIELD || pos == VT_ELEM || pos == VT_GLOBAL ||
@@ -696,6 +698,8 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
                 Error(l, cat("variant type of non-ADT type ", TypeStr(t->var->adt)));
             if (IsOpenResult(t->var->adt) && !ast.IsFileModule(l.fileidx))
                 Error(l, "consume the file open result with match instead of naming its payload type");
+            if (IsOwnedChannelResult(t->var->adt) && !ast.IsChannelModule(l.fileidx))
+                Error(l, "consume the owning channel result with match instead of naming its payload type");
             auto inst = GetEnumInst(t->var->adt);
             if (!inst->validated) {
                 auto vi = (size_t)inst->en->VariantIndex(t->var->variant);

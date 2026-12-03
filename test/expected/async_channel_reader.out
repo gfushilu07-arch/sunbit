@@ -1,0 +1,15 @@
+true
+sent 0
+read AB
+sent 1
+read AB
+Completed { 4 }
+sent 0
+read AB
+refund 2
+Completed { 0 }
+sent 0
+Completed { 0 }
+receiver released
+Completed { Unit.Value }
+true

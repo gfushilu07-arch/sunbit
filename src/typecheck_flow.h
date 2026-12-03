@@ -1568,6 +1568,13 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
             if (arm.pat.kind == P_WILDCARD || arm.pat.binder.empty() || arm.pat.byref)
                 Error(arm.body, "bind each file open result variant by value");
     }
+    if (IsOwnedChannelResult(enumtype)) {
+        if (!Is<Take>(m->scrutinee) && !Is<Yield>(m->scrutinee) && !Is<Call>(m->scrutinee))
+            Error(m->scrutinee, "match take the owning channel result to consume it");
+        for (auto &arm : m->arms)
+            if (arm.pat.kind == P_WILDCARD || arm.pat.byref)
+                Error(arm.body, "match each owning channel result variant by value");
+    }
     // A bound variant retains its concrete ADT identity across modes and
     // cannot become a same-named constant in an integer match.
     for (auto &arm : m->arms) {
@@ -1648,6 +1655,11 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
             // Only a lone variant has a binder (the parser's rule).
             auto found = arm.variants[0];
             VarDef *binder = nullptr;
+            if (IsOwnedChannelResult(enumtype)) {
+                for (auto variant : arm.variants)
+                    if (variant->has_payload && arm.pat.binder.empty())
+                        Error(arm.body, "bind the reader carried by this channel result");
+            }
             if (!arm.pat.binder.empty()) {
                 // An arm a const for generated binds a payload-less variant
                 // too, to an empty value of its variant type: generic code
@@ -1668,7 +1680,7 @@ inline Val TypeCheck::CheckMatch(MatchExpr *m, TypeExpr *expected, bool wantvalu
                 binder->depth = CurDepth() + 1;
                 binder->ownerspec = frames.back().spec;
                 binder->assigned = binder->maybeassigned = true;
-                if (IsOpenResult(enumtype)) {
+                if (IsOpenResult(enumtype) || (IsOwnedChannelResult(enumtype) && found->has_payload)) {
                     // Consuming this variant transfers its single field into the source binder.
                     binder->type = inst->vftypes[en->VariantIndex(found)].front();
                     binder->line = arm.pat.binderline;

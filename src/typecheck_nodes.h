@@ -321,6 +321,8 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
     auto t = tc.Subst(type);
     if (tc.PrivateWaitVariant(t) && !tc.ast.IsTaskModule(line.fileidx))
         tc.Error(this, "task wait tickets are created by the executor");
+    if (IsOwnedChannelResult(t->kind == TY_VARIANT ? t->var->adt : t) && !tc.ast.IsChannelModule(line.fileidx))
+        tc.Error(this, "owning channel results are created by channel::send or channel::recv");
     if ((IsFileReader(t) || IsOpenResult(t) || (t->kind == TY_VARIANT && IsOpenResult(t->var->adt))) &&
         !tc.ast.IsFileModule(line.fileidx)) tc.Error(this, "file resources can only be constructed by file::open_reader");
     if (IsChannelEnd(t) && !tc.ast.IsChannelModule(line.fileidx))
@@ -706,6 +708,11 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
                 tc.Error(this, "recursive await requires an indirect task frame");
             tc.FinishCoroutine(child);
             if (!child->rets.empty()) v.type = child->rets.front();
+            if (tc.ChannelFunction(child->sf, "sending_reader") || tc.ChannelFunction(child->sf, "receiving_reader")) {
+                auto reader = tc.ast.StructOf(tc.ast.LookupStruct("file::Reader", {}), {}, line);
+                auto result = tc.ast.LookupEnum(child->sf->name == "sending_reader" ? "channel::SendResult" : "channel::ReceiveResult", {});
+                v.type = tc.ast.EnumOf(result, {reader}, false, line);
+            }
         } else if (!tc.TypeEq(output, operand.type)) {
             tc.Error(this, "await expects a cold async operation or a task wait");
         }
@@ -722,6 +729,8 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
             if (IsOpenResult(local->type))
                 tc.Error(this, cat("consume file open result ", local->name, " before yield"),
                          {{LocOf(local->line), "open result acquired here"}});
+            if (IsOwnedChannelResult(local->type))
+                tc.Error(this, cat("consume owning channel result ", local->name, " before yield"));
             if (IsOwnedFrame(local->type))
                 tc.Error(this, cat("cannot store an owning coroutine frame ", local->name, " across yield"));
             if (!local->reserved)

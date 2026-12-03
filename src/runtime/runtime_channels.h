@@ -5,6 +5,7 @@ enum gs_channel_result { GS_CHANNEL_BLOCKED, GS_CHANNEL_DELIVERED, GS_CHANNEL_CL
 
 typedef struct {
     size_t capacity, width, head, count;
+    void (*drop)(const void *);
     uint32_t senders, receivers;
     uint32_t head_wait[2], tail_wait[2];  /* receive, send */
     unsigned char data[];
@@ -37,7 +38,8 @@ static uint64_t gs_channel_fail(int64_t code) {
     return 0;
 }
 
-GS_API uint64_t gs_channel_open(int64_t capacity, int64_t bytes, uint64_t *receiver) {
+static uint64_t gs_channel_make(int64_t capacity, int64_t bytes, uint64_t *receiver,
+                                void (*drop)(const void *)) {
     size_t width = (size_t)bytes;
     *receiver = 0;
     if (!gs_tasks.current || gs_task_lookup(gs_tasks.current)->dropping) return gs_channel_fail(GS_TASK_CLOSED);
@@ -48,6 +50,7 @@ GS_API uint64_t gs_channel_open(int64_t capacity, int64_t bytes, uint64_t *recei
     memset(q, 0, sizeof *q);
     q->capacity = (size_t)capacity;
     q->width = width;
+    q->drop = drop;
     gs_task_slot *s = gs_task_allocate(GS_TASK_CHANNEL);
     if (!s) { free(q); return gs_channel_fail(GS_TASK_CAPACITY); }
     s->box = q;
@@ -59,6 +62,31 @@ GS_API uint64_t gs_channel_open(int64_t capacity, int64_t bytes, uint64_t *recei
         return gs_channel_fail(GS_TASK_CAPACITY);
     }
     return sender;
+}
+
+GS_API uint64_t gs_channel_open(int64_t capacity, int64_t bytes, uint64_t *receiver) {
+    return gs_channel_make(capacity, bytes, receiver, NULL);
+}
+
+static void gs_channel_drop_reader(const void *message) {
+    uint64_t token;
+    memcpy(&token, message, sizeof token);
+    gs_file_reader_close(token);
+}
+
+GS_API uint64_t gs_channel_open_readers(int64_t capacity, uint64_t *receiver) {
+    return gs_channel_make(capacity, sizeof(uint64_t), receiver, gs_channel_drop_reader);
+}
+
+static void gs_channel_discard_ring(gs_task_slot *s) {
+    gs_channel_ring *q = (gs_channel_ring *)s->box;
+    if (q->drop) {
+        while (q->count) {
+            q->drop(q->data + q->head * q->width);
+            if (++q->head == q->capacity) q->head = 0;
+            --q->count;
+        }
+    } else q->count = 0;
 }
 
 GS_API uint64_t gs_channel_clone(uint64_t domain, uint64_t id, uint8_t sending) {
@@ -78,7 +106,7 @@ GS_API void gs_channel_close(uint64_t domain, uint64_t id, uint8_t sending) {
     uint64_t channel = e->parent;
     gs_channel_ring *q = gs_channel_ring_of(e);
     if (sending) --q->senders;
-    else if (!--q->receivers) q->count = 0;
+    else if (!--q->receivers) gs_channel_discard_ring(gs_task_lookup(channel));
     gs_task_release(e);
     /* Complete requests specific to this clone, including one behind a
        blocked request on another clone. */
@@ -137,17 +165,26 @@ static void gs_channel_unlink(gs_task_slot *job) {
     r->prev = r->next = 0;
 }
 
+static void gs_channel_dispose_payload(gs_channel_request *r) {
+    if (r->drop) r->drop(r->payload);
+    free(r->payload);
+    memset(r, 0, sizeof *r);
+}
+
 static void gs_channel_drop_request(gs_task_slot *job) {
     gs_channel_unlink(job);
-    free(job->transfer.payload);
-    memset(&job->transfer, 0, sizeof job->transfer);
+    gs_channel_dispose_payload(&job->transfer);
 }
 
 static void gs_channel_complete(gs_task_slot *job, uint8_t result) {
     gs_channel_request *r = &job->transfer;
     gs_channel_unlink(job);
     r->result = result;
-    if (r->sending || result == GS_CHANNEL_CLOSED) {
+    if (result == GS_CHANNEL_DELIVERED) {
+        gs_channel_ring *q = (gs_channel_ring *)gs_task_lookup(r->channel)->box;
+        r->drop = r->sending ? NULL : q->drop;
+    }
+    if ((r->sending || result == GS_CHANNEL_CLOSED) && !r->drop) {
         free(r->payload);
         r->payload = NULL;
     }
@@ -189,27 +226,36 @@ static void gs_channel_progress(uint64_t channel, uint64_t retired) {
     }
 }
 
-static void gs_channel_stage(uint64_t domain, uint64_t id, const void *value, size_t bytes, uint8_t sending) {
+static void gs_channel_stage(uint64_t domain, uint64_t id, const void *value, size_t bytes,
+                             uint8_t sending, void (*drop)(const void *)) {
     gs_task_slot *job = gs_task_lookup(gs_tasks.current);
     if (!job || job->transfer.endpoint) abort();
     gs_task_slot *e = gs_channel_endpoint(domain, id, sending ? GS_TASK_SENDER : GS_TASK_RECEIVER);
-    if (!e) { gs_channel_fail(GS_TASK_CLOSED); return; }
-    if (gs_channel_ring_of(e)->width != bytes) abort();
-    void *storage = malloc(bytes);
-    if (!storage) { gs_channel_fail(GS_TASK_CAPACITY); return; }
+    gs_channel_ring *q = e ? gs_channel_ring_of(e) : NULL;
+    if (q && (q->width != bytes || (sending && q->drop != drop))) abort();
+    void *storage = q ? malloc(bytes) : NULL;
+    if (!storage) {
+        if (drop) drop(value);
+        gs_channel_fail(q ? GS_TASK_CAPACITY : GS_TASK_CLOSED);
+        return;
+    }
     if (sending) memcpy(storage, value, bytes);
     job->transfer.endpoint = id;
     job->transfer.channel = e->parent;
     job->transfer.sending = sending;
     job->transfer.bytes = bytes;
     job->transfer.payload = storage;
+    job->transfer.drop = drop;
 }
 
 GS_API void gs_channel_stage_send(uint64_t domain, uint64_t id, const void *value, size_t bytes) {
-    gs_channel_stage(domain, id, value, bytes, 1);
+    gs_channel_stage(domain, id, value, bytes, 1, NULL);
+}
+GS_API void gs_channel_stage_reader(uint64_t domain, uint64_t id, uint64_t token) {
+    gs_channel_stage(domain, id, &token, sizeof token, 1, gs_channel_drop_reader);
 }
 GS_API void gs_channel_stage_recv(uint64_t domain, uint64_t id, int64_t bytes) {
-    gs_channel_stage(domain, id, NULL, (size_t)bytes, 0);
+    gs_channel_stage(domain, id, NULL, (size_t)bytes, 0, NULL);
 }
 
 GS_API void gs_channel_park(uint64_t current) {
@@ -232,13 +278,16 @@ GS_API uint8_t gs_channel_delivered(void) {
     gs_task_slot *job = gs_task_lookup(gs_tasks.current);
     if (!job || !job->transfer.result) abort();
     uint8_t ok = job->transfer.result == GS_CHANNEL_DELIVERED;
-    if (!ok || job->transfer.sending) gs_channel_drop_request(job);
+    if ((!ok || job->transfer.sending) && !job->transfer.drop) gs_channel_drop_request(job);
     return ok;
 }
 
 GS_API void gs_channel_take(void *value, size_t bytes) {
     gs_task_slot *job = gs_task_lookup(gs_tasks.current);
-    if (!job || job->transfer.sending || job->transfer.result != GS_CHANNEL_DELIVERED || job->transfer.bytes != bytes) abort();
-    memcpy(value, job->transfer.payload, bytes);
+    gs_channel_request *r = job ? &job->transfer : NULL;
+    if (!r || !r->payload || r->bytes != bytes ||
+        (r->sending ? r->result != GS_CHANNEL_CLOSED || !r->drop : r->result != GS_CHANNEL_DELIVERED)) abort();
+    memcpy(value, r->payload, bytes);
+    r->drop = NULL;
     gs_channel_drop_request(job);
 }

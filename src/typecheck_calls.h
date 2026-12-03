@@ -113,7 +113,7 @@ inline Val TypeCheck::CheckNamedCall(Call *c, Ident *id, TypeExpr *expected) {
             // The executor dispatches its own protocol. An application may
             // extend the namespace without replacing an internal overload.
             erase_if(cands, [&](SFunction *sf) {
-                if (ast.IsChannelModule(c->line.fileidx) && sf->ns == "channel" && !ast.IsChannelModule(sf->line.fileidx))
+                if ((ast.IsChannelModule(c->line.fileidx) || c->scopeop) && sf->ns == "channel" && !ast.IsChannelModule(sf->line.fileidx))
                     return true;
                 return sf->ns == "task" && !ast.IsTaskModule(sf->line.fileidx) &&
                        !(sf->corodriver && sf->corodriver->sf->isasync);
@@ -522,7 +522,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
         if (best.sf->name != "discard" && t->struc->st->coroframe->sf->streamitem)
             Error(c, "register an async producer with g.stream before reading it");
     }
-    if (ChannelFunction(best.sf) && !ast.IsChannelModule(c->line.fileidx) &&
+    if (ChannelFunction(best.sf) && !c->scopeop && !ast.IsChannelModule(c->line.fileidx) &&
         best.sf->name != "bounded" && best.sf->name != "clone" && best.sf->name != "close" &&
         best.sf->name != "send" && best.sf->name != "recv" && best.sf->name != "readable")
         Error(c, "the channel driver is private");
@@ -530,8 +530,8 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
         Error(c, "a deferred cleanup cannot open or clone channel endpoints");
     if (ChannelFunction(best.sf, "bounded")) {
         auto t = best.bindings.front().second;
-        if (ClassOf(t) != SC_FIXED || !IsFlat(t) || IsResource(t) || HoldsRelRef(t) || HoldsIndexT(t) || ZeroSizeKind(t))
-            Error(c, "a channel message must be a nonempty fixed value without owners, indices or references");
+        if (!IsFileReader(t) && (ClassOf(t) != SC_FIXED || !IsFlat(t) || IsResource(t) || HoldsRelRef(t) || HoldsIndexT(t) || ZeroSizeKind(t)))
+            Error(c, "a channel message must be a nonempty fixed value without owners, indices or references, or an owned file::Reader");
     }
     if (ast.IsTaskModule(best.sf->line.fileidx) && best.sf->name == "select") {
         auto t = best.paramtypes.front();
@@ -2898,7 +2898,8 @@ inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
         auto pt = spec->argtypes[i];
         ValidateType(pt, sf->line, VT_PARAM);
         string why;
-        if (!box && (!ExternParamOk(pt, why) || !DylibValueOk(sf, pt, why)))
+        bool moving_reader = channelvalue && sf->cname == "gs_channel_put_value" && i == 2 && IsFileReader(pt);
+        if (!box && !moving_reader && (!ExternParamOk(pt, why) || !DylibValueOk(sf, pt, why)))
             Error(sf->line, cat("extern fn ", sf->name, ": parameter ", p.name, " of type ",
                                 TypeStr(pt), " cannot cross to C: ", why));
         auto vd = ast.NewVarDef();
@@ -2916,7 +2917,8 @@ inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
         auto t = box || channelvalue ? SubstOwn(rt, spec->bindings) : Subst(rt);
         ValidateType(t, sf->line, VT_LOCAL);
         string why;
-        if (!box && (!ExternValueOk(t, why) || !DylibValueOk(sf, t, why)))
+        bool moving_reader = channelvalue && sf->cname == "gs_channel_get_value" && IsFileReader(t);
+        if (!box && !moving_reader && (!ExternValueOk(t, why) || !DylibValueOk(sf, t, why)))
             Error(sf->line, cat("extern fn ", sf->name, " cannot return ", TypeStr(t), ": ",
                                 why));
         spec->rets.push_back(t);

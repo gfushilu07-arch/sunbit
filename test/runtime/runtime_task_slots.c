@@ -8,7 +8,11 @@
 #include "../../src/runtime/runtime_impl.h"
 #include "../../src/runtime/runtime_threads.h"
 #include "../../src/runtime/runtime_ext.h"
+static int file_closes;
+static int count_fclose(FILE *f) { ++file_closes; return fclose(f); }
+#define fclose count_fclose
 #include "../../src/runtime/runtime_os.h"
+#undef fclose
 #include "../../src/runtime/runtime_tasks.h"
 #include "../../src/runtime/runtime_channels.h"
 
@@ -237,6 +241,63 @@ static void finish_interrupted(uint64_t id, int64_t mode, int64_t sp, const gs_l
     gs_task_finish(2, 0);
 }
 
+static uint64_t test_reader(void) {
+#ifdef _WIN32
+    FILE *file = fopen("NUL", "rb");
+#else
+    FILE *file = fopen("/dev/null", "rb");
+#endif
+    check(file != NULL, "open a real test reader");
+    return (uint64_t)(uintptr_t)file;
+}
+
+static void check_reader_messages(void) {
+    for (int mode = 0; mode < 5; ++mode) {
+        check(gs_task_enter(0), "reader channel root");
+        uint64_t root = gs_task_next(), domain = gs_task_domain(), rx = 0;
+        uint64_t tx = gs_channel_open_readers(1, &rx);
+        int before = file_closes;
+        gs_channel_stage_reader(domain, tx, test_reader());
+        gs_channel_park(root);
+        check(gs_task_next() == root && gs_channel_delivered(), "queue owns first reader");
+        if (mode == 0 || mode == 1) {
+            gs_channel_stage_recv(domain, rx, sizeof(uint64_t));
+            gs_channel_park(root);
+            if (mode == 0) {
+                check(gs_task_next() == root && gs_channel_delivered(), "received reader ready");
+                uint64_t token;
+                gs_channel_take(&token, sizeof token);
+                check(file_closes == before && gs_file_reader_close(token) == 0, "caller closes delivered reader");
+            } else {
+                gs_task_cancel_job(gs_task_lookup(root), GS_CANCEL_REQUESTED);
+                check(gs_task_next() == root && file_closes == before + 1, "cancel after commit closes unclaimed reader");
+            }
+        } else {
+            gs_channel_stage_reader(domain, tx, test_reader());
+            gs_channel_park(root);
+            check(file_closes == before && !gs_tasks.head, "second reader pending");
+            if (mode == 2) {
+                gs_channel_close(domain, rx, 0);
+                check(gs_task_next() == root && !gs_channel_delivered(), "closed send is refundable");
+                uint64_t token;
+                gs_channel_take(&token, sizeof token);
+                check(file_closes == before + 1 && gs_file_reader_close(token) == 0, "sender gets live uncommitted reader");
+            } else if (mode == 3) {
+                gs_task_cancel_job(gs_task_lookup(root), GS_CANCEL_REQUESTED);
+                check(gs_task_next() == root && file_closes == before + 1, "cancel drops only pending reader");
+            } else {
+                gs_task_leave();
+                check(file_closes == before + 2, "root shutdown releases both queue and pending send");
+                continue;
+            }
+        }
+        gs_channel_close(domain, rx, 0);
+        gs_channel_close(domain, tx, 1);
+        gs_task_leave();
+        check(file_closes == before + (mode < 2 ? 1 : 2), "each real reader closed once");
+    }
+}
+
 static void check_failure_report(void) {
     static const gs_loc origin = { "main.goose", 5 }, a = { "a.goose", 8 }, b = { "b.goose", 13 };
     for (int reverse = 0; reverse < 2; ++reverse) {
@@ -271,6 +332,7 @@ static void check_failure_report(void) {
 }
 
 int main(void) {
+    check_reader_messages();
     check_failure_report();
     channel_requests();
     selection_lifetime();

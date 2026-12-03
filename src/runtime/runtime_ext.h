@@ -332,6 +332,8 @@ GS_API uint64_t gs_file_reader_open(sl_u8 path, gs_i64 *error);
 GS_API int64_t gs_file_reader_read(uint64_t token, int64_t max, gs_rref out);
 GS_API int64_t gs_file_reader_close(uint64_t token);
 GS_API uint64_t gs_channel_open(int64_t capacity, int64_t bytes, uint64_t *receiver);
+GS_API uint64_t gs_channel_open_readers(int64_t capacity, uint64_t *receiver);
+GS_API void gs_channel_stage_reader(uint64_t domain, uint64_t id, uint64_t token);
 GS_API uint64_t gs_channel_clone(uint64_t domain, uint64_t id, uint8_t sending);
 GS_API void gs_channel_close(uint64_t domain, uint64_t id, uint8_t sending);
 GS_API void gs_channel_stage_send(uint64_t domain, uint64_t id, const void *value, size_t bytes);

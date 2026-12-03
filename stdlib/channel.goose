@@ -1,17 +1,21 @@
 import task;
+import file;
 namespace channel;
 
 struct Sender<T> { domain: u64, ticket: u64 }
 struct Receiver<T> { domain: u64, ticket: u64 }
 
 extern fn message_width<T>() -> i64 = "gs_channel_message_width";
+extern fn native_readers(capacity: i64, rx: u64&) -> u64 = "gs_channel_open_readers";
 extern fn native_open(capacity: i64, width: i64, rx: u64&) -> u64 = "gs_channel_open";
 extern fn native_clone(domain: u64, id: u64, sending: bool) -> u64 = "gs_channel_clone";
 extern fn native_close(domain: u64, id: u64, sending: bool) = "gs_channel_close";
 
 fn bounded<T>(capacity: i64) -> own Sender<T>, own Receiver<T> {
     var rx: u64 = 0;
-    let tx = native_open(capacity, message_width<T>(), rx);
+    var tx: u64 = 0;
+    const if same<T, own file::Reader> { tx = native_readers(capacity, rx); }
+    else { tx = native_open(capacity, message_width<T>(), rx); }
     let domain = task::domain();
     return Sender<T> { domain: domain, ticket: tx }, Receiver<T> { domain: domain, ticket: rx };
 }
@@ -48,6 +52,33 @@ async fn receiving<T>(domain: u64, id: u64) -> ReceiveResult<T> {
     return ReceiveResult<T>.Closed;
 }
 
-fn send<T>(tx: const own Sender<T>&, value: T) { return sending(tx.domain, tx.ticket, value); }
-fn recv<T>(rx: const own Receiver<T>&) { return receiving<T>(rx.domain, rx.ticket); }
+async fn sending_reader(domain: u64, id: u64, reader: own file::Reader) -> bool {
+    put_value(domain, id, take reader);
+    await task::channel_wait();
+    return delivered();
+}
+async fn receiving_reader(domain: u64, id: u64) -> bool {
+    stage_recv(domain, id, message_width<own file::Reader>());
+    await task::channel_wait();
+    return delivered();
+}
+fn send<T>(tx: const own Sender<T>&, value: T) {
+    const if same<T, own file::Reader> { return sending_reader(tx.domain, tx.ticket, take value); }
+    else { return sending(tx.domain, tx.ticket, value); }
+}
+fn recv<T>(rx: const own Receiver<T>&) {
+    const if same<T, own file::Reader> { return receiving_reader(rx.domain, rx.ticket); }
+    else { return receiving<T>(rx.domain, rx.ticket); }
+}
+
+// A committed or refunded reader stays in the executor until the caller
+// has crossed its cancellation checkpoint and can consume the result.
+fn finish_reader_send(sent: bool) -> SendResult<own file::Reader> {
+    if sent { return SendResult<own file::Reader>.Sent; }
+    return SendResult<own file::Reader>.Closed { value: get_value<own file::Reader>() };
+}
+fn finish_reader_recv(received: bool) -> ReceiveResult<own file::Reader> {
+    if received { return ReceiveResult<own file::Reader>.Item { value: get_value<own file::Reader>() }; }
+    return ReceiveResult<own file::Reader>.Closed;
+}
 fn readable<T>(rx: const own Receiver<T>&) -> task::Ready { return task::channel_readable(rx.domain, rx.ticket); }

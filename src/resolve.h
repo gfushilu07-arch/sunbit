@@ -73,8 +73,11 @@ inline void ResolveTypeNames(Ast &ast) {
         st->taskjoin = st->qname == "task::Join" && ast.IsTaskModule(st->line.fileidx);
         ast.hasresources |= st->filereader || st->channelend;
     }
-    for (auto en : ast.enums)
+    for (auto en : ast.enums) {
         en->openresult = en->qname == "file::OpenResult" && ast.IsFileModule(en->line.fileidx);
+        en->channelresult = ast.IsChannelModule(en->line.fileidx) &&
+                            (en->qname == "channel::SendResult" || en->qname == "channel::ReceiveResult");
+    }
     BindSourceNames(ast);
     // Once per name as written, however many nodes share its detail (a
     // `const` copy, an alias's uses): `detail` is that detail. Reported in
