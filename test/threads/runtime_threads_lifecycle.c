@@ -225,7 +225,7 @@ int main(void) {
     check(!sigaction(SIGSEGV, NULL, &before), "read the fault handling the runtime will find");
 #endif
     /* Main's one stack, in its one region; a worker's GS_MAX_STACKS. */
-    gs_rt_init(0, NULL, 1, 1, GS_MAX_STACKS);
+    gs_rt_init(0, NULL, 0, 1, 1, GS_MAX_STACKS);
     check(gs_hardware_threads() >= 1, "hardware_threads() reports at least one worker");
     GS(0)->top[0] = 99;
     long allocations = counter_add(&live_allocations, 0);
@@ -330,7 +330,7 @@ int main(void) {
     check(!sigaction(SIGSEGV, NULL, &after) && after.sa_sigaction == before.sa_sigaction,
           "stopping restores the fault handling the runtime found");
 #endif
-    gs_rt_init(0, NULL, 1, 1, GS_MAX_STACKS);
+    gs_rt_init(0, NULL, 0, 1, 1, GS_MAX_STACKS);
     check(gs_nregions == 1, "a program starts again after a stop");
     GS(0)->top[0] = 99;
     allocations = counter_add(&live_allocations, 0);

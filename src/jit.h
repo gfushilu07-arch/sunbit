@@ -96,7 +96,8 @@ inline int RunJit(TCCState *s, const string &progname, const vector<string> &pro
     if (resource_dir.empty() || resource_dir.back() != '/') resource_dir += '/';
     // The runtime hands these to the program's main, which takes them as C main
     // does: an array of writable pointers. Hence the mutable copies.
-    auto name = progname;
+    auto source_name = filesystem::path(progname).u8string();
+    string name((const char *)source_name.data(), source_name.size());
     auto args = progargs;
     vector<char *> argv;
     argv.push_back(name.data());

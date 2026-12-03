@@ -927,7 +927,7 @@ GS_API char **gs_cli_args(int *argc, char **argv);
    budgeted for regions over the whole program, and the most regions the
    main program and any one worker hold (the compiler's static counts),
    which size their registries and give hardware_threads() its cap. */
-GS_API void gs_rt_start(int argc, char **argv, uint64_t reserve, uint64_t gap,
+GS_API void gs_rt_start(int argc, char **argv, int utf8_args, uint64_t reserve, uint64_t gap,
                         uint64_t budget, int64_t mainregions, int64_t workerregions);
 /* A fresh region, registered to the calling thread program. */
 GS_API uint8_t *gs_reserve_region(gs_stack *stack);
@@ -1091,9 +1091,9 @@ static void gs_stack_block(int64_t n) {
 /* The compiler passes the main program's stack count and the most regions
    it and any one worker hold: their stacks plus the dedicated ones of the
    globals and of a worker's arguments. */
-static void gs_rt_init(int argc, char **argv, int64_t mainstacks, int64_t mainregions,
+static void gs_rt_init(int argc, char **argv, int utf8_args, int64_t mainstacks, int64_t mainregions,
                        int64_t workerregions) {
-    gs_rt_start(argc, argv, GS_STACK_RESERVE, GS_STACK_GAP, GS_STACK_BUDGET, mainregions,
+    gs_rt_start(argc, argv, utf8_args, GS_STACK_RESERVE, GS_STACK_GAP, GS_STACK_BUDGET, mainregions,
                 workerregions);
     gs_stack_block(mainstacks);
 }

@@ -746,15 +746,15 @@ GS_API void gs_os_arg(int64_t i, gs_rref out) {
     if (i < 0 || i >= gs_argc) return;
     const char *a = gs_argv[i];
 #ifdef _WIN32
-    /* main's argv is in the ANSI code page. The program gets it in UTF-8,
-       the encoding of its paths, by way of UTF-16, which holds every
-       character of the code page. */
-    int n = MultiByteToWideChar(CP_ACP, 0, a, -1, NULL, 0);
-    wchar_t *w = n > 0 ? (wchar_t *)malloc((size_t)n * sizeof *w) : NULL;
-    int ok = w && MultiByteToWideChar(CP_ACP, 0, a, -1, w, n) == n &&
-             gs_os_append_wide(out, w, n - 1);
-    free(w);
-    if (ok) return;
+    /* A C host calling goose_init can supply arguments in its ANSI code page. */
+    if (!gs_argv_utf8) {
+        int n = MultiByteToWideChar(CP_ACP, 0, a, -1, NULL, 0);
+        wchar_t *w = n > 0 ? (wchar_t *)malloc((size_t)n * sizeof *w) : NULL;
+        int ok = w && MultiByteToWideChar(CP_ACP, 0, a, -1, w, n) == n &&
+                 gs_os_append_wide(out, w, n - 1);
+        free(w);
+        if (ok) return;
+    }
 #endif
     gs_bld_append(out, a, (int64_t)strlen(a));
 }

@@ -57,7 +57,7 @@ static void count_faults(int sig, siginfo_t *info, void *ctx) {
 #endif
 
 int main(int argc, char **argv) {
-    gs_rt_init(argc, argv, 2, 3, 0);
+    gs_rt_init(argc, argv, 0, 2, 3, 0);
 #ifdef __APPLE__
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);

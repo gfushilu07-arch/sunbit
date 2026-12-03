@@ -181,6 +181,7 @@ GS_API GS_NORETURN void gs_asfail_f(const char *why, double d, int f32, const ch
 /* The program's arguments, for stdlib/os.goose (runtime_os.h). */
 static int gs_argc;
 static char **gs_argv;
+static int gs_argv_utf8;
 
 /* What a new region reserves: the usable part, which halves whenever the
    platform refuses one (gs_reserve_region), and the guard gap behind it;
@@ -1667,7 +1668,7 @@ GS_API void gs_raise_main_stack(void) {
 #endif
 }
 
-GS_API void gs_rt_start(int argc, char **argv, uint64_t reserve, uint64_t gap,
+GS_API void gs_rt_start(int argc, char **argv, int utf8_args, uint64_t reserve, uint64_t gap,
                         uint64_t budget, int64_t mainregions, int64_t workerregions) {
     /* A host's goose_init of a second program (an image it reloaded, say)
        over the regions of the first, which share this runtime: starting
@@ -1676,6 +1677,7 @@ GS_API void gs_rt_start(int argc, char **argv, uint64_t reserve, uint64_t gap,
         gs_panic("a program is already started in this process: call its goose_exit first");
     gs_argc = argc;
     gs_argv = argv;
+    gs_argv_utf8 = utf8_args;
     /* A region's usable part is whole pages: the guard gap behind it has to
        start on a page to be protected, and on Windows a stack would run on
        unseen through the rest of a part page committed at its end, past the

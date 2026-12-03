@@ -1076,7 +1076,7 @@ inline void CodeGen::EmitProgramInit() {
     }
     Append(code, "static void gs_program_init(int argc, char **argv) {\n"
                  "    if (gs_program_initialized) return;\n"
-                 "    gs_rt_init(argc, argv, ", mainstacks, ", ", mainstacks + globalregions,
+                 "    gs_rt_init(argc, argv, ", library ? 0 : 1, ", ", mainstacks, ", ", mainstacks + globalregions,
            ", ", workerregions, ");\n");
     // The shared libraries' functions, before a global's initializer could
     // call one: on the main thread, before any worker exists, so the

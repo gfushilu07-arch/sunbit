@@ -1010,7 +1010,7 @@ GS_API char **gs_cli_args(int *argc, char **argv);
    budgeted for regions over the whole program, and the most regions the
    main program and any one worker hold (the compiler's static counts),
    which size their registries and give hardware_threads() its cap. */
-GS_API void gs_rt_start(int argc, char **argv, uint64_t reserve, uint64_t gap,
+GS_API void gs_rt_start(int argc, char **argv, int utf8_args, uint64_t reserve, uint64_t gap,
                         uint64_t budget, int64_t mainregions, int64_t workerregions);
 /* A fresh region, registered to the calling thread program. */
 GS_API uint8_t *gs_reserve_region(gs_stack *stack);
@@ -1191,9 +1191,9 @@ static void gs_stack_block(int64_t n) {
 R"GSRT(/* The compiler passes the main program's stack count and the most regions
    it and any one worker hold: their stacks plus the dedicated ones of the
    globals and of a worker's arguments. */
-static void gs_rt_init(int argc, char **argv, int64_t mainstacks, int64_t mainregions,
+static void gs_rt_init(int argc, char **argv, int utf8_args, int64_t mainstacks, int64_t mainregions,
                        int64_t workerregions) {
-    gs_rt_start(argc, argv, GS_STACK_RESERVE, GS_STACK_GAP, GS_STACK_BUDGET, mainregions,
+    gs_rt_start(argc, argv, utf8_args, GS_STACK_RESERVE, GS_STACK_GAP, GS_STACK_BUDGET, mainregions,
                 workerregions);
     gs_stack_block(mainstacks);
 }
@@ -1629,6 +1629,7 @@ R"GSRT(/* ----------------------------------------------------------------------
 R"GSRT(/* The program's arguments, for stdlib/os.goose (runtime_os.h). */
 static int gs_argc;
 static char **gs_argv;
+static int gs_argv_utf8;
 
 )GSRT"
 R"GSRT(/* What a new region reserves: the usable part, which halves whenever the
@@ -3227,7 +3228,7 @@ GS_API void gs_raise_main_stack(void) {
 }
 
 )GSRT"
-R"GSRT(GS_API void gs_rt_start(int argc, char **argv, uint64_t reserve, uint64_t gap,
+R"GSRT(GS_API void gs_rt_start(int argc, char **argv, int utf8_args, uint64_t reserve, uint64_t gap,
                         uint64_t budget, int64_t mainregions, int64_t workerregions) {
     /* A host's goose_init of a second program (an image it reloaded, say)
        over the regions of the first, which share this runtime: starting
@@ -3236,6 +3237,7 @@ R"GSRT(GS_API void gs_rt_start(int argc, char **argv, uint64_t reserve, uint64_t
         gs_panic("a program is already started in this process: call its goose_exit first");
     gs_argc = argc;
     gs_argv = argv;
+    gs_argv_utf8 = utf8_args;
     /* A region's usable part is whole pages: the guard gap behind it has to
        start on a page to be protected, and on Windows a stack would run on
        unseen through the rest of a part page committed at its end, past the
@@ -5412,15 +5414,15 @@ R"GSRT(GS_API void gs_os_arg(int64_t i, gs_rref out) {
     if (i < 0 || i >= gs_argc) return;
     const char *a = gs_argv[i];
 #ifdef _WIN32
-    /* main's argv is in the ANSI code page. The program gets it in UTF-8,
-       the encoding of its paths, by way of UTF-16, which holds every
-       character of the code page. */
-    int n = MultiByteToWideChar(CP_ACP, 0, a, -1, NULL, 0);
-    wchar_t *w = n > 0 ? (wchar_t *)malloc((size_t)n * sizeof *w) : NULL;
-    int ok = w && MultiByteToWideChar(CP_ACP, 0, a, -1, w, n) == n &&
-             gs_os_append_wide(out, w, n - 1);
-    free(w);
-    if (ok) return;
+    /* A C host calling goose_init can supply arguments in its ANSI code page. */
+    if (!gs_argv_utf8) {
+        int n = MultiByteToWideChar(CP_ACP, 0, a, -1, NULL, 0);
+        wchar_t *w = n > 0 ? (wchar_t *)malloc((size_t)n * sizeof *w) : NULL;
+        int ok = w && MultiByteToWideChar(CP_ACP, 0, a, -1, w, n) == n &&
+                 gs_os_append_wide(out, w, n - 1);
+        free(w);
+        if (ok) return;
+    }
 #endif
     gs_bld_append(out, a, (int64_t)strlen(a));
 }
