@@ -16,9 +16,10 @@ use libraries that are not part of the compiler, and how to make such a
 library. The design behind this, and how the compiler implements it, are
 described in [design/packages.md](design/packages.md).
 
-In a Sunbit source checkout, `bit check --project path/to/bit.project`
-checks the manifest's entry file. For example, place this file beside
-`examples/packidx/main.goose` to check the example from another directory.
+In a Sunbit source checkout, `bit check`, `bit build` and `bit run` read
+`bit.project` in the current directory when invoked without a source
+file. Each accepts `--project path/to/bit.project` from another directory.
+For example, place this manifest beside `examples/packidx/main.goose`.
 
 ```text
 format = 1;
@@ -31,6 +32,8 @@ The entry and package directories are relative to the manifest. An
 `import packindex;` uses the declared directory. An entry file that also
 declares the source can be used as long as both paths resolve to the same
 directory. The compiler only opens packages reached by an import.
+The running program resolves data files from the caller's working directory.
+Passing an explicit source file selects the original file mode.
 
 ## 1. Running and building
 

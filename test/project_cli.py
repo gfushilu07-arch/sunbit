@@ -7,14 +7,39 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
+from packidx_cli import EXE_SUFFIX, make_index, run as run_process
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
 
+def check_execution(bit, work, manifest, cases, env):
+    project = manifest.parent
+    commands = [
+        (work, [bit, "run", project / "main.goose", "--"]),
+        (work, [bit, "run", "--project", manifest, "--"]),
+        (project, [bit, "run", "--"]),
+    ]
+    for label, cwd, args in (("file", work, [project / "main.goose"]),
+                             ("explicit", work, ["--project", manifest]),
+                             ("implicit", project, [])):
+        binary = f"{project.name}-{label}{EXE_SUFFIX}"
+        run_process([bit, "build", *args, "-o", binary], cwd=cwd, env=env)
+        commands.append((work, [cwd / binary]))
+    for cwd, command in commands:
+        for args, status, expected in cases:
+            # Both source selection and the application's data path are relative
+            # to real directories, and only the second one follows the caller.
+            relative = [os.path.relpath(arg, cwd) if isinstance(arg, Path) else arg for arg in args]
+            result = run_process([*command, *relative], cwd=cwd, env=env, code=status)
+            assert (result.stdout, result.stderr) == (expected, b""), (command, result)
+
+
 def check(bit, work):
+    env = {**os.environ, "SUNBIT_HOME": str(work / "cache")}
+
     def run(*args, status=0):
         proc = subprocess.run([bit, *args], cwd=work, capture_output=True, text=True,
-                              encoding="utf-8", env={**os.environ, "SUNBIT_HOME": str(work / "cache")})
+                              encoding="utf-8", env=env)
         assert proc.returncode == status, (args, proc.returncode, proc.stdout, proc.stderr)
         return proc
 
@@ -28,11 +53,27 @@ def check(bit, work):
         config = manifest(name) + paths
         path.write_text(config, encoding="utf-8")
         run("check", "--offline", "--project", path.relative_to(work))
+        run_process([bit, "check", "--offline"], cwd=root, env=env)
         run("check", "--offline", root / "main.goose")
         return root, path, config
 
-    example("logq")
+    _, logq, _ = example("logq")
+    records = work / "input.jsonl"
+    records.write_bytes(b'{"level":"ok"}\n{"level":"ok"}\n')
+    check_execution(bit, work, logq, [(["--count", records], 0, b"2\n")], env)
     root, path, config = example("packidx", 'paths = [["packindex", "packindex"], ["unused", "missing"]];\n')
+    index, offsets = make_index(work, "sha1", env)
+    oid, offset = next(iter(offsets.items()))
+    check_execution(bit, work, path, [([index, oid], 0, offset + b"\n"),
+                                     ([index, "0" * 40], 1, b"-\n")], env)
+
+    child = root / "subdirectory"
+    child.mkdir()
+    missing = run_process([bit, "check"], cwd=child, env=env, code=1)
+    assert b"bit.project" in missing.stderr, missing
+    # Supplying a file always selects file mode, even beside a broken manifest.
+    path.write_text("malformed!", encoding="utf-8")
+    run_process([bit, "check", "main.goose"], cwd=root, env=env)
 
     # The example originally declared the same path in its entry file. Now
     # only the manifest knows that its package lives outside the source tree.

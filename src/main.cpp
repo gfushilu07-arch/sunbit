@@ -795,6 +795,9 @@ R"(  --debug               Overflow, range and tag checks that name the source
 // or "help", and "" for none. Each starts with its usage lines and a blank
 // line, which a command line without a file prints.
 static string HelpTemplate(const string &topic) {
+    auto input = sunbit_driver ? "[file.goose | --project FILE]" : "file.goose";
+    auto projectoption = sunbit_driver
+        ? "  --project FILE        Use this manifest. With no input, read ./bit.project.\n" : "";
     if (topic.empty() || topic == "help") return
 R"(usage: @cmd@ <command> file.goose [options]
        @cmd@ file.goose [options] [-- program args...]
@@ -836,8 +839,8 @@ Environment:
 internals the options for looking into the compiler and testing it. @cmd@
 help --man prints all of the help as a man page.
 )";
-    if (topic == "run") return cat(
-R"(usage: @cmd@ run file.goose [options] [-- program args...]
+    if (topic == "run") return cat("usage: @cmd@ run ", input,
+R"( [options] [-- program args...]
        @cmd@ file.goose [options] [-- program args...]
 
 Compiles the program and runs it in this process with TinyCC, and exits with
@@ -846,14 +849,13 @@ starts threads needs @cmd@ build.
 
 Options:
   -O0, -O1, -O2         Inlining level (default -O2; -O0 with -g).
-)", DEBUGOPTION, COMPILEOPTIONS,
+)", projectoption, DEBUGOPTION, COMPILEOPTIONS,
 R"(  --cc name|path        The C compiler for packages' native parts: msvc,
                         clang-cl, clang, gcc, cc or a path (or GOOSE_CC).
   -v                    Print each command that builds a native part, and
                         what it prints.
 )");
-    if (topic == "build") return cat(
-R"(usage: @cmd@ build file.goose [options]
+    if (topic == "build") return cat("usage: @cmd@ build ", input, R"( [options]
 
 Builds an executable beside the source with a C compiler on this machine,
 or a shared library with --shared (@cmd@ toolchain says which), linking the
@@ -869,7 +871,7 @@ Options:
   -g, --debug-info      --debug, and the C built for stepping the @language@ source
                         in a debugger: #line directives, no inlining unless an
                         -O is given, and a debug map beside the C.
-)", COMPILEOPTIONS,
+)", projectoption, COMPILEOPTIONS,
 R"(  --cc name|path        The C compiler: msvc, clang-cl, clang, gcc, cc or a
                         path (or GOOSE_CC; by default the first one found).
   --standalone          Compile the runtime into the program rather than link
@@ -882,15 +884,13 @@ R"(  --cc name|path        The C compiler: msvc, clang-cl, clang, gcc, cc or a
   -v                    Print each command the build runs and what it prints.
   --dry-run             Print the commands the build would run, and run none.
 )");
-    if (topic == "check") return cat(
-R"(usage: @cmd@ check file.goose [options]
+    if (topic == "check") return cat("usage: @cmd@ check ", input, R"( [options]
 
 Parses and typechecks the program and what it imports, and writes and runs
 nothing.
 
 Options:
-)", sunbit_driver ? "  --project FILE        Check the entry and path packages in a Sunbit manifest.\n" : "",
-               COMPILEOPTIONS);
+)", projectoption, COMPILEOPTIONS);
     if (topic == "fetch") return
 R"(usage: @cmd@ fetch [--update] file.goose
 
@@ -1500,6 +1500,7 @@ int Main(int argc, char **argv) {
     if (verb == "lsp") return RunLsp(exe, vector<string>(argv + firstarg, argv + argc));
     if (verb == "format") return RunFormat(vector<string>(argv + firstarg, argv + argc));
     string outname, headername, stdlibdir, shaderfile, shadersource, dumpfile, projectpath;
+    bool projectcommand = sunbit_driver && (verb == "check" || verb == "build" || verb == "run");
     auto dump = false, dumpdocs = false, tokens = false, parseonly = false, specs = false;
     auto nocgen = false;
     auto roundtrip = false, multitest = false;
@@ -1551,9 +1552,9 @@ int Main(int argc, char **argv) {
         }
         else if (arg == "--check") nocgen = true;
         else if (sunbit_driver && arg == "--project") {
-            if (verb != "check" || !projectpath.empty() || i + 1 == argc || !argv[i + 1][0] ||
+            if (!projectcommand || !projectpath.empty() || i + 1 == argc || !argv[i + 1][0] ||
                 argv[i + 1][0] == '-') {
-                fprintf(stderr, "bit check accepts one --project FILE\n");
+                fprintf(stderr, "bit check, build and run accept one --project FILE\n");
                 return 1;
             }
             projectpath = argv[++i];
@@ -1716,6 +1717,7 @@ int Main(int argc, char **argv) {
         return 0;
     }
     ProjectManifest project;
+    if (projectcommand && projectpath.empty() && files.empty() && !multitest) projectpath = "bit.project";
     if (!projectpath.empty()) {
         if (!files.empty() || multitest) {
             fprintf(stderr, "--project cannot be combined with input files or --multi-test\n");
