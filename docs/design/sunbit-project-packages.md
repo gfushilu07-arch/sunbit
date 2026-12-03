@@ -95,3 +95,11 @@ python3 scripts/setup_pack_projects.py --exe build/bit --out build/independent-p
 | P3 · 注册表 | 给解析器增加“索引版本 → Git 提交”来源，把结果交给 P2；先用本地 Git 索引搭夹具。 | 两个独立消费工程在不同缓存选中同一版本；验证撤回前后、新锁与旧锁、禁止版本改指以及离线重建。用上述两个消费工程核对本地索引；团队托管地址可由实际部署环境提供。 |
 
 首个可合并的改动是 P1 的路径来源，从 `bit check --project …` 穿到 `ParseProgram`，并与文件模式对照。它能先验证清单是否给现有工程带来好处，随后扩到 `build`、`run`、LSP 及 Git 锁定。[包集成测试](../../test/packages_git.py) · [logq 验收](../../test/logq_cli.py) · [packidx 验收](../../test/packidx_cli.py)
+
+### 私有索引的精确版本解析 · 2026-12-03
+
+工程清单格式 2 增加 `registries` 和 `releases`。注册表别名与包名由小写 ASCII 字母开头，后续可用小写字母、数字和下划线。包名还须是 Sunbit 的有效导入名。版本用三个点分十进制数组成，各段仅允许零本身带前导零。索引根的 `registry.json` 为 `{"format":1}`。例如 `packages/packindex/1.0.0.json` 含 `name`、`version`、`url`、`objectFormat`、`commit`，后两个字段须匹配，名称与版本须和文件路径一致。索引与源码使用显式 Git URL；认证交给 Git。读取发布记录只访问 Git 树中的普通文件，索引不做工作树检出。
+
+首次锁定时，同一批待解析的版本共享一个索引提交。格式 2 的锁记录索引 URL 和提交、精确版本、源码 URL、对象格式与完整提交。重复执行普通 `bit lock` 复用已有选择。显式更新某个发布版本时再核对索引。项目中可同时使用路径、Git 和注册表依赖。已有格式 1 工程继续用原先的锁；需要新增注册表依赖时先升级工具链。检验用两个独立 Git 工程及各自的缓存，包含移走索引后用空缓存按锁获取、断开两个仓库后编译，以及从 LSP 跳转到已锁源码。[包指南](../packages.md) · [两工程验收](../../test/project_registry.py)
+
+Cargo 的索引将包版本与来源元数据分开，Go 的模块协议则要求同一发布版本交付相同内容。Sunbit 使用精确版本和已有的 Git 提交缓存，在记录里同时保留版本目录与源码的身份；读取索引对象复用 Git 的树和 blob 接口。实现未引入常驻服务或版本范围求解器。[Cargo registry index](https://doc.rust-lang.org/cargo/reference/registry-index.html) · [Go module proxy protocol](https://go.dev/ref/mod#goproxy-protocol) · [Git ls-tree](https://git-scm.com/docs/git-ls-tree)

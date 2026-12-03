@@ -55,6 +55,7 @@
 #include "packages.h"
 #include "project.h"
 #include "project_git.h"
+#include "project_registry.h"
 #include "project_lock.h"
 #include "native.h"
 #include "format.h"
@@ -262,8 +263,13 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                                          ": each package needs a directory of its own") };
     };
     // An unused manifest declaration never touches its source or native sidecar.
+    auto select_release = [&](const string &name, DeclaredPackage &p) {
+        if (p.manifest && !p.source.ispath && p.source.url.empty())
+            p.source = resolution->SelectRelease(name, project->packages.at(name));
+    };
     auto materialize = [&](const string &name, DeclaredPackage &p) {
         if (p.pkg >= 0) return p.pkg;
+        select_release(name, p);
         string cachekey;
         auto root = resolution ? resolution->Load(p.source, name, cachekey) : PackageRoot(p.source, name);
         checkroot(name, root);
@@ -381,6 +387,7 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                         ImportError(filename, imp, e.msg);
                     }
                     auto it = declared.find(imp.path);
+                    if (it != declared.end()) select_release(imp.path, it->second);
                     if (fileidx == 0) {
                         // The root declares the package, and imports its entry.
                         if (it != declared.end() && !it->second.manifest)
@@ -390,10 +397,15 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                             it = declared.emplace(imp.path, DeclaredPackage { src, -1, imp.line.line }).first;
                         } else {
                             auto &d = it->second;
-                            if (!SameSource(d.source, src) || d.source.ref != src.ref)
+                            bool release = !project->packages.at(imp.path).registry.empty();
+                            if (!SameSource(d.source, src) || (!release && d.source.ref != src.ref))
                                 ImportError(filename, imp, cat(imp.path, " from ", src.text,
                                     " conflicts with ", project->path, ":", d.line,
                                     " declaring ", d.source.text));
+                            if (release && d.source.ref != src.ref) {
+                                materialize(it->first, d);
+                                resolution->CheckRef("", imp.path, src);
+                            }
                             d.manifest = false;
                             d.line = imp.line.line;
                         }

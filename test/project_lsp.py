@@ -78,7 +78,7 @@ def check(bit, work):
             {"uri": uri_of(added), "type": 1}]}, request=False)
         points_to("missing")
 
-        manifest.write_text(config.replace("format = 1", "format = 2"), encoding="utf-8")
+        manifest.write_text(config.replace("format = 1", "format = 3"), encoding="utf-8")
         changed()
         assert not definition()
         assert any("format" in d["message"] for d in client.published[manifest_uri.lower()])

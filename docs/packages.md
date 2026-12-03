@@ -37,6 +37,25 @@ for example `git = [["mylib", "https://git.example.org/team/mylib.git", "v1.0"]]
 Each package has one source across both lists. Use a Git credential helper
 or an SSH agent for private repositories.
 
+A format-2 manifest can select an exact version from a private Git index:
+
+```text
+format = 2;
+name = "packstat";
+entry = "main.goose";
+registries = [["team", "ssh://git@host.example/team/index.git"]];
+releases = [["packindex", "team", "1.0.0"]];
+```
+
+Use `bit lock` to pin the index commit, published version, source URL and full source commit.
+`bit fetch --locked` needs only the source repository. After fetching, `bit build --locked --offline`
+and the editor use the same cached source. Existing format-1 path and Git projects keep their
+current manifests and locks. When adding a registry, upgrade the compiler and set the manifest format
+to 2 before running `bit lock`. A reachable release produces a format-2 lock.
+To try this on one computer, use
+`python3 scripts/setup_pack_projects.py --registry --exe /path/to/bit --out /new/directory`.
+The two independent applications each get their own cache and lock. [Index layout and resolution](design/sunbit-project-packages.md#私有索引的精确版本解析--2026-12-03)
+
 `bit lock` writes `bit.lock` beside the manifest, with one node for each
 reachable package. A Git node records its requested ref, object format and
 full commit ID. A path node records its directory relative to the manifest.
@@ -403,8 +422,8 @@ Push the repository, tag a version, and tell users the line to write:
 import mylib from "github.com/you/mylib@v1";
 ```
 
-There is no registry to register with. A tag can move and a branch always
-does, so users who need a build to be reproducible pin a commit. Code from
+A direct Git import can use a full commit to pin its source. Teams publishing named releases
+can add the version and source commit to their private Git index. Code from
 a fetched package runs on the user's machine when its C is built, as with
 any build script; pinning a version expresses trust in that code.
 

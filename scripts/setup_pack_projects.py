@@ -1,6 +1,7 @@
-"""Create three local Git repositories with independent, version-locked Sunbit consumers."""
+"""Create local Git repositories with two independent, version-locked Sunbit consumers."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -12,7 +13,7 @@ VERSION = "1.0.0"
 SOURCE_SHA256 = "3c5185d5f6640982123f30277f10c8f0c7d4e270895e7dddbe810c932caf6e17"
 
 
-def setup(bit, out):
+def setup(bit, out, *, registry=False):
     source = (EXAMPLES / "packidx/packindex/packindex.goose").read_bytes()
     if hashlib.sha256(source).hexdigest() != SOURCE_SHA256:
         raise ValueError("packindex source differs from release 1.0.0")
@@ -40,12 +41,25 @@ def setup(bit, out):
         git(library, "commit", "-qm", "Release packindex 1.0.0",
             extra=dict(GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date))
         git(library, "tag", VERSION)
+        oid = git(library, "rev-parse", "HEAD")
+        if registry:
+            index = init("index")
+            (index / "registry.json").write_text('{"format":1}\n', encoding="utf-8")
+            records = index / "packages/packindex"
+            records.mkdir(parents=True)
+            release = dict(name="packindex", version=VERSION, url=library.as_uri(), objectFormat="sha1", commit=oid)
+            (records / f"{VERSION}.json").write_text(json.dumps(release) + "\n", encoding="utf-8")
+            git(index, "add", "registry.json", "packages")
+            git(index, "commit", "-qm", f"Index packindex {VERSION}")
         for name in ("packstat", "packwhere"):
             project = init(name)
             shutil.copyfile(EXAMPLES / name / "main.goose", project / "main.goose")
+            dependency = (f'registries = [["team", "{index.as_uri()}"]];\n'
+                          f'releases = [["packindex", "team", "{VERSION}"]];' if registry else
+                          f'git = [["packindex", "{library.as_uri()}", "{VERSION}"]];')
             (project / "bit.project").write_text(
-                f'format = 1;\nname = "{name}";\nentry = "main.goose";\n'
-                f'git = [["packindex", "{library.as_uri()}", "{VERSION}"]];\n', encoding="utf-8", newline="\n")
+                f'format = {2 if registry else 1};\nname = "{name}";\nentry = "main.goose";\n{dependency}\n',
+                encoding="utf-8", newline="\n")
             (project / ".gitignore").write_text(".bit.lock.guard\nbit.lock.*.tmp\n", encoding="utf-8")
             (project / "README.md").write_text(
                 f"# {name}\n\n本工程依赖 packindex {VERSION}。在本目录运行以下命令可使用已预取的独立缓存。\n\n"
@@ -57,7 +71,7 @@ def setup(bit, out):
                            env={**env, "SUNBIT_HOME": str(out / "caches" / name)}, check=True)
             git(project, "add", ".gitignore", "README.md", "bit.project", "bit.lock", "main.goose")
             git(project, "commit", "-qm", f"Build {name} with packindex {VERSION}")
-        return git(library, "rev-parse", f"refs/tags/{VERSION}")
+        return oid
     except BaseException:
         # Git uses read-only object files on Windows.
         def remove_readonly(function, path, error):
@@ -71,7 +85,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True, help="path to bit")
     parser.add_argument("--out", type=Path, required=True, help="new directory for the repositories and both caches")
+    parser.add_argument("--registry", action="store_true", help="resolve releases through a separate private Git index")
     args = parser.parse_args()
     out = args.out.resolve()
-    oid = setup(args.exe.resolve(strict=True), out)
+    oid = setup(args.exe.resolve(strict=True), out, registry=args.registry)
     print(f"packstat and packwhere use packindex {VERSION} at {oid}\n{out}")

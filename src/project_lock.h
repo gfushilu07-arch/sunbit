@@ -11,6 +11,7 @@ struct LockRequirement {
 
 struct LockedPackage {
     string path, url, ref, commit;
+    string registry, index_commit, version;
     set<LockRequirement> requires_packages;
     bool operator==(const LockedPackage &) const = default;
 };
@@ -46,7 +47,8 @@ struct ProjectLock {
         project.Member("entry", entry);
         project.EndObject();
         EncodeEdges(rootlist, roots);
-        string out = cat("{\n  \"format\": 1,\n  \"project\": ", project.s,
+        bool releases = std::any_of(packages.begin(), packages.end(), [](const auto &p) { return !p.second.registry.empty(); });
+        string out = cat("{\n  \"format\": ", releases ? 2 : 1, ",\n  \"project\": ", project.s,
                          ",\n  \"roots\": ", rootlist.s, ",\n  \"packages\": [");
         for (auto &[key, p] : packages) {
             JsonOut j;
@@ -56,9 +58,14 @@ struct ProjectLock {
                 j.Member("kind", "path");
                 j.Member("path", p.path);
             } else {
-                j.Member("kind", "git");
+                j.Member("kind", p.registry.empty() ? "git" : "release");
+                if (!p.registry.empty()) {
+                    j.Member("registry", p.registry);
+                    j.Member("indexCommit", p.index_commit);
+                    j.Member("version", p.version);
+                }
                 j.Member("url", p.url);
-                j.Member("ref", p.ref);
+                if (p.registry.empty()) j.Member("ref", p.ref);
                 j.Member("objectFormat", GitObjectFormat(p.commit));
                 j.Member("commit", p.commit);
             }
@@ -120,7 +127,7 @@ struct ProjectLock {
         };
         keys(doc, { "format", "project", "roots", "packages" });
         auto &format = *doc.Get("format");
-        if (format.kind != Json::NUMBER || format.num != 1) throw CompileError { "unsupported lock format" };
+        if (format.kind != Json::NUMBER || (format.num != 1 && format.num != 2)) throw CompileError { "unsupported lock format" };
         auto &project = *doc.Get("project");
         keys(project, { "name", "entry" });
         ProjectLock lock;
@@ -132,11 +139,19 @@ struct ProjectLock {
             if (node.Str("kind") == "path") {
                 keys(node, { "name", "kind", "path", "requires" });
                 p.path = path(*node.Get("path"));
-            } else if (node.Str("kind") == "git") {
-                keys(node, { "name", "kind", "url", "ref", "commit", "objectFormat", "requires" });
+            } else if (node.Str("kind") == "git" || (format.num == 2 && node.Str("kind") == "release")) {
+                if (node.Str("kind") == "release") {
+                    keys(node, { "name", "kind", "url", "registry", "indexCommit", "version", "commit", "objectFormat", "requires" });
+                    p.registry = text(*node.Get("registry"));
+                    p.version = text(*node.Get("version"));
+                    p.index_commit = text(*node.Get("indexCommit"));
+                    if (!RegistryName(node.Str("name")) || !ReleaseVersion(p.version) || !RegistryUrl(p.registry) ||
+                        !RegistryUrl(node.Str("url")) || GitObjectFormat(p.index_commit).empty())
+                        throw CompileError { "invalid locked registry release" };
+                } else keys(node, { "name", "kind", "url", "ref", "commit", "objectFormat", "requires" });
                 p.url = text(*node.Get("url"));
-                p.ref = text(*node.Get("ref"));
                 p.commit = text(*node.Get("commit"));
+                p.ref = p.registry.empty() ? text(*node.Get("ref")) : p.commit;
                 if (GitObjectFormat(p.commit) != text(*node.Get("objectFormat")))
                     throw CompileError { "invalid locked Git object format or commit" };
                 auto requested = p.ref;
@@ -175,6 +190,7 @@ struct ProjectResolution {
     Mode mode;
     ProjectLock previous, current;
     set<string> updates;
+    map<string, RegistrySnapshot> indexes;
     string lockfile;
     optional<string> original;
 
@@ -238,6 +254,32 @@ struct ProjectResolution {
             throw CompileError { cat("could not atomically write ", lockfile) };
     }
 
+    PackageSource SelectRelease(const string &name, const ProjectPackage &declaration) {
+        auto old = previous.packages.find(name);
+        bool same = old != previous.packages.end() && old->second.registry == declaration.registry &&
+                    old->second.version == declaration.version;
+        auto &node = current.packages[name];
+        node.registry = declaration.registry;
+        node.version = declaration.version;
+        if (same && !updates.count(name)) {
+            node.index_commit = old->second.index_commit;
+            node.commit = old->second.commit;
+            return GitPackageSource(old->second.url, node.commit);
+        }
+        if (mode == UseLock) Stale(name);
+        if (!updates.empty() && !updates.count(name) && old != previous.packages.end())
+            throw CompileError { cat("the source of ", name, " also changed: include --update ", name) };
+        auto index = indexes.find(node.registry);
+        if (index == indexes.end())
+            index = indexes.emplace(node.registry, RegistrySnapshot::Fetch(node.registry)).first;
+        auto source = index->second.Release(name, node.version);
+        if (same && (source.url != old->second.url || source.ref != old->second.commit))
+            throw CompileError { cat("registry changed the immutable release ", name, "@", node.version) };
+        node.index_commit = index->second.commit;
+        node.commit = source.ref;
+        return source;
+    }
+
     string Load(const PackageSource &s, const string &name, string &cachekey) {
         auto &node = current.packages[name];
         auto old = previous.packages.find(name);
@@ -251,6 +293,7 @@ struct ProjectResolution {
         if (ProjectUrlHasCredentials(s.url)) throw CompileError { cat("embedded credentials for ", name) };
         node.url = s.url;
         node.ref = s.ref;
+        if (!node.registry.empty()) return LockedGitRoot(s, name, node.commit, cachekey);
         if (!updates.count(name) && old != previous.packages.end() &&
             old->second.url == s.url && old->second.ref == s.ref)
             node.commit = old->second.commit;
