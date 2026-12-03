@@ -174,6 +174,7 @@ struct ProjectResolution {
     const ProjectManifest &project;
     Mode mode;
     ProjectLock previous, current;
+    set<string> updates;
     string lockfile;
 
     ProjectResolution(const ProjectManifest &manifest, Mode mode) : project(manifest), mode(mode) {
@@ -214,6 +215,13 @@ struct ProjectResolution {
     }
 
     void Write(const Ast &ast) const {
+        for (auto &name : updates) {
+            auto node = current.packages.find(name);
+            if (node == current.packages.end())
+                throw CompileError { cat("cannot update ", name, ": no reachable package with that name") };
+            if (node->second.url.empty())
+                throw CompileError { cat("cannot update ", name, ": a path package uses the working tree") };
+        }
         auto verify = [&](const string &path, const string &snapshot) {
             string contents;
             if (!LoadSource(path, contents) || contents != snapshot)
@@ -238,10 +246,13 @@ struct ProjectResolution {
         if (ProjectUrlHasCredentials(s.url)) throw CompileError { cat("embedded credentials for ", name) };
         node.url = s.url;
         node.ref = s.ref;
-        if (old != previous.packages.end() && old->second.url == s.url && old->second.ref == s.ref)
+        if (!updates.count(name) && old != previous.packages.end() &&
+            old->second.url == s.url && old->second.ref == s.ref)
             node.commit = old->second.commit;
         else {
             if (mode == UseLock) Stale(name);
+            if (!updates.empty() && !updates.count(name) && old != previous.packages.end())
+                throw CompileError { cat("the source of ", name, " also changed: include --update ", name) };
             node.commit = ResolveGitCommit(s);
         }
         return LockedGitRoot(s, name, node.commit, cachekey);
@@ -276,12 +287,15 @@ struct ProjectResolution {
         auto old = previous.packages.find(name);
         auto consumer = previous.packages.find(parent);
         LockRequirement edge { name, "", request.url, request.ref };
-        if (old != previous.packages.end() && old->second.commit == target->second.commit &&
+        if (!updates.count(name) && old != previous.packages.end() && old->second.commit == target->second.commit &&
             (parent.empty() ? previous.roots.count(edge) :
              consumer != previous.packages.end() && consumer->second.requires_packages.count(edge))) return;
         if (mode == UseLock) Stale(cat("new ref ", request.ref, " for ", name));
-        if (ResolveGitCommit(request) != target->second.commit)
-            throw CompileError { cat("conflicting commits for ", name, " at ", request.ref, " and ", target->second.ref) };
+        if (ResolveGitCommit(request) != target->second.commit) {
+            auto why = cat("conflicting commits for ", name, " at ", request.ref, " and ", target->second.ref);
+            if (!updates.empty() && !updates.count(name)) Append(why, ": also check --update ", name);
+            throw CompileError { why };
+        }
     }
 };
 

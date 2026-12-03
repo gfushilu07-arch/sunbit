@@ -44,6 +44,9 @@ Commit the lock with the project. Running the same command again retains
 matching Git selections, even if a tag has moved. A root or dependency that
 requests an additional ref at the same commit records that requirement so
 it can be checked offline. The adjacent `.bit.lock.guard` coordinates writers.
+`bit lock --update mylib` resolves just that Git selection again and follows
+its new imports. To change two interdependent selections together, pass
+`--update` twice. A failed update leaves the previous lock in place.
 The running program resolves data files from the caller's working directory.
 Passing an explicit source file selects the original file mode.
 `bit lsp` reads the manifest directly inside each workspace folder supplied

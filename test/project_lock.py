@@ -100,6 +100,57 @@ def check(bit, work):
     git("tag", "newtag", b)
     mismatch = run([bit, "lock"], project, ok=False)
     assert b"conflicting commits" in mismatch.stderr and lock.read_bytes() == original, mismatch
+    (lib / "mid.goose").write_text(previous, encoding="utf-8")
+    for args in (["--update"], ["--update", "mid"], ["--update", "absent"], ["--offline", "--update", "leaf"]):
+        run([bit, "lock", *args], project, ok=False)
+        assert lock.read_bytes() == original
+    run([bit, "lock", "--update", "leaf"], project)
+    updated = json.loads(lock.read_bytes())
+    expected["packages"][0]["commit"] = b
+    assert updated == expected, updated
+    assert run([bit, "run", "--locked", "--offline"], project).stdout == b"2\n"
+
+    # A new mid version drops olddep and requests the B commit of leaf.
+    # Moving an unrelated tag at the same time must leave its lock untouched.
+    def package(name, body):
+        directory = work / ("repo-" + name)
+        directory.mkdir()
+        run(["git", "init", "-q"], directory)
+        publish(directory, name, body)
+        return directory
+
+    def publish(directory, name, body):
+        (directory / f"{name}.goose").write_text(f"namespace {name};\n" + body, encoding="utf-8")
+        run(["git", "add", "."], directory)
+        run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "revision"],
+            directory)
+        run(["git", "tag", "-f", "stable"], directory)
+
+    olddep = package("olddep", "fn n() -> i64 { return 5; }\n")
+    spare = package("spare", "fn n() -> i64 { return 7; }\n")
+    mid = package("mid", "import olddep;\nfn value() -> i64 { return olddep::n(); }\n")
+    git("tag", "-f", "v1", a)
+    manifest.write_text('format = 1; name = "consumer"; entry = "main.goose";\n' +
+                        'git = ' + json.dumps([["mid", mid.as_uri(), "stable"], ["spare", spare.as_uri(), "stable"],
+                                              ["olddep", olddep.as_uri(), "stable"], ["leaf", url, "v1"]]) +
+                        ';\n', encoding="utf-8")
+    (project / "main.goose").write_text("import mid;\nimport leaf;\nimport spare;\n"
+                                       "fn main() { print(mid::value() + leaf::value() + spare::n()); }\n",
+                                       encoding="utf-8")
+    run([bit, "lock", "--update", "mid", "--update", "leaf"], project)
+    before = lock.read_bytes()
+    spare_locked = next(p for p in json.loads(before)["packages"] if p["name"] == "spare")
+    assert run([bit, "run", "--offline"], project).stdout == b"13\n"
+    git("tag", "-f", "v1", b)
+    publish(spare, "spare", "fn n() -> i64 { return 100; }\n")
+    publish(mid, "mid", f'import leaf from "{url}@newtag";\nfn value() -> i64 {{ return leaf::value(); }}\n')
+    conflict = run([bit, "lock", "--update", "mid"], project, ok=False)
+    assert b"--update leaf" in conflict.stderr and lock.read_bytes() == before, conflict
+    run([bit, "lock", "--update", "mid", "--update", "leaf"], project)
+    nodes = {p["name"]: p for p in json.loads(lock.read_bytes())["packages"]}
+    assert set(nodes) == {"mid", "leaf", "spare"} and nodes["spare"] == spare_locked, nodes
+    assert nodes["mid"]["requires"] == [{"name": "leaf", "url": url, "ref": "newtag"}]
+    assert run([bit, "run", "--locked", "--offline"], project).stdout == b"11\n"
 
     # A full SHA-256 commit can be locked directly. It must not share the
     # abbreviated-commit cache or be interpreted as a branch name.

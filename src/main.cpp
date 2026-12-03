@@ -905,13 +905,14 @@ nothing.
 Options:
 )", projectoption, COMPILEOPTIONS);
     if (sunbit_driver && topic == "lock") return
-R"(usage: bit lock [--project FILE] [--offline]
+R"(usage: bit lock [--project FILE] [--update PACKAGE]... [--offline]
 
 Record reachable path packages and exact Git commits in bit.lock.
 Matching Git selections in an existing lock are reused.
 
 Options:
   --project FILE        Read this manifest (default ./bit.project).
+  --update PACKAGE      Resolve this package's Git ref again. Repeat to update together.
   --offline             Use only cached commits and existing selections.
 )";
     if (topic == "fetch") return cat("usage: @cmd@ fetch ", input, R"( [options]
@@ -1549,9 +1550,11 @@ int Main(int argc, char **argv) {
     // unless an -O asks for it.
     auto optlevel = -1;
     vector<string> cdefines, progargs, includenames, files;
+    set<string> lockupdates;
     for (int i = firstarg; i < argc; i++) {
         string arg = argv[i];
-        if (verb == "lock" && arg != "--project" && arg != "--offline" && arg != "--diagnostics" && arg != "--color") {
+        if (verb == "lock" && arg != "--project" && arg != "--offline" && arg != "--update" &&
+            arg != "--diagnostics" && arg != "--color") {
             fprintf(stderr, "unexpected bit lock argument: %s\n", arg.c_str());
             return 1;
         }
@@ -1584,7 +1587,7 @@ int Main(int argc, char **argv) {
             cdefines.push_back(cat("GS_STACK_RESERVE=", size, "ull"));
         }
         else if (arg == "--check") nocgen = true;
-        else if (sunbit_driver && arg == "--locked") locked = true;
+        else if (sunbit_driver && arg == "--locked" && projectcommand) locked = true;
         else if (sunbit_driver && arg == "--project") {
             if (!projectcommand || !projectpath.empty() || i + 1 == argc || !argv[i + 1][0] ||
                 argv[i + 1][0] == '-') {
@@ -1677,6 +1680,13 @@ int Main(int argc, char **argv) {
             stderrcolor = when == "always" ? StderrColor(true) : when == "auto" && StderrColor(false);
         }
         else if (arg == "--dry-run") dryrun = true;
+        else if (arg == "--update" && verb == "lock") {
+            if (i + 1 == argc || !argv[i + 1][0] || argv[i + 1][0] == '-') {
+                fprintf(stderr, "bit lock --update requires a package name\n");
+                return 1;
+            }
+            lockupdates.insert(argv[++i]);
+        }
         else if (arg == "--update") package_update = true;
         else if (arg == "--offline") package_nofetch = true;
         else if (arg == "--dump-docs") dumpdocs = true;
@@ -1762,7 +1772,7 @@ int Main(int argc, char **argv) {
             return 1;
         }
         if (package_update) {
-            fprintf(stderr, "project dependencies are updated by bit lock\n");
+            fprintf(stderr, "use bit lock --update PACKAGE to update a project dependency\n");
             return 1;
         }
         try {
@@ -1835,6 +1845,7 @@ int Main(int argc, char **argv) {
         if (verb == "lock") {
             FileLock writer(cat(DirOf(project.path), ".bit.lock.guard"), "waiting for bit lock");
             ProjectResolution resolution(project, ProjectResolution::WriteLock);
+            resolution.updates = lockupdates;
             resolution.Read();
             ParseProgram(ast, filename, stdlibdirs, DirOf(exe), {}, &project, &resolution);
             if (!ast.errors.empty()) return 1;
