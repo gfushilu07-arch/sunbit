@@ -3304,11 +3304,31 @@ inline void TypeCheck::CheckStmts(Block *b) {
             if (withgroup) c->args.push_back(ast.New<Ident>(binding->line, binding->names.front()));
             return c;
         };
-        binding->inits.push_back(call(b->line, "task::open_group", false));
+        auto open = call(b->line, "task::open_group", false);
+        open->args.swap(binding->inits);
+        binding->inits.push_back(open);
         auto cleanup = ast.New<Block>(b->line);
         cleanup->stmts.push_back(call(b->line, "task::close_group", true));
         b->stmts.insert(b->stmts.begin() + 1, ast.New<Defer>(b->line, cleanup));
         if (b->brokenat >= 0) ++b->brokenat;
+        if (!open->args.empty()) {
+            auto cancelled = ast.New<Block>(b->line);
+            cancelled->stmts.push_back(ast.New<Yield>(b->line, call(b->line, "task::checkpoint", false), true));
+            b->stmts.insert(b->stmts.begin() + 2, ast.New<IfExpr>(b->line,
+                call(b->line, "task::interrupted", false), cancelled, nullptr));
+            if (b->brokenat >= 0) ++b->brokenat;
+            // A suspended deadline calculation belongs to the enclosing task.
+            // Only open the new group after its absolute instant is available.
+            if (Is<Yield>(open->args.front())) {
+                auto at = open->args.front()->line;
+                auto instant = ast.New<VarDecl>(at, false);
+                instant->names.push_back("#deadline");
+                instant->inits.push_back(open->args.front());
+                open->args.front() = ast.New<Ident>(at, "#deadline");
+                b->stmts.insert(b->stmts.begin(), instant);
+                if (b->brokenat >= 0) ++b->brokenat;
+            }
+        }
         if (b->tail) { b->stmts.push_back(b->tail); b->tail = nullptr; }
         b->stmts.push_back(ast.New<Yield>(b->closebrace, call(b->closebrace, "task::end_group", true), true));
     }

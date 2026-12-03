@@ -1,0 +1,32 @@
+start 1
+start 2
+start 3
+wake 2 at 5000000
+drop 2
+wake 3 at 5000000
+drop 3
+wake 1 at 10000000
+drop 1
+Completed { 6 }
+limit 0
+parent exited 0
+Cancelled { 2 }
+limit 5
+entered
+start 9
+drop 9
+parent exited 5000000
+Cancelled { 2 }
+limit 15
+entered
+start 9
+wake 9 at 5000000
+drop 9
+after inner
+parent exited 5000000
+Completed { 9 }
+Completed { 1 }
+computed at 2000000
+Cancelled { 2 }
+Cancelled { 2 }
+Completed { 9223372036854775807 }

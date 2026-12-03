@@ -250,7 +250,15 @@ inline void DumpBlockBody(string &s, const Block *b, int ind) {
 }
 
 inline void Block::Dump(string &s, int ind) const {
-    if (taskgroup) Append(s, "async scope ", Is<VarDecl>(stmts.front())->names.front(), " ");
+    if (taskgroup) {
+        auto binding = Is<VarDecl>(stmts.front());
+        Append(s, "async scope ", binding->names.front(), " ");
+        if (!binding->inits.empty()) {
+            s += "until ";
+            binding->inits.front()->Dump(s, ind);
+            s += " ";
+        }
+    }
     if (auto vd = MultiAssignOf(this)) {
         for (size_t i = 1; i < stmts.size(); i++) {
             if (i > 1) s += ", ";

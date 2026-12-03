@@ -2703,6 +2703,8 @@ struct Ast {
     vector<Package> packages;
     vector<int> filepkg;                                // Per source, its package.
     int filemodule = -1;       // The configured stdlib/file.goose, including when opened as the entry file.
+    int timemodule = -1;
+    bool IsTimeModule(int fileidx) const { return fileidx >= 0 && fileidx == timemodule; }
     int streammodule = -1;
     bool IsStreamModule(int fileidx) const { return fileidx >= 0 && fileidx == streammodule; }
     int taskmodule = -1;

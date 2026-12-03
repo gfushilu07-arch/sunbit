@@ -33,7 +33,7 @@
 (async_stream_declaration name: (scoped_identifier name: (identifier) @function))
 (async_declaration "async" @keyword.modifier)
 (async_stream_declaration ["async" "coro" "yields"] @keyword.modifier)
-(async_scope_statement ["async" "scope"] @keyword)
+(async_scope_statement ["async" "scope" "until"] @keyword)
 (await_expression "await" @keyword.return)
 (owned_type "own" @keyword.modifier)
 (take_expression "take" @keyword)

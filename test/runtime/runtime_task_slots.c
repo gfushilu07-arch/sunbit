@@ -8,6 +8,7 @@
 #include "../../src/runtime/runtime_impl.h"
 #include "../../src/runtime/runtime_threads.h"
 #include "../../src/runtime/runtime_ext.h"
+#include "../../src/runtime/runtime_os.h"
 #include "../../src/runtime/runtime_tasks.h"
 
 static void check(int ok, const char *what) {

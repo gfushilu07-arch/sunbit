@@ -404,3 +404,35 @@ fn scope(async: i64) -> i64 { return async; }
       (expression_statement
         (return_expression
           (identifier))))))
+
+================================================================================
+Deadline of a lexical task group
+================================================================================
+
+async fn scan() {
+  async scope jobs until time::after_ms(5) { await task::checkpoint(); }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (async_declaration
+    (identifier)
+    (parameters)
+    (block
+      (async_scope_statement
+        (identifier)
+        (call_expression
+          (scoped_identifier
+            (identifier)
+            (identifier))
+          (argument_list
+            (int_literal)))
+        (block
+          (expression_statement
+            (await_expression
+              (call_expression
+                (scoped_identifier
+                  (identifier)
+                  (identifier))
+                (argument_list)))))))))

@@ -321,13 +321,17 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
         ast.sources.emplace_back(path, std::move(contents));
         ast.filepkg.push_back(pkg);
         auto stem = PathStem(path);
-        if (stem == "file" || stem == "task" || stem == "stream") {
+        if (stem == "file" || stem == "task" || stem == "stream" || stem == "time") {
             for (auto &dir : stdlibdirs) {
                 auto candidate = cat(dir, stem, ".goose");
                 if (!available(candidate)) continue;
                 std::error_code ec;
-                if (candidate == path || filesystem::equivalent(path, candidate, ec))
-                    (stem == "file" ? ast.filemodule : stem == "task" ? ast.taskmodule : ast.streammodule) = fileidx;
+                if (candidate == path || filesystem::equivalent(path, candidate, ec)) {
+                    if (stem == "file") ast.filemodule = fileidx;
+                    else if (stem == "time") ast.timemodule = fileidx;
+                    else if (stem == "task") ast.taskmodule = fileidx;
+                    else ast.streammodule = fileidx;
+                }
                 break;
             }
         }

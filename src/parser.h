@@ -2220,6 +2220,11 @@ struct Parser {
                 auto binding = New<VarDecl>(CurLine(), false);
                 binding->names.push_back(ExpectIdent("async scope binding"));
                 Finish(binding);
+                if (lex.tok == T_IDENT && lex.attr == "until") {
+                    lex.Next();
+                    auto expression = Sub(true);
+                    binding->inits.push_back(ParseExpr());
+                }
                 auto body = ParseBlockExpr("async scope");
                 body->line = l;
                 body->taskgroup = true;

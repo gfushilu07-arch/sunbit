@@ -1,13 +1,16 @@
 // A cold task is consumed by its root executor or discarded before entry.
 namespace task;
 
-enum Wait { Checkpoint, Ticket { id: u64 }, GroupEnd { id: u64 }, StreamNext { id: u64 }, StreamClose { id: u64 }, StreamItem { id: u64 }, Failure { code: i64 } }
+enum Wait { Checkpoint, Timer { at: i64 }, Ticket { id: u64 }, GroupEnd { id: u64 }, StreamNext { id: u64 }, StreamClose { id: u64 }, StreamItem { id: u64 }, Failure { code: i64 } }
 enum Unit { Value }
+struct Instant { ns: i64 }
 struct Group { ticket: u64 }
 struct Stream<Y, R> { ticket: u64 }
 struct Join<R> { ticket: u64 }
 enum Outcome<R> { Completed { value: R }, Failed { code: i64 }, Cancelled { reason: i64 } }
 
+const REQUESTED: i64 = 1;
+const DEADLINE: i64 = 2;
 const CLOSED: i64 = -1;
 const CAPACITY: i64 = -2;
 
@@ -21,11 +24,25 @@ extern fn cancel_group(id: u64) -> bool = "gs_task_group_cancel";
 extern fn cancel_job(id: u64) -> bool = "gs_task_request_cancel";
 extern fn cancellation_pending() -> bool = "gs_task_cancelled";
 
+extern fn clock_now() -> i64 = "gs_task_now";
+extern fn after_ms(ms: i64) -> i64 = "gs_task_after_ms";
+extern fn virtual_clock() = "gs_task_use_virtual_clock";
+extern fn deadline(id: u64, at: i64) = "gs_task_set_deadline";
+extern fn sleep_until(at: i64) = "gs_task_sleep_until";
+extern fn cancel_reason() -> i64 = "gs_task_cancel_reason";
+
+fn timer(ms: i64) -> Wait { return Wait.Timer { at: after_ms(ms) }; }
+
 fn checkpoint() -> Wait { return Wait.Checkpoint; }
 fn open_group() -> Group {
     let id = new_group();
     if id == 0 { abort("cannot allocate a task group"); }
     return Group { ticket: id };
+}
+fn open_group(at: Instant) -> Group {
+    let group = open_group();
+    deadline(group.ticket, at.ns);
+    return group;
 }
 fn close_group(g: Group) { close_scope(g.ticket); }
 fn end_group(g: Group) -> Wait { return Wait.GroupEnd { id: g.ticket }; }
@@ -55,10 +72,10 @@ fn failed(step: coro::Iteration<Wait>, code: i64) -> Outcome<Unit> {
     return Outcome<Unit>.Failed { code: code };
 }
 fn cancelled<R>(step: coro::Step<Wait, R>) -> Outcome<R> {
-    return Outcome<R>.Cancelled { reason: 1 };
+    return Outcome<R>.Cancelled { reason: cancel_reason() };
 }
 fn cancelled(step: coro::Iteration<Wait>) -> Outcome<Unit> {
-    return Outcome<Unit>.Cancelled { reason: 1 };
+    return Outcome<Unit>.Cancelled { reason: cancel_reason() };
 }
 
 extern fn new_job(group: u64) -> u64 = "gs_task_spawn";
@@ -91,6 +108,7 @@ fn emit_item<Y>(value: Y) -> Wait {
 fn schedule(wait: Wait) {
     match wait {
         Checkpoint => requeue(),
+        Timer timer => sleep_until(timer.at),
         Ticket ticket => park(ticket.id),
         GroupEnd group => park(group.id),
         StreamNext stream => wait_stream(stream.id, false),
@@ -180,8 +198,17 @@ async fn join_id<R>(id: u64) -> R {
 }
 fn join<R>(h: Join<R>) { return join_id<R>(h.ticket); }
 
-fn run<T>(var operation: T, max_children: u32 = 4294967295) {
+fn run<T>(operation: T, max_children: u32 = 4294967295) {
+    return drive(take operation, max_children, false);
+}
+
+fn run_virtual<T>(operation: T, max_children: u32 = 4294967295) {
+    return drive(take operation, max_children, true);
+}
+
+fn drive<T>(var operation: T, max_children: u32, use_virtual: bool) {
     if !enter(max_children) { abort("cannot start root executor; task::run cannot nest on the same thread"); }
+    if use_virtual { virtual_clock(); }
     defer leave();
     defer dispose(take operation);
     assert(next_ready() != 0 && is_root());

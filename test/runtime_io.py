@@ -31,6 +31,7 @@ def check_reader_closes(exe, base, cc, extra=()):
         ("codegen/async_group_reader", [15, 15, 15],
          sequential((1,)) + [event for n in range(2, 16, 2)
                              for event in (f"+{n}", f"+{n+1}", f"-{n+1}", f"-{n}")]),
+        ("codegen/async_deadline_cleanup", [3, 3, 3], sequential(range(1, 4))),
         ("codegen/async_stream_reader", [7, 7, 7], sequential(range(1, 8))),
         ("codegen/async_reader_failure", [7, 7, 7],
          sequential((1,)) + ["+2", "+3", "-3", "-2", "+4", "+5", "-5", "-4", "+6", "+7", "-7", "-6"]),

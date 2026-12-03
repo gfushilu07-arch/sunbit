@@ -5,6 +5,7 @@
   "patterns": [
     { "include": "#comments" },
     { "include": "#strings" },
+    { "match": "\\b(async\\s+scope)\\b(\\s+[A-Za-z_][A-Za-z0-9_]*\\s+)(until)\\b", "captures": { "1": { "name": "keyword.control.goose" }, "3": { "name": "keyword.control.goose" } } },
     { "match": "\\basync\\s+scope\\b(?=\\s+[A-Za-z_])", "name": "keyword.control.goose" },
     { "match": "\\b(?:async\\b(?=\\s+(?:coro\\s+)?fn\\b)|coro\\b(?=\\s+fn\\b))", "name": "storage.modifier.goose" },
     { "match": "\\broot\\b(?=\\s+struct\\b)", "name": "storage.modifier.goose" },

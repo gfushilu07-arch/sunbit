@@ -456,7 +456,8 @@ module.exports = grammar({
 
     expression_statement: $ => seq(choice($._value_expression, $._jump_expression), ';'),
 
-    async_scope_statement: $ => seq('async', 'scope', field('name', $.identifier), field('body', $.block)),
+    async_scope_statement: $ => seq('async', 'scope', field('name', $.identifier),
+      optional(seq('until', field('deadline', $._expression))), field('body', $.block)),
 
     empty_statement: _ => ';',
 
