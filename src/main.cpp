@@ -54,6 +54,8 @@
 #include "build.h"
 #include "packages.h"
 #include "project.h"
+#include "project_git.h"
+#include "project_lock.h"
 #include "native.h"
 #include "format.h"
 #include "lsp_rpc.h"
@@ -229,7 +231,8 @@ static Diagnostic ImportDiagnostic(const string &file, const Import &imp, const 
 // would have loaded: the names it would have declared are unknown where
 // they are used.
 void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlibdirs,
-                  const string &exedir, const SourceProvider &sources, const ProjectManifest *project) {
+                  const string &exedir, const SourceProvider &sources, const ProjectManifest *project,
+                  ProjectResolution *resolution) {
     auto available = [&](const string &path) {
         return (sources && sources(path)) || FileExists(path);
     };
@@ -261,10 +264,11 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
     // An unused manifest declaration never touches its source or native sidecar.
     auto materialize = [&](const string &name, DeclaredPackage &p) {
         if (p.pkg >= 0) return p.pkg;
-        auto root = PackageRoot(p.source, name);
+        string cachekey;
+        auto root = resolution ? resolution->Load(p.source, name, cachekey) : PackageRoot(p.source, name);
         checkroot(name, root);
         Package package { name, root, false };
-        if (!p.source.ispath) package.cachekey = GitCacheKey(p.source);
+        if (!p.source.ispath) package.cachekey = resolution ? cachekey : GitCacheKey(p.source);
         LoadSidecar(package, false);
         ast.packages.push_back(std::move(package));
         return p.pkg = (int)ast.packages.size() - 1;
@@ -281,7 +285,7 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
         auto builtindir = builtin ? BuiltinSrcDir(*builtin, exedir) : string();
         PackageSource src;
         src.text = be.source;
-        string root;
+        string root, cachekey;
         if (builtin && PathExists(cat(builtindir, be.package, ".goose"))) {
             src.ispath = true;
             src.dir = root = builtindir;
@@ -301,12 +305,12 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
             root = PackageRoot(src, be.package);
         } else {
             src = ParsePackageSource(cat(be.source, "@", be.ref), "");
-            root = PackageRoot(src, be.package);
+            root = resolution ? resolution->Load(src, be.package, cachekey) : PackageRoot(src, be.package);
         }
         checkroot(be.package, root);
         ast.packages.push_back(Package { be.package, root, false });
         auto &p = ast.packages.back();
-        if (!src.ispath) p.cachekey = GitCacheKey(src);
+        if (!src.ispath) p.cachekey = resolution ? cachekey : GitCacheKey(src);
         if (builtin && root == builtindir) p.builtin = BuiltinIndex(builtin);
         LoadSidecar(p, false);
         declared.emplace(be.package, DeclaredPackage { src, (int)ast.packages.size() - 1, 0 });
@@ -367,10 +371,10 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
             try {
                 auto imppkg = pkg;
                 string imppath;
+                PackageSource src;
                 if (!imp.source.empty()) {
                     if (failedpkgs.count(imp.path)) continue;
                     pkgname = imp.path;
-                    PackageSource src;
                     try {
                         src = ParsePackageSource(imp.source, DirOf(path));
                     } catch (CompileError &e) {
@@ -418,10 +422,15 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                                         it->second.line, " declared from a different source, ",
                                         it->second.source.text));
                     } else if (fileidx != 0 && it->second.source.ref != src.ref) {
-                        ast.Warn(LocOf(imp.line),
-                                 cat(ast.packages[pkg].name, " needs the package ", imp.path,
-                                     " at ", src.ref, ", which ", rootpath, ":", it->second.line,
-                                     " declares at ", it->second.source.ref));
+                        if (resolution) {
+                            materialize(it->first, it->second);
+                            resolution->CheckRef(pkg == 0 ? "" : ast.packages[pkg].name, imp.path, src);
+                        } else {
+                            ast.Warn(LocOf(imp.line),
+                                     cat(ast.packages[pkg].name, " needs the package ", imp.path,
+                                         " at ", src.ref, ", which ", it->second.manifest ? project->path : rootpath,
+                                         ":", it->second.line, " declares at ", it->second.source.ref));
+                        }
                     }
                     imppkg = materialize(it->first, it->second);
                     imppath = cat(ast.packages[imppkg].root, imp.path, ".goose");
@@ -494,6 +503,9 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                         }
                     }
                 }
+                if (resolution && pkg != imppkg && !ast.packages[imppkg].stdlib)
+                    resolution->Edge(pkg == 0 || ast.packages[pkg].stdlib ? "" : ast.packages[pkg].name,
+                                     ast.packages[imppkg].name, imp.source.empty() ? nullptr : &src);
                 // What a package requires links after it (§5.5). In a project
                 // a plain import can also refer to a manifest-declared package.
                 if (pkg != imppkg && fileidx != 0 &&
@@ -808,7 +820,7 @@ Commands:
   build      Build an executable or shared library with a C compiler.
   check      Parse and typecheck a program, and run nothing.
   fetch      Fetch the packages a program declares.
-  format     Rewrite @language@ files in the standard layout.
+@lockcommand@  format     Rewrite @language@ files in the standard layout.
   toolchain  Report the C compiler, cmake and git found, and @home@.
   version    Print the compiler's version (or --version).
   lsp        Serve an editor over the Language Server Protocol.
@@ -891,6 +903,16 @@ nothing.
 
 Options:
 )", projectoption, COMPILEOPTIONS);
+    if (sunbit_driver && topic == "lock") return
+R"(usage: bit lock [--project FILE] [--offline]
+
+Record reachable path packages and exact Git commits in bit.lock.
+Matching Git selections in an existing lock are reused.
+
+Options:
+  --project FILE        Read this manifest (default ./bit.project).
+  --offline             Use only cached commits and existing selections.
+)";
     if (topic == "fetch") return
 R"(usage: @cmd@ fetch [--update] file.goose
 
@@ -1042,6 +1064,7 @@ static string DriverText(string text) {
         }
     };
     substitute("@cmd@", DriverName());
+    substitute("@lockcommand@", sunbit_driver ? "  lock       Record exact project dependencies in bit.lock.\n" : "");
     substitute("@home@", HomeVariable());
     substitute("@dir@", HomeDirectoryName());
     substitute("@language@", sunbit_driver ? "Sunbit" : "Goose");
@@ -1178,8 +1201,12 @@ CodeGen::StackConfig StackConfigOf(const vector<string> &cdefines) {
 }
 
 // The commands, in the order the help lists them.
-static const char *const VERBS[] = { "run", "build", "check", "fetch", "format", "toolchain",
-                                     "version", "lsp", "completion", "help" };
+static vector<string> DriverVerbs() {
+    vector<string> verbs { "run", "build", "check", "fetch" };
+    if (sunbit_driver) verbs.push_back("lock");
+    verbs.insert(verbs.end(), { "format", "toolchain", "version", "lsp", "completion", "help" });
+    return verbs;
+}
 
 // The edit distance between two words, for the command a mistyped one meant.
 static size_t EditDistance(string_view a, string_view b) {
@@ -1226,7 +1253,7 @@ static vector<string> HelpOptions(const string &topic) {
 // command's options as its help names them, the help's topics, and .goose
 // files and directories. "" for a shell it does not know.
 static string CompletionScript(const string &shell) {
-    vector<string> verbs(begin(VERBS), end(VERBS));
+    auto verbs = DriverVerbs();
     vector<string> topics = verbs;
     topics.push_back("c");
     topics.push_back("internals");
@@ -1413,7 +1440,7 @@ static string ManPage() {
                       "its build tool and its language server\n.SH SYNOPSIS\n"),
            roff(overview.substr(0, overview.find("\n\n"))),
               ".SH DESCRIPTION\n", roff(body), ".SH COMMANDS\n");
-    for (auto v : VERBS) {
+    for (auto &v : DriverVerbs()) {
         if (string_view(v) == "help") continue;
         Append(s, ".SS ", v, "\n", roff(HelpText(v)));
     }
@@ -1432,7 +1459,7 @@ int Main(int argc, char **argv) {
     auto firstarg = 1;
     if (argc > 1) {
         string v = argv[1];
-        for (auto known : VERBS)
+        for (auto &known : DriverVerbs())
             if (v == known) {
                 verb = v;
                 firstarg = 2;
@@ -1457,7 +1484,7 @@ int Main(int argc, char **argv) {
         string v = argv[1];
         if (v.find_first_of("/\\.") == string::npos && !PathExists(v)) {
             string near;
-            for (auto known : VERBS)
+            for (auto &known : DriverVerbs())
                 if (EditDistance(v, known) <= 2 && near.empty()) near = known;
             fprintf(stderr, "%s: unknown command %s%s (%s help lists the commands)\n", DriverName(), v.c_str(),
                     near.empty() ? "" : cat(": did you mean ", near, "?").c_str(), DriverName());
@@ -1500,7 +1527,7 @@ int Main(int argc, char **argv) {
     if (verb == "lsp") return RunLsp(exe, vector<string>(argv + firstarg, argv + argc));
     if (verb == "format") return RunFormat(vector<string>(argv + firstarg, argv + argc));
     string outname, headername, stdlibdir, shaderfile, shadersource, dumpfile, projectpath;
-    bool projectcommand = sunbit_driver && (verb == "check" || verb == "build" || verb == "run");
+    bool projectcommand = sunbit_driver && (verb == "check" || verb == "build" || verb == "run" || verb == "lock");
     auto dump = false, dumpdocs = false, tokens = false, parseonly = false, specs = false;
     auto nocgen = false;
     auto roundtrip = false, multitest = false;
@@ -1522,6 +1549,10 @@ int Main(int argc, char **argv) {
     vector<string> cdefines, progargs, includenames, files;
     for (int i = firstarg; i < argc; i++) {
         string arg = argv[i];
+        if (verb == "lock" && arg != "--project" && arg != "--offline" && arg != "--diagnostics" && arg != "--color") {
+            fprintf(stderr, "unexpected bit lock argument: %s\n", arg.c_str());
+            return 1;
+        }
         // Everything past `--` belongs to the program being run, not here.
         if (arg == "--") {
             int count = argc;
@@ -1554,7 +1585,7 @@ int Main(int argc, char **argv) {
         else if (sunbit_driver && arg == "--project") {
             if (!projectcommand || !projectpath.empty() || i + 1 == argc || !argv[i + 1][0] ||
                 argv[i + 1][0] == '-') {
-                fprintf(stderr, "bit check, build and run accept one --project FILE\n");
+                fprintf(stderr, "--project takes one manifest on a project command\n");
                 return 1;
             }
             projectpath = argv[++i];
@@ -1790,6 +1821,15 @@ int Main(int argc, char **argv) {
         auto &ast = *astp;
         if (jsondiag) ast.sink = [&](const Diagnostic &d) { found.push_back(d); };
         auto stdlibdirs = StdlibDirs(stdlibdir, exe);
+        if (verb == "lock") {
+            FileLock writer(cat(DirOf(project.path), ".bit.lock.guard"), "waiting for bit lock");
+            ProjectResolution resolution(project);
+            resolution.Read();
+            ParseProgram(ast, filename, stdlibdirs, DirOf(exe), {}, &project, &resolution);
+            if (!ast.errors.empty()) return 1;
+            resolution.Write(ast);
+            return 0;
+        }
         ParseProgram(ast, filename, stdlibdirs, DirOf(exe), {}, projectpath.empty() ? nullptr : &project);
         // The parser reported what it recovered from as it went; nothing
         // further is asked of a program with a syntax error.

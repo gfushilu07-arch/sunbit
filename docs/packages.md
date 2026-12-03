@@ -36,6 +36,14 @@ To use a Git source, declare its name, repository and ref in the manifest,
 for example `git = [["mylib", "https://git.example.org/team/mylib.git", "v1.0"]];`.
 Each package has one source across both lists. Use a Git credential helper
 or an SSH agent for private repositories.
+
+`bit lock` writes `bit.lock` beside the manifest, with one node for each
+reachable package. A Git node records its requested ref, object format and
+full commit ID. A path node records its directory relative to the manifest.
+Commit the lock with the project. Running the same command again retains
+matching Git selections, even if a tag has moved. A root or dependency that
+requests an additional ref at the same commit records that requirement so
+it can be checked offline. The adjacent `.bit.lock.guard` coordinates writers.
 The running program resolves data files from the caller's working directory.
 Passing an explicit source file selects the original file mode.
 `bit lsp` reads the manifest directly inside each workspace folder supplied

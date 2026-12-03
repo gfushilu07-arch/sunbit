@@ -1,0 +1,112 @@
+"""Check a mixed Sunbit dependency graph against local Git repositories."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+
+def check(bit, work):
+    env = {**os.environ, "SUNBIT_HOME": str(work / "cache"), "GIT_ALLOW_PROTOCOL": "file"}
+
+    def run(command, cwd, ok=True):
+        proc = subprocess.run(command, cwd=cwd, env=env, capture_output=True, timeout=90)
+        assert (proc.returncode == 0) == ok, (command, proc.returncode, proc.stdout, proc.stderr)
+        return proc
+
+    repo = work / "git source"
+    repo.mkdir()
+
+    def git(*args):
+        return run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org", *args],
+                   repo).stdout.decode().strip()
+
+    def commit(value):
+        (repo / "leaf.goose").write_text(f"namespace leaf;\nfn value() -> i64 {{ return {value}; }}\n",
+                                         encoding="utf-8")
+        git("add", "leaf.goose")
+        git("commit", "-qm", str(value))
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q", "--object-format=sha1")
+    a = commit(1)
+    git("tag", "-am", "first", "v1")
+    git("tag", "alias")
+    url = repo.as_uri()
+    project = work / "consumer"
+    lib = project / "local"
+    lib.mkdir(parents=True)
+    (project / "main.goose").write_text("import mid;\nfn main() { print(mid::value()); }\n",
+                                       encoding="utf-8")
+    (lib / "mid.goose").write_text(f'namespace mid;\nimport leaf from "{url}@alias";\n'
+                                   'fn value() -> i64 { return leaf::value(); }\n', encoding="utf-8")
+    manifest = project / "bit.project"
+    manifest.write_text('format = 1; name = "consumer"; entry = "main.goose";\n'
+                        f'git = [["leaf", "{url}", "v1"]];\n'
+                        'paths = [["mid", "local"], ["unused", "absent"]];\n', encoding="utf-8")
+    lock = project / "bit.lock"
+    run([bit, "lock", "--project", manifest], work)
+    original = lock.read_bytes()
+    assert original.endswith(b"\n") and b"\r" not in original
+    expected = {"format": 1, "project": {"name": "consumer", "entry": "main.goose"},
+                "roots": ["mid"], "packages": [
+                    {"name": "leaf", "kind": "git", "url": url, "ref": "v1", "objectFormat": "sha1",
+                     "commit": a, "requires": []},
+                    {"name": "mid", "kind": "path", "path": "local",
+                     "requires": [{"name": "leaf", "url": url, "ref": "alias"}]}]}
+    assert json.loads(original) == expected, original
+    b = commit(2)
+    git("tag", "-f", "v1", b)
+    git("tag", "-f", "alias", b)
+    run([bit, "lock", "--offline"], project)
+    run([bit, "lock"], project)
+    assert lock.read_bytes() == original
+    # A malformed or conflicting old lock must survive the failed command.
+    for bad in (original.replace(b'"format": 1', b'"format": 1, "format": 1'),
+                original.replace(b'"roots": ["mid"]', b'"roots": ["missing"]'),
+                original.replace(a.encode(), b"short")):
+        lock.write_bytes(bad)
+        assert bad != original
+        run([bit, "lock"], project, ok=False)
+        assert lock.read_bytes() == bad
+    lock.write_bytes(original)
+    previous = (lib / "mid.goose").read_text(encoding="utf-8")
+    (lib / "mid.goose").write_text(previous.replace("@alias", "@newtag"), encoding="utf-8")
+    git("tag", "newtag", b)
+    mismatch = run([bit, "lock"], project, ok=False)
+    assert b"conflicting commits" in mismatch.stderr and lock.read_bytes() == original, mismatch
+
+    # A full SHA-256 commit can be locked directly. It must not share the
+    # abbreviated-commit cache or be interpreted as a branch name.
+    repo = work / "sha256 source"
+    repo.mkdir()
+    git("init", "-q", "--object-format=sha256")
+    sha256 = commit(3)
+    manifest.write_text('format = 1; name = "consumer"; entry = "main.goose";\n'
+                        f'git = [["leaf", "{repo.as_uri()}", "{sha256}"]];\n', encoding="utf-8")
+    (project / "main.goose").write_text("import leaf;\nfn main() {}\n", encoding="utf-8")
+    run([bit, "lock"], project)
+    node, = json.loads(lock.read_bytes())["packages"]
+    assert node["objectFormat"] == "sha256" and node["commit"] == sha256 and len(sha256) == 64, node
+    snapshot = lock.read_bytes()
+    invalid = json.loads(snapshot)
+    invalid["packages"][0]["commit"] = "1" * 64
+    lock.write_text(json.dumps(invalid), encoding="utf-8")
+    result = run([bit, "lock"], project, ok=False)
+    assert b"differs from the requested object" in result.stderr, result
+    lock.write_bytes(snapshot)
+
+    (project / "main.goose").write_text("fn main() {}\n", encoding="utf-8")
+    run([bit, "lock", "--offline"], project)
+    empty = json.loads(lock.read_bytes())
+    assert empty["roots"] == [] and empty["packages"] == [], empty
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--exe", type=Path, required=True)
+    args = parser.parse_args()
+    with TemporaryDirectory() as tmp:
+        check(args.exe.resolve(), Path(tmp).resolve())
+    print("Sunbit project dependency lock checks passed")

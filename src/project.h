@@ -9,7 +9,7 @@ struct ProjectPackage {
 };
 
 struct ProjectManifest {
-    string path, name, entry;
+    string path, name, entry, contents;
     map<string, ProjectPackage> packages;
 };
 
@@ -30,13 +30,12 @@ inline bool ProjectUrlHasCredentials(const string &url) {
 inline ProjectManifest ReadProject(const string &path, const SourceProvider &sources = {}) {
     ProjectManifest project;
     project.path = ForwardSlashes(AbsolutePath(path));
-    string source;
     if (auto overlay = sources ? sources(project.path) : nullptr) {
-        source = *overlay;
-        StripBom(source);
-    } else if (!LoadSource(project.path, source))
+        project.contents = *overlay;
+        StripBom(project.contents);
+    } else if (!LoadSource(project.path, project.contents))
         throw CompileError { cat("cannot read project manifest: ", project.path) };
-    auto file = ParseBuildFile(project.path, source);
+    auto file = ParseBuildFile(project.path, project.contents);
     file.CheckKeys({ "format", "name", "entry", "paths", "git" });
     auto required = [&](const string &key) -> const BuildValue & {
         auto value = file.Get(key);

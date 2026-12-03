@@ -147,9 +147,9 @@ inline bool WriteFileMakingDirs(const string &path, const string &text) {
     filesystem::create_directories(filesystem::path(path).parent_path(), ec);
     auto f = fopen(path.c_str(), "wb");
     if (!f) return false;
-    fwrite(text.data(), 1, text.size(), f);
-    fclose(f);
-    return true;
+    auto written = fwrite(text.data(), 1, text.size(), f);
+    auto closed = fclose(f);
+    return written == text.size() && closed == 0;
 }
 
 // Writes `text` to `path` unless the file holds it already, so that its
