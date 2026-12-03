@@ -315,4 +315,16 @@ async fn first_only() -> i64 {
 3. `await stream::close(take s)` 消费句柄。正常组出口也要先关闭未消费完的流，避免等待一个没有下一次请求的生产者。请求关闭、业务失败和父组取消分别保存原因。任何退出都先清理已转入的 Reader 和嵌套任务，再公布终态。
 4. 用同一组用例覆盖零次 next、只取第一项、逐项取完、连续请求终态、生产者等待中取消、消费者提前返回及槽复用。用宿主文件计数核对关闭一次和清理先后，然后接虚拟计时器、有界通道与 select。C4 将真实 I/O 通知接到相同的等待入口。
 
+#### 消费者能观察到的退出结果（拟议）
+
+| 调用顺序 | 消费者及父任务的结果 |
+| --- | --- |
+| 创建流，直接关闭 | 冷生产者交还已接收的实参，函数体进入次数为零。关闭完成后父任务继续。 |
+| `next` 领到 `Yield(20)`，随后关闭 | `pieces` 打印一次 `closed`。`first_only` 的根结果为 `Completed(20)`。提前结束消费只关闭该生产者，同组其他任务继续。 |
+| 连续调用三次 `next` | 依次取得 `Yield(20)`、`Yield(22)`、`Done(42)`。消费者看到 `Done` 时，生产者的清理已经完成。此时 `close(take s)` 可正常归还句柄。 |
+| 取得 `Done` 后用同一句柄再调 `next` | 在这次调用处报告任务级错误 `task::CLOSED`。终值只转移一次，即使结果是可复制的整数。显式 `close(take s)` 后再使用原绑定由所有权检查拒绝。 |
+| 在等待中收到生产者失败或父组取消 | 已提交的生产者失败沿 `next` 或组出口传播。父组取消则按组的取消规则退出。两条路径都要等在途操作交还缓冲区，再运行已登记的清理。 |
+
+`max_children` 的预算由子任务和已登记的流共用。消费 `Done` 后可以立即释放生产者帧及结果存储，消费句柄保留“已领取终值”的状态。显式关闭或组出口归还流所占的槽。以容量 1 验收时，程序关闭第一个流后应能立即创建第二个流，第一代票据的迟到通知不得唤醒第二代消费者。
+
 futures-rs 0.3.31 在 `futures-core/src/stream.rs` 区分等待、交付和结束。Swift 6.0 已实施的 SE-0421 说明了迭代器驱动者的隔离要求。Python 3.6 的 PEP 525 规定生成器提前退出时的异步关闭。Sunbit 借用这三项约束，把生产者归到已有词法组，复用 C 驱动入口和任务槽，无需额外语言运行时。[futures-rs 的 Stream](https://github.com/rust-lang/futures-rs/blob/0.3.31/futures-core/src/stream.rs) · [Swift SE-0421](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0421-generalize-async-sequence.md) · [PEP 525 的关闭协议](https://peps.python.org/pep-0525/#finalization)
