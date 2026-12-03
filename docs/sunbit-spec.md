@@ -39,6 +39,8 @@ Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调
 
 `import channel` 提供同一根执行器内的有界通道。`let tx, rx = channel::bounded<T>(capacity);` 同时取得 `own channel::Sender<T>` 与 `own channel::Receiver<T>`，正容量按消息个数计算。`channel::clone(endpoint)` 新建独立端点，`channel::close(take endpoint)` 消费一端。`await channel::send(tx, v)` 返回 Sent 或携带未提交值的 Closed；`await channel::recv(rx)` 返回 Item 或 Closed。最后一个发送端关闭后仍可读完已提交的队列。发送方、接收方分别按 FIFO 等待，取消撤销未提交的操作。`channel::readable(rx)` 供 select 观察数据或发送侧结束。当前消息支持无 owner、无引用和索引依赖的非空定长值。手写穷举 `task::Wait` 的调试工具需覆盖新增的 Channel 事件，普通 await 由标准库负责分派。[运行用例](../test/codegen/async_channel.goose) · [端点所有权与诊断](../test/errors_tc/async_channel_ownership.goose)
 
+若根任务已挂起、所有任务都在等待，且执行器没有可交付的事件或定时器，根结果为 `Failed { code: task::STALLED }`（−3）。任务组先清理子任务和已登记的资源。尚有期限时照常等待期限，返回相应的取消原因。[互等、清理顺序与期限用例](../test/codegen/async_channel_stalled.goose)
+
 ## 已知失败与修复顺序
 
 按固定提交的夹具首行计数，共 **19** 个：11 个应拒绝却被接受，5 个合法程序在类型检查阶段遭拒，2 个合法程序在 C 生成阶段报错，1 个程序在特定优化级别产生错误输出。同一夹具可以在多个后端或优化级别各记录一次 XFAIL。表中条款是正确行为的依据，分级是 Sunbit 对候选包的处置建议。[上游测试判定规则](testing.md#known-fixture-failures)

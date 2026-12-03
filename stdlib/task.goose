@@ -14,6 +14,7 @@ const REQUESTED: i64 = 1;
 const DEADLINE: i64 = 2;
 const CLOSED: i64 = -1;
 const CAPACITY: i64 = -2;
+const STALLED: i64 = -3;
 
 extern fn enter(max_children: u32) -> bool = "gs_task_enter";
 extern fn leave() = "gs_task_leave";

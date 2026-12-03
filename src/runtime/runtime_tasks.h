@@ -4,8 +4,8 @@
 enum gs_task_kind { GS_TASK_FREE, GS_TASK_JOB, GS_TASK_GROUP, GS_TASK_CHANNEL, GS_TASK_SENDER, GS_TASK_RECEIVER };
 enum gs_task_state { GS_TASK_READY, GS_TASK_RUNNING, GS_TASK_WAITING, GS_TASK_IDLE, GS_TASK_ENDED };
 enum gs_task_cancel_reason { GS_CANCEL_REQUESTED = 1, GS_CANCEL_DEADLINE = 2 };
-/* Codes exposed as task::CLOSED and task::CAPACITY. */
-enum gs_task_error_code { GS_TASK_CLOSED = -1, GS_TASK_CAPACITY = -2 };
+/* Error codes exposed by stdlib/task.goose. */
+enum gs_task_error_code { GS_TASK_CLOSED = -1, GS_TASK_CAPACITY = -2, GS_TASK_STALLED = -3 };
 
 enum gs_ready_kind { GS_READY_TIMER = 1, GS_READY_FINISHED = 2, GS_READY_READABLE = 3 };
 
@@ -226,7 +226,15 @@ GS_API uint64_t gs_task_next(void) {
             gs_os_sleep_ms(remaining / 1000000 + (remaining % 1000000 != 0));
         }
     }
-    if (!gs_tasks.head) return 0;
+    if (!gs_tasks.head) {
+        /* Timers are currently the only event source outside the ready
+           queue. No task can satisfy another wait in this root. Return
+           through its normal failure path so suspended frames get cleaned. */
+        gs_task_slot *root = gs_task_lookup(gs_tasks.root);
+        if (!root || root->state != GS_TASK_WAITING) return 0;
+        if (!root->failed) { root->failed = 1; root->error = GS_TASK_STALLED; }
+        gs_task_enqueue(root);
+    }
     gs_task_slot *s = &gs_tasks.slots[gs_tasks.head - 1];
     gs_tasks.head = s->next;
     if (!gs_tasks.head) gs_tasks.tail = 0;

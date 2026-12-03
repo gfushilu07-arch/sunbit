@@ -1,0 +1,10 @@
+reader released
+parent released
+Failed { -3 }
+observer released
+Failed { -3 }
+writer released
+Failed { -3 }
+deadline released at 2000000
+Cancelled { 2 }
+-3

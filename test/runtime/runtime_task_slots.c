@@ -180,6 +180,22 @@ static void channel_requests(void) {
     check(!gs_tasks.head, "late close does not enqueue a cancelled request twice");
     gs_task_leave();
 
+    check(gs_task_enter(0), "stalled receiver");
+    root = gs_task_next();
+    domain = gs_task_domain();
+    tx = gs_channel_open(1, sizeof received, &rx);
+    gs_channel_stage_recv(domain, rx, sizeof received);
+    gs_channel_park(root);
+    check(gs_task_next() == root && gs_task_failed() && gs_task_error() == GS_TASK_STALLED,
+          "no runnable jobs or events left");
+    check(!gs_task_lookup(root)->transfer.payload && !gs_task_lookup(root)->transfer.linked,
+          "wake for stalled root withdraws its receive");
+    gs_channel_close(domain, rx, 0);
+    gs_channel_close(domain, tx, 1);
+    check(!gs_tasks.head && !gs_channel_endpoint(domain, rx, GS_TASK_RECEIVER),
+          "stalled root can close without a late wake");
+    gs_task_leave();
+
     check(gs_task_enter(0), "cancel after a receive committed");
     root = gs_task_next();
     domain = gs_task_domain();
