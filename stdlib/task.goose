@@ -135,6 +135,19 @@ extern fn new_job(group: u64) -> u64 = "gs_task_spawn";
 extern fn is_root() -> bool = "gs_task_is_root";
 extern fn install(id: u64) = "gs_task_install";
 extern fn tick() = "gs_task_tick";
+extern fn frame_limit(limit: u32) = "gs_task_set_frame_limit";
+extern fn reserve_call<T, R>() -> u64 = "gs_task_activation_reserve";
+extern fn install_call(id: u64) = "gs_task_activation_install";
+extern fn save_call<T>(id: u64, value: T) = "gs_task_activation_save";
+extern fn load_call<T>(id: u64) -> T = "gs_task_activation_take";
+extern fn call_result<R>() -> R = "gs_task_activation_result";
+extern fn ignore_call_result() = "gs_task_activation_ignore";
+extern fn has_call() -> bool = "gs_task_has_call";
+extern fn pop_call(id: u64, completed: bool) = "gs_task_call_pop";
+extern fn fail_call(code: i64) = "gs_task_call_fail";
+extern fn close_calls() = "gs_task_activation_close";
+extern fn pack_cold<T, Storage>(frame: T) -> Storage = "gs_task_pack_cold";
+extern fn expand_cold<Storage, T>(args: Storage) -> T = "gs_task_expand_cold";
 extern fn save_box<T>(id: u64, value: T) = "gs_task_box_save";
 extern fn take_box<T>(id: u64) -> T = "gs_task_box_take";
 extern fn park(id: u64) = "gs_task_wait";
@@ -181,6 +194,52 @@ fn store_result<R>(id: u64, step: coro::Step<Wait, R>) {
     }
 }
 fn store_result(id: u64, step: coro::Iteration<Wait>) { save_box(id, Unit.Value); }
+
+fn store_call_result<R>(id: u64, event: coro::Step<Wait, R>) {
+    match event {
+        Done result => save_call(id, result.value),
+        Yield => abort("recursive call has no result"),
+    }
+}
+fn store_call_result(id: u64, event: coro::Iteration<Wait>) { save_call(id, Unit.Value); }
+
+fn service_call<T>(id: u64, mode: i64) {
+    if mode == 0 { install_call(id); return; }
+    var operation = load_call<T>(id);
+    if mode == 2 { dispose(take operation); pop_call(id, false); return; }
+    let event = poll(operation);
+    match event {
+        Done => {
+            dispose(take operation);
+            store_call_result(id, event);
+            pop_call(id, true);
+            requeue();
+        },
+        Yield signal => {
+            match signal.value {
+                Failure err => {
+                    dispose(take operation);
+                    fail_call(err.code);
+                    pop_call(id, false);
+                    requeue();
+                },
+                _ => {
+                    save_call(id, take operation);
+                    if interrupted() { requeue(); }
+                    else { schedule(signal.value); }
+                },
+            }
+        },
+    }
+}
+
+fn push_call<T, R>(operation: T) -> Wait {
+    let id = reserve_call<T, R>();
+    if id == 0 { discard(take operation); return checkpoint(); }
+    save_call(id, take operation);
+    service_call<T>(id, 0);
+    return checkpoint();
+}
 
 // Mode 0 registers this specialization. Later ticks move its frame out of the
 // executor slot, then return exactly one result or one suspended frame to it.
@@ -254,21 +313,22 @@ async fn join_id<R>(id: u64) -> R {
 }
 fn join<R>(h: Join<R>) { return join_id<R>(h.ticket); }
 
-fn run<T>(operation: T, max_children: u32 = 4294967295) {
-    return drive(take operation, max_children, false);
+fn run<T>(operation: T, max_children: u32 = 4294967295, max_frames: u32 = 65536) {
+    return drive(take operation, max_children, false, max_frames);
 }
 
-fn run_virtual<T>(operation: T, max_children: u32 = 4294967295) {
-    return drive(take operation, max_children, true);
+fn run_virtual<T>(operation: T, max_children: u32 = 4294967295, max_frames: u32 = 65536) {
+    return drive(take operation, max_children, true, max_frames);
 }
 
-fn start_root(max_children: u32, use_virtual: bool) {
+fn start_root(max_children: u32, use_virtual: bool, max_frames: u32) {
     if !enter(max_children) { abort("cannot start root executor; task::run cannot nest on the same thread"); }
     if use_virtual { virtual_clock(); }
+    frame_limit(max_frames);
 }
 
-fn drive<T>(operation: T, max_children: u32, use_virtual: bool) {
-    start_root(max_children, use_virtual);
+fn drive<T>(operation: T, max_children: u32, use_virtual: bool, max_frames: u32) {
+    start_root(max_children, use_virtual, max_frames);
     defer leave();
     return drive_entered(take operation);
 }
@@ -279,8 +339,8 @@ fn copy_site(kind: u8) -> SourceSite {
     return SourceSite { file: file, line: line };
 }
 
-fn run_report<T>(operation: T, max_children: u32 = 4294967295, virtual_time: bool = false) {
-    start_root(max_children, virtual_time);
+fn run_report<T>(operation: T, max_children: u32 = 4294967295, virtual_time: bool = false, max_frames: u32 = 65536) {
+    start_root(max_children, virtual_time, max_frames);
     defer leave();
     report_begin();
     let outcome = drive_entered(take operation);
@@ -296,6 +356,7 @@ fn run_report<T>(operation: T, max_children: u32 = 4294967295, virtual_time: boo
 
 fn drive_entered<T>(var operation: T) {
     defer dispose(take operation);
+    defer close_calls();
     assert(next_ready() != 0 && is_root());
     var event = poll(operation);
     loop {
@@ -318,7 +379,7 @@ fn drive_entered<T>(var operation: T) {
         }
         loop {
             assert(next_ready() != 0);
-            if is_root() { break; }
+            if is_root() && !has_call() { break; }
             tick();
         }
         if failure_pending() { return failed(event, failure_code()); }

@@ -17,6 +17,7 @@ struct CoroutineLowering {
     TypeExpr *step;
     TypeExpr *input;
     unordered_map<VarDef *, string_view> fields;
+    unordered_map<VarDef *, TypeExpr *> coldslots;
     vector<Block *> states;
     set<int> continuations;
     map<int, vector<Defer *>> suspendedcleanups;
@@ -121,16 +122,41 @@ struct CoroutineLowering {
     }
 
     void Allocate(VarDef *v) {
+        auto storage = v->type;
         if (IsOwnedFrame(v->type) && source->sf->isasync && v->type->struc->st->coroframe->sf->isasync) {
             auto child = v->type->struc->st->coroframe;
-            if (tc.coroutines.at(child).checking)
-                tc.Error(v->line, "recursive task storage requires an indirect task frame");
-            tc.FinishCoroutine(child);
+            auto &called = tc.coroutines.at(child);
+            if (called.checking || tc.HasAwaitPath(child, source)) {
+                // A cold operation consists solely of its evaluated arguments
+                // and entry PC. Storing its eventual full activation here
+                // would make the enclosing C struct contain itself.
+                if (!called.cold) {
+                    auto st = new SStruct();
+                    ast.structs.push_back(st);
+                    st->coldargs = true;
+                    st->line = st->end = child->sf->line;
+                    st->name = st->qname = ast.Intern(cat("#cold", ast.structs.size()));
+                    auto &original = v->type->struc->st->fields;
+                    st->fields.assign(original.begin(), original.begin() + 1 + child->argtypes.size());
+                    called.cold = ast.StructOf(st, {}, st->line);
+                }
+                coldslots[v] = storage = called.cold;
+            } else tc.FinishCoroutine(child);
         } else if (!IsOwnedHandle(v->type) && !IsOwnedResult(v->type) && !IsGroupHandle(v->type) &&
                    !tc.CoroutineStaticSlice(v->type, v->ref)) CheckStored(v->type, v->line);
         auto name = ast.Intern(cat("#slot", fields.size()));
         fields.emplace(v, name);
-        AddField(name, v->type, v->line);
+        AddField(name, storage, v->line);
+    }
+
+    Node *PackCold(Line l, VarDef *v, Node *value) {
+        auto it = coldslots.find(v);
+        if (it == coldslots.end()) return value;
+        auto pack = ast.New<Call>(l, Id(l, "task::pack_cold"));
+        pack->tyargs = {v->type, it->second};
+        pack->scopeop = true;
+        pack->args.push_back(value);
+        return pack;
     }
 
     bool ContainsTransfer(Node *n, bool include_admission = false) {
@@ -302,6 +328,24 @@ struct CoroutineLowering {
         auto l = y->line;
         auto childtype = y->value->exprtype;
         auto &child = tc.coroutines.at(childtype->struc->st->coroframe);
+        if (y->indirect) {
+            auto result = child.step->enu->args.size() == 2 ? child.step->enu->args[1] :
+                          ast.EnumOf(ast.LookupEnum("task::Unit", {}), {}, false, l);
+            int resume = State(l);
+            continuations.insert(resume);
+            suspendedcleanups[resume] = cleanups;
+            auto receive = ast.New<Call>(l, Id(l, target ? "task::call_result" : "task::ignore_call_result"));
+            receive->scopeop = true;
+            if (target) receive->tyargs.push_back(result);
+            states[resume]->stmts.push_back(StopAtWait(l, resume));
+            states[resume]->stmts.push_back(target ? Write(l, target, receive) : static_cast<Node *>(receive));
+            states[resume]->stmts.push_back(Transition(l, next));
+            auto push = ast.New<Call>(l, Id(l, "task::push_call"));
+            push->scopeop = true;
+            push->tyargs = {childtype, result};
+            push->args.push_back(Copy(y->value));
+            return Deliver(l, 0, push, resume);
+        }
         auto slot = ast.Intern(cat("#child", layout->fields.size()));
         AddField(slot, childtype, l);
         auto drive = [&](SFunction *fn, bool consume) {
@@ -581,7 +625,7 @@ struct CoroutineLowering {
             // Separate initializers bind from left to right. A later one
             // may use an earlier binding or suspend before producing its value.
             for (size_t i = vd->inits.size(); i-- > 0;) {
-                auto store = Write(l, FieldAt(l, fields.at(vd->defs[i])), vd->inits[i]);
+                auto store = Write(l, FieldAt(l, fields.at(vd->defs[i])), PackCold(l, vd->defs[i], vd->inits[i]));
                 next = Lower(store, next, onbreak, oncontinue);
             }
             return next;
@@ -602,15 +646,16 @@ struct CoroutineLowering {
                 values->names[i] = ast.Intern(cat("#result", i));
                 Node *value = Id(l, values->names[i]);
                 if (IsResource(vd->defs[i]->type)) value = ast.New<Take>(l, value);
-                receive->stmts.push_back(Write(l, FieldAt(l, field), value));
+                receive->stmts.push_back(Write(l, FieldAt(l, field), PackCold(l, vd->defs[i], value)));
             }
             b->stmts.push_back(receive);
         } else if (vd) {
             target = FieldAt(l, fields.at(vd->defs[0]));
-            if (!vd->inits.empty()) rhs = vd->inits.front();
+            if (!vd->inits.empty()) rhs = PackCold(l, vd->defs[0], vd->inits.front());
         } else if (auto a = Is<Assign>(n); a && a->op == T_ASSIGN) {
             target = Copy(a->lval);
-            rhs = a->rhs;
+            auto id = Is<Ident>(a->lval);
+            rhs = PackCold(l, id ? id->vdef : nullptr, a->rhs);
         } else if (Is<Defer>(n) || Is<EarlyBlock>(n)) {
             tc.Error(n, "this control construct has no coroutine lowering yet");
         } else {
@@ -785,7 +830,7 @@ struct CoroutineLowering {
             fields.emplace(source->params[i], layout->fields[1 + i].name);
         for (auto n : source->body->stmts) Collect(n);
         Collect(source->body->tail);
-        Ast::CoroutineClone clone { fields, [&](TypeExpr *t) {
+        Ast::CoroutineClone clone { fields, coldslots, [&](TypeExpr *t) {
             tc.WithBindings(source->bindings, [&] { t = tc.Subst(t); });
             return t;
         } };

@@ -1430,6 +1430,7 @@ NODE_END
 NODE(Yield)
     Node *value;
     bool awaits;                 // An executor wait rather than a user delivery.
+    bool indirect = false;       // This specialized await closes a cycle in the call graph.
     Yield(Line l, Node *v, bool awaits = false) : Node(l, NKind), value(v), awaits(awaits) {}
 NODE_END
 
@@ -1620,6 +1621,7 @@ struct SStruct {
     bool taskstream = false;         // A single consumer of a group-owned producer.
     bool taskjoin = false;    // One claim on a result owned by a group.
     FnSpec *coroframe = nullptr; // Specialization that owns this private activation layout.
+    bool coldargs = false;       // Private storage for an unstarted recursive operation.
     TypeExpr *driverref = nullptr; // Unique driver borrow of a frame with a close obligation.
     bool isroot = false;       // Explicit owning layout (docs/design/root_structs.md).
     vector<GenericParam> generics;
@@ -2764,6 +2766,7 @@ struct Ast {
     // During coroutine lowering a cloned identifier can instead name a frame field.
     struct CoroutineClone {
         const unordered_map<VarDef *, string_view> &fields;
+        const unordered_map<VarDef *, TypeExpr *> &coldslots;
         function<TypeExpr *(TypeExpr *)> subst;
     };
     CoroutineClone *coroclone = nullptr;

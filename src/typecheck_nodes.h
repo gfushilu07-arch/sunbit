@@ -704,10 +704,17 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
                 tc.Error(this, "register an async producer with g.stream before reading it");
             tc.NoRelRefCopy(value, operand.type);
             auto child = operand.type->struc->st->coroframe;
-            if (tc.coroutines.at(child).checking)
-                tc.Error(this, "recursive await requires an indirect task frame");
+            auto parent = tc.frames[frameindex].spec;
+            tc.coroutines.at(parent).awaited.insert(child);
+            bool provisional = tc.coroutines.at(child).checking;
+            tc.saw_await_backedge |= provisional;
             tc.FinishCoroutine(child);
+            indirect = tc.HasAwaitPath(child, parent);
             if (!child->rets.empty()) v.type = child->rets.front();
+            else if (provisional) {
+                auto protocol = tc.coroutines.at(child).step;
+                if (protocol->enu->args.size() == 2) v.type = protocol->enu->args[1];
+            }
             if (tc.ChannelFunction(child->sf, "sending_reader") || tc.ChannelFunction(child->sf, "receiving_reader")) {
                 auto reader = tc.ast.StructOf(tc.ast.LookupStruct("file::Reader", {}), {}, line);
                 auto result = tc.ast.LookupEnum(child->sf->name == "sending_reader" ? "channel::SendResult" : "channel::ReceiveResult", {});

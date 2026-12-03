@@ -9,11 +9,18 @@
 #include "../../src/runtime/runtime_threads.h"
 #include "../../src/runtime/runtime_ext.h"
 static int file_closes;
-static int count_fclose(FILE *f) { ++file_closes; return fclose(f); }
+static uint64_t previous_close, last_close;
+static int count_fclose(FILE *f) {
+    ++file_closes;
+    previous_close = last_close;
+    last_close = (uint64_t)(uintptr_t)f;
+    return fclose(f);
+}
 #define fclose count_fclose
 #include "../../src/runtime/runtime_os.h"
 #undef fclose
 #include "../../src/runtime/runtime_tasks.h"
+#include "../../src/runtime/runtime_task_calls.h"
 #include "../../src/runtime/runtime_channels.h"
 
 static void check(int ok, const char *what) {
@@ -296,6 +303,29 @@ static void check_reader_messages(void) {
         gs_task_leave();
         check(file_closes == before + (mode < 2 ? 1 : 2), "each real reader closed once");
     }
+    check(gs_task_enter(0), "reader ring wrap");
+    uint64_t root = gs_task_next(), domain = gs_task_domain(), rx = 0;
+    uint64_t tx = gs_channel_open_readers(2, &rx);
+    uint64_t readers[3] = {test_reader(), test_reader(), test_reader()};
+    for (int i = 0; i < 3; ++i) {
+        if (i == 2) {
+            gs_channel_stage_recv(domain, rx, sizeof(uint64_t));
+            gs_channel_park(root);
+            check(gs_task_next() == root && gs_channel_delivered(), "oldest reader ready");
+            uint64_t token;
+            gs_channel_take(&token, sizeof token);
+            check(token == readers[0] && !gs_file_reader_close(token), "oldest reader consumed");
+        }
+        gs_channel_stage_reader(domain, tx, readers[i]);
+        gs_channel_park(root);
+        check(gs_task_next() == root && gs_channel_delivered(), "wrapped reader enqueued");
+    }
+    int before = file_closes;
+    gs_channel_close(domain, rx, 0);
+    check(file_closes == before + 2 && previous_close == readers[1] && last_close == readers[2],
+          "last receiver closes wrapped, unclaimed readers in FIFO order");
+    gs_channel_close(domain, tx, 1);
+    gs_task_leave();
 }
 
 static void check_failure_report(void) {
@@ -331,7 +361,34 @@ static void check_failure_report(void) {
     }
 }
 
+static unsigned calls_closed;
+static void drop_activation(uint64_t id, int64_t mode, int64_t sp, const gs_loc *at) {
+    (void)sp; (void)at;
+    check(mode == 2, "activation receives one cleanup");
+    uint64_t saved = 0;
+    gs_task_call_load(id, &saved, sizeof saved);
+    check(saved == id, "the top activation owns these bytes");
+    gs_task_call_pop(id, 0);
+    ++calls_closed;
+}
+
+static void check_activation_slots(void) {
+    check(gs_task_enter(0) && gs_task_next(), "root for indirect frames");
+    gs_task_set_frame_limit(4096);
+    for (unsigned i = 0; i < 4096; ++i) {
+        uint64_t id = gs_task_call_reserve(sizeof(uint64_t), 1);
+        check(id != 0 && !gs_tasks.jobs, "recursive await retains one task");
+        gs_task_call_store(id, &id, sizeof id);
+        gs_task_call_bind(id, drop_activation);
+    }
+    check(!gs_task_call_reserve(1, 1) && gs_task_error() == GS_TASK_CAPACITY, "separate frame limit");
+    gs_task_close_calls(0, NULL);
+    check(calls_closed == 4096 && !gs_tasks.frames && !gs_task_has_call(), "all activations retired");
+    gs_task_leave();
+}
+
 int main(void) {
+    check_activation_slots();
     check_reader_messages();
     check_failure_report();
     channel_requests();

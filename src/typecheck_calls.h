@@ -2866,10 +2866,14 @@ inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
     auto sf = spec->sf;
     bool box = ast.IsTaskModule(sf->line.fileidx) &&
                (sf->cname == "gs_task_box_save" || sf->cname == "gs_task_box_take" ||
+               sf->cname == "gs_task_activation_save" || sf->cname == "gs_task_activation_take" ||
                sf->cname == "gs_task_item_save" || sf->cname == "gs_task_item_take");
+    bool activation = ast.IsTaskModule(sf->line.fileidx) &&
+                      (sf->cname == "gs_task_activation_reserve" || sf->cname == "gs_task_activation_result");
+    bool cold = ast.IsTaskModule(sf->line.fileidx) && (sf->cname == "gs_task_pack_cold" || sf->cname == "gs_task_expand_cold");
     bool width = ChannelFunction(sf, "message_width") && sf->cname == "gs_channel_message_width";
     bool channelvalue = ChannelFunction(sf) && (sf->cname == "gs_channel_put_value" || sf->cname == "gs_channel_get_value");
-    if (!width && !channelvalue && !box && !sf->generics.empty())
+    if (!width && !channelvalue && !activation && !cold && !box && !sf->generics.empty())
         Error(sf->line, cat("extern fn ", sf->name, " cannot be generic"));
     // The symbol is written into the C as a name, the prototype's or the
     // pointer's a dynamic extern is called through, so it is a C
@@ -2899,7 +2903,7 @@ inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
         ValidateType(pt, sf->line, VT_PARAM);
         string why;
         bool moving_reader = channelvalue && sf->cname == "gs_channel_put_value" && i == 2 && IsFileReader(pt);
-        if (!box && !moving_reader && (!ExternParamOk(pt, why) || !DylibValueOk(sf, pt, why)))
+        if (!box && !cold && !moving_reader && (!ExternParamOk(pt, why) || !DylibValueOk(sf, pt, why)))
             Error(sf->line, cat("extern fn ", sf->name, ": parameter ", p.name, " of type ",
                                 TypeStr(pt), " cannot cross to C: ", why));
         auto vd = ast.NewVarDef();
@@ -2914,17 +2918,17 @@ inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
         Error(sf->line, cat("extern fn ", sf->name, " returns at most one value"));
     spec->rets.clear();
     for (auto rt : sf->rets) {
-        auto t = box || channelvalue ? SubstOwn(rt, spec->bindings) : Subst(rt);
+        auto t = box || channelvalue || activation || cold ? SubstOwn(rt, spec->bindings) : Subst(rt);
         ValidateType(t, sf->line, VT_LOCAL);
         string why;
         bool moving_reader = channelvalue && sf->cname == "gs_channel_get_value" && IsFileReader(t);
-        if (!box && !moving_reader && (!ExternValueOk(t, why) || !DylibValueOk(sf, t, why)))
+        if (!box && !cold && !moving_reader && (!ExternValueOk(t, why) || !DylibValueOk(sf, t, why)))
             Error(sf->line, cat("extern fn ", sf->name, " cannot return ", TypeStr(t), ": ",
                                 why));
         spec->rets.push_back(t);
     }
     if (box) {
-        bool save = sf->cname == "gs_task_box_save" || sf->cname == "gs_task_item_save";
+        bool save = sf->cname == "gs_task_box_save" || sf->cname == "gs_task_item_save" || sf->cname == "gs_task_activation_save";
         if (spec->argtypes.size() != size_t(save ? 2 : 1) || spec->rets.size() != size_t(save ? 0 : 1) ||
             !TypeEq(spec->argtypes[0], ast.inttypes[IS_U64]) || spec->bindings.size() != 1 ||
             !TypeEq(save ? spec->argtypes[1] : spec->rets[0], spec->bindings[0].second))

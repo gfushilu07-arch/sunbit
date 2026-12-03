@@ -44,6 +44,7 @@ typedef struct {
     gs_task_selection selection;
     gs_channel_request transfer;
     gs_task_trace *trace;
+    struct gs_task_calls *calls;
     uint64_t id, parent, owner, scope, waiting;
     uint32_t next, timer_prev, timer_next;
     int64_t due;
@@ -63,6 +64,8 @@ typedef struct {
     gs_task_slot *slots;
     gs_task_trace root_trace, *last_trace, *report_cursor;
     uint64_t last_sequence;
+    uint64_t last_call;
+    uint32_t frames, frame_limit;
     uint32_t used, capacity, free_head, head, tail, jobs, job_limit;
     uint64_t root, current, domain;
     uint32_t first_timer, last_timer, channel_observers;
@@ -74,6 +77,8 @@ typedef struct {
 static void gs_channel_drop_request(gs_task_slot *s);
 static void gs_channel_dispose_payload(gs_channel_request *r);
 static void gs_channel_discard_ring(gs_task_slot *s);
+static void gs_task_free_calls(struct gs_task_calls *calls);
+static uint8_t gs_task_drive_call(gs_task_slot *s, int64_t sp, const gs_loc *at);
 static int gs_channel_readable(uint64_t receiver);
 
 static GS_TLS gs_task_loop gs_tasks;
@@ -235,6 +240,8 @@ static void gs_task_clear_choices(gs_task_slot *s) {
 }
 
 static void gs_task_release(gs_task_slot *s) {
+    gs_task_free_calls(s->calls);
+    s->calls = NULL;
     gs_task_trace *trace = s->trace;
     if (trace && !trace->recorded) {
         trace->prev->next = trace->next;
@@ -287,6 +294,7 @@ GS_API uint8_t gs_task_enter(uint32_t job_limit) {
 #endif
     gs_tasks.root = root->id;
     gs_tasks.job_limit = job_limit;
+    gs_tasks.frame_limit = 65536;
     gs_task_enqueue(root);
     return 1;
 }
@@ -298,6 +306,7 @@ GS_API void gs_task_leave(void) {
         t = next;
     }
     for (uint32_t i = 0; i < gs_tasks.used; ++i) {
+        gs_task_free_calls(gs_tasks.slots[i].calls);
         if (gs_tasks.slots[i].kind == GS_TASK_CHANNEL) gs_channel_discard_ring(&gs_tasks.slots[i]);
         gs_channel_dispose_payload(&gs_tasks.slots[i].transfer);
         free(gs_tasks.slots[i].box);
@@ -647,9 +656,14 @@ GS_API void gs_task_bind_callback(uint64_t id, gs_task_callback callback) {
 
 GS_API void gs_task_drive_current(int64_t sp, const gs_loc *at) {
     gs_task_slot *s = gs_task_lookup(gs_tasks.current);
-    if (!s || !s->callback || s->state != GS_TASK_RUNNING) abort();
+    if (!s || s->state != GS_TASK_RUNNING) abort();
     s->dropping = s->cancelled || s->failed;
     if (s->dropping && s->transfer.endpoint) gs_channel_drop_request(s);
+    if (s->calls) {
+        if (gs_task_drive_call(s, sp, at)) return;
+        s = gs_task_lookup(gs_tasks.current);
+    }
+    if (!s->callback) abort();
     s->callback(s->id, s->dropping ? 2 : 1, sp, at);
 }
 

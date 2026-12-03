@@ -275,7 +275,20 @@ inline Node *ForLoop::Clone1(Ast &ast) const {
     return f;
 }
 
-inline Node *Take::Clone1(Ast &ast) const { return ast.New<Take>(line, CloneOrNull(ast, binding)); }
+inline Node *Take::Clone1(Ast &ast) const {
+    if (auto id = Is<Ident>(binding); id && ast.coroclone) {
+        auto &slots = ast.coroclone->coldslots;
+        auto it = slots.find(id->vdef);
+        if (it != slots.end()) {
+            auto restore = ast.New<Call>(line, ast.New<Ident>(line, "task::expand_cold"));
+            restore->scopeop = true;
+            restore->tyargs = {it->second, id->vdef->type};
+            restore->args.push_back(binding->Clone(ast));
+            return restore;
+        }
+    }
+    return ast.New<Take>(line, CloneOrNull(ast, binding));
+}
 inline Node *Yield::Clone1(Ast &ast) const { return ast.New<Yield>(line, value->Clone(ast), awaits); }
 
 inline Node *Return::Clone1(Ast &ast) const {

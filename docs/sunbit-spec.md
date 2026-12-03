@@ -25,7 +25,9 @@ Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调
 
 当手动协程接收 Reader，或某个 `yield` 位于已登记的 `defer` 作用域内时，构造调用交付一个必须消费的帧。可用 `defer coro::close(take frame);` 登记关闭，再通过原变量调用 start 或 resume。`coro::close(take frame)` 在冷态逆序归还转入的 Reader，在暂停态逆序执行该路径仍有效的清理，在 Done 后只消费帧。沿分支或通过函数移交帧须维持唯一归属。越过协程边界的间接非局部返回在编译期报错。[可执行的文件用例](../test/codegen/coroutine_owned_reader.goose) · [双向恢复与条件清理](../test/codegen/coroutine_suspended_cleanup.goose) · [帧归属诊断](../test/errors_tc/coroutine_frame_ownership.goose)
 
-导入标准库 `task` 后，顶层 `async fn f(...) -> R` 的调用构造冷任务。可以将它交给 `task::run(f())`，也可以在另一个异步函数里写 `let n = await f();` 或 `return await f();`。具名任务通过 `take` 转移。等待子任务时，检查点返回根执行器；恢复后从同一子帧继续。`task::discard(take op)` 消费尚未进入的冷任务。`task::fail(code)` 退出异步调用链，各层依次清理，调用方收到 `Failed { code }`。普通返回交付 `Completed { value }`，无返回值时 value 为 `task::Unit.Value`。同一线程一次运行一个根。当前工作区使用内嵌子帧，递归 await 会在编译期报错。[嵌套等待](../test/codegen/async_await.goose) · [持有 Reader 的失败路径](../test/codegen/async_reader_failure.goose)
+导入标准库 `task` 后，顶层 `async fn f(...) -> R` 的调用构造冷任务。可以将它交给 `task::run(f())`，也可以在另一个异步函数里写 `let n = await f();` 或 `return await f();`。具名任务通过 `take` 转移。等待子任务时，检查点返回根执行器；恢复后从同一子帧继续。`task::discard(take op)` 消费尚未进入的冷任务。`task::fail(code)` 退出异步调用链，各层依次清理，调用方收到 `Failed { code }`。普通返回交付 `Completed { value }`，无返回值时 value 为 `task::Unit.Value`。同一线程一次运行一个根。无环等待可以内嵌子帧。直接或相互递归的 await 在同一任务上使用独立帧，逐次入队恢复。[嵌套等待](../test/codegen/async_await.goose) · [持有 Reader 的失败路径](../test/codegen/async_reader_failure.goose)
+
+`task::run(op, max_children, max_frames)` 和 `task::run_virtual` 的 `max_frames` 默认为 65,536，限制一个根执行器上同时存活的间接调用帧。递归 await 使用原任务身份；设置 `max_children = 0` 仍可递归。额度耗尽时先清理未启动的调用实参，再返回 `task::CAPACITY`。命名的冷操作保存已求值的实参，`task::discard(take op)` 可在启动前消费它。直接或相互递归中的类型推断若需要完成类型，可在函数签名写明 `-> R`。[深层等待、容量和取消](../test/codegen/async_recursive_await.goose) · [持有文件的递归调用](../test/codegen/async_recursive_reader.goose)
 
 在异步函数内写 `async scope g { … }` 可以建立任务组。`let h = g.spawn(f());` 登记冷任务，`await task::join(take h)` 领取一次结果。正常走到组尾会等待未领取的子任务，提前 return、break 或 continue 会清理离开组的后代。`g.cancel()` 请求整组取消，`task::request_cancel(h)` 只向该子任务及其后代发请求。根收到取消时返回 `Cancelled { reason: 1 }`。可用 `task::run(f(), max_children)` 限制该树的子任务槽数。当前任务失败报告第一份错误码，多个失败的聚合按完整方案继续开发。[可运行的两个子任务](../test/codegen/async_sibling_join.goose) · [任务组契约](design/sunbit-coroutines.md#c3-任务组与取消)
 
@@ -41,7 +43,7 @@ Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调
 
 若根任务已挂起、所有任务都在等待，且执行器没有可交付的事件或定时器，根结果为 `Failed { code: task::STALLED }`（−3）。任务组先清理子任务和已登记的资源。尚有期限时照常等待期限，返回相应的取消原因。[互等、清理顺序与期限用例](../test/codegen/async_channel_stalled.goose)
 
-`let outcome, failures = task::run_report(op());` 返回 `Outcome<R>` 和 `task::Failure[>..]`。两个可选参数分别为子任务数量上限和是否使用虚拟时钟。每条记录含 `sequence`、`code` 及三个源码位置 `created`、`suspended`、`failed`，位置各含文件名和行号。根任务序号为 0，尚无等待的位置为空文件名和第 0 行。同一失败沿 await 链或父组传播只记一次，同轮已提交的独立失败按任务创建顺序排列。组清理结束后可在调用方遍历记录。[标准库](../stdlib/task.goose) · [完整示例](../test/codegen/async_failure_report.goose)
+`let outcome, failures = task::run_report(op());` 返回 `Outcome<R>` 和 `task::Failure[>..]`。可选参数依次为子任务数量上限、是否使用虚拟时钟以及递归等待的帧数上限。每条记录含 `sequence`、`code` 及三个源码位置 `created`、`suspended`、`failed`，位置各含文件名和行号。根任务序号为 0，尚无等待的位置为空文件名和第 0 行。同一失败沿 await 链或父组传播只记一次，同轮已提交的独立失败按任务创建顺序排列。组清理结束后可在调用方遍历记录。[标准库](../stdlib/task.goose) · [完整示例](../test/codegen/async_failure_report.goose)
 
 ## 已知失败与修复顺序
 

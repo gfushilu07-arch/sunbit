@@ -1,0 +1,22 @@
+true
+closed 0
+closed 1
+closed 2
+closed 3
+Completed { 4 } errors 0
+closed 2
+closed 3
+Failed { -2 } errors 1
+origin 0 -2 19
+closed 0
+closed 1
+closed 2
+closed 3
+Cancelled { 2 } errors 0
+closed 0
+closed 1
+closed 2
+closed 3
+Failed { 41 } errors 1
+origin 0 41 13
+true

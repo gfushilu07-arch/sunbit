@@ -171,22 +171,56 @@ inline vector<string> CodeGen::EmitExternCall(Call *c, FnSpec *sp) {
     }
     if (ast.IsTaskModule(sp->sf->line.fileidx) && op.starts_with("gs_task_")) {
         auto an = CallArgNodes(c, sp->argtypes.size());
+        if (op == "gs_task_pack_cold" || op == "gs_task_expand_cold") {
+            auto from = sp->argtypes.front(), to = sp->rets.front();
+            auto value = Snapshot(from, GenXD(an.front(), from));
+            auto result = T();
+            FixedLocal(to, result, "{0}");
+            auto compact = op == "gs_task_pack_cold" ? to : from;
+            for (auto &f : compact->struc->st->fields) {
+                auto member = Sanitize(f.name);
+                L("memcpy(&", result, ".", member, ", &", value, ".", member, ", sizeof(", result, ".", member, "));");
+            }
+            return {result};
+        }
+        if (op == "gs_task_activation_reserve") {
+            auto v = T();
+            auto frame = CT(sp->bindings[0].second);
+            auto result = CT(sp->bindings[1].second);
+            L("uint64_t ", v, " = gs_task_call_reserve(sizeof(", frame, "), sizeof(", result, "));");
+            return {v};
+        }
+        if (op == "gs_task_activation_result") {
+            auto v = T();
+            FixedLocal(sp->rets.front(), v);
+            L("gs_task_call_result(&", v, ", sizeof(", v, "));");
+            return {v};
+        }
+        if (op == "gs_task_activation_ignore") {
+            L("gs_task_call_result(NULL, 0);");
+            return {};
+        }
         if (op == "gs_task_box_save" || op == "gs_task_box_take" ||
+               op == "gs_task_activation_save" || op == "gs_task_activation_take" ||
                op == "gs_task_item_save" || op == "gs_task_item_take") {
             auto id = Snapshot(sp->argtypes[0], GenXD(an[0], sp->argtypes[0]));
             auto v = T();
-            if (op == "gs_task_box_save" || op == "gs_task_item_save") {
+            if (op == "gs_task_box_save" || op == "gs_task_item_save" || op == "gs_task_activation_save") {
                 auto t = sp->argtypes[1];
                 auto value = GenXD(an[1], t);
                 FixedLocal(t, v, value);
-                L(op == "gs_task_box_save" ? "gs_task_save_bytes(" : "gs_task_save_item(", id, ", &", v, ", sizeof(", v, "));");
+                auto put = op == "gs_task_activation_save" ? "gs_task_call_store(" :
+                           op == "gs_task_box_save" ? "gs_task_save_bytes(" : "gs_task_save_item(";
+                L(put, id, ", &", v, ", sizeof(", v, "));");
                 return {};
             }
             FixedLocal(sp->rets[0], v);
-            L(op == "gs_task_box_take" ? "gs_task_take_bytes(" : "gs_task_take_item(", id, ", &", v, ", sizeof(", v, "));");
+            auto get = op == "gs_task_activation_take" ? "gs_task_call_load(" :
+                       op == "gs_task_box_take" ? "gs_task_take_bytes(" : "gs_task_take_item(";
+            L(get, id, ", &", v, ", sizeof(", v, "));");
             return {v};
         }
-        if (op == "gs_task_install") {
+        if (op == "gs_task_install" || op == "gs_task_activation_install") {
             auto &cb = taskcallbacks[curspec];
             if (cb.empty()) {
                 auto &ki = sinfo.at(curspec);
@@ -196,15 +230,15 @@ inline vector<string> CodeGen::EmitExternCall(Call *c, FnSpec *sp) {
                        ki.cname, "(id, mode", ki.needssp ? ", sp" : "", ki.located ? ", at" : "", "); }\n");
             }
             auto id = GenXD(an[0], sp->argtypes[0]);
-            L("gs_task_bind_callback(", id, ", ", cb, ");");
+            L(op == "gs_task_install" ? "gs_task_bind_callback(" : "gs_task_call_bind(", id, ", ", cb, ");");
             return {};
         }
-        if (op == "gs_task_tick" || op == "gs_task_end_scope") {
+        if (op == "gs_task_tick" || op == "gs_task_end_scope" || op == "gs_task_activation_close") {
             string args;
             if (!an.empty()) Append(args, GenXD(an[0], sp->argtypes[0]), ", ");
             taskdispatches.push_back({curspec, {nullptr, stknext, c->line}});
             MarkFlush();
-            L(op == "gs_task_tick" ? "gs_task_drive_current(" : "gs_task_drain_close(",
+            L(op == "gs_task_tick" ? "gs_task_drive_current(" : op == "gs_task_activation_close" ? "gs_task_close_calls(" : "gs_task_drain_close(",
               args, SpTop(), ", ", CallerLoc(c->line), ");");
             MarkReload();
             return {};

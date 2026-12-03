@@ -98,7 +98,7 @@ inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
             Error(st->line, "root structs have no packed byte layout; padding belongs inside a component");
         if (st->fields[i].ispad) continue;
         auto ft = inst->ftypes[i];
-        ValidateType(ft, st->line, st->coroframe && (IsResource(ft) || IsGroup(ft)) ? VT_LOCAL : VT_FIELD);
+        ValidateType(ft, st->line, (st->coroframe || st->coldargs) && (IsResource(ft) || IsGroup(ft)) ? VT_LOCAL : VT_FIELD);
         if (auto zs = ZeroSizeKind(ft))
             Error(st->line, cat("field ", st->fields[i].name, " of struct ", st->name,
                                 " cannot be ", zs, ": ", TypeStr(ft), " (§3.4)"));
@@ -960,7 +960,8 @@ inline void TypeCheck::NoRelRefCopy(Node *n, TypeExpr *t, size_t result, const V
         if (IsOwnedFrame(t) && (Is<Take>(n) || BuiltWhereReceived(n, result, RRU_COPY))) return;
         auto call = Is<Call>(n);
         if (call && call->spec && ast.IsTaskModule(call->spec->sf->line.fileidx) &&
-            call->spec->sf->cname == "gs_task_box_take") return;
+            (call->spec->sf->cname == "gs_task_box_take" || call->spec->sf->cname == "gs_task_activation_take" ||
+             call->spec->sf->cname == "gs_task_expand_cold")) return;
         if (!Is<StructLit>(n) && !(call && call->spec && call->spec->sf->corosource))
             Error(n, "a coroutine frame cannot be copied; resume the original frame");
         return;

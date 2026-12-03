@@ -24,6 +24,9 @@ def check_reader_closes(exe, base, cc, extra=()):
     def sequential(numbers):
         return [f"{sign}{n}" for n in numbers for sign in ("+", "-")]
 
+    def unwind(numbers):
+        return [f"+{n}" for n in numbers] + [f"-{n}" for n in reversed(numbers)]
+
     paused = ["+3", "+4", "-4", "-3"]  # Reader 3 is still live when probe 4 opens.
     paired = ["+9", "+10", "-10", "-9", "+11", "+12", "-11", "-12"]
     cases = [
@@ -32,6 +35,8 @@ def check_reader_closes(exe, base, cc, extra=()):
          sequential((1,)) + [event for n in range(2, 16, 2)
                              for event in (f"+{n}", f"+{n+1}", f"-{n+1}", f"-{n}")]),
         ("codegen/async_deadline_cleanup", [3, 3, 3], sequential(range(1, 4))),
+        ("codegen/async_recursive_reader", [16, 16, 16],
+         sequential((1,)) + unwind(range(2, 6)) + unwind(range(6, 9)) + unwind(range(9, 13)) + unwind(range(13, 17))),
         ("codegen/async_channel_reader", [8, 8, 8],
          sequential((1,)) + ["+2", "+3", "-2", "-3", "+4", "+5", "-4", "-5", "+6", "+7", "-7", "-6"] + sequential((8,))),
         ("codegen/async_stream_reader", [7, 7, 7], sequential(range(1, 8))),

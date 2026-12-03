@@ -2312,9 +2312,10 @@ struct TypeCheck {
     Val CheckNamedCall(Call *c, Ident *id, TypeExpr *expected);
     struct CoroutinePlan {
         SFunction *constructor = nullptr, *resume = nullptr, *start = nullptr, *close = nullptr;
-        TypeExpr *frame = nullptr, *step = nullptr, *input = nullptr;
+        TypeExpr *frame = nullptr, *step = nullptr, *input = nullptr, *cold = nullptr;
         Node *site = nullptr;
         vector<Val> args;
+        unordered_set<FnSpec *> awaited;
         bool checking = false, ready = false, recursiveprotocol = false;
     };
     unordered_map<FnSpec *, CoroutinePlan> coroutines;
@@ -2322,8 +2323,24 @@ struct TypeCheck {
     vector<FnSpec *> coroutineorder;
     size_t checkedcoroutines = 0;
     bool corowitness = false;
+    bool saw_await_backedge = false;
     void DeclareCoroutine(FnSpec *spec, vector<Val> &args, Node *site);
     void FinishCoroutine(FnSpec *spec);
+    bool HasAwaitPath(FnSpec *from, FnSpec *to) {
+        if (from == to) return true;
+        if (!saw_await_backedge) return false;
+        vector<FnSpec *> todo {from};
+        unordered_set<FnSpec *> seen;
+        while (!todo.empty()) {
+            auto f = todo.back();
+            todo.pop_back();
+            if (f == to) return true;
+            if (!seen.insert(f).second) continue;
+            auto &edges = coroutines.at(f).awaited;
+            todo.insert(todo.end(), edges.begin(), edges.end());
+        }
+        return false;
+    }
     void FinishPendingCoroutines();
     bool SameLocalParameters(SFunction *a, SFunction *b);
     vector<SFunction *> LookupLocalFns(string_view name, FnSpec *&env);
