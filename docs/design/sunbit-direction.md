@@ -104,6 +104,31 @@ for count in 10000 1000000; do
 done
 ```
 
+### M4 · 工程模式预览的前后版本对照
+
+2026-12-03，固定 `a697ef0a` 的应用源码和原始 CLI 测试。分别用 `snapshot-a697ef0`、`snapshot-ea3d704` 的 macOS arm64 和 x64 归档执行文件模式的 JIT 和原生测试。四个组合各通过 `logq` 的 74 项检查，以及 `packidx` 的 SHA-1、SHA-256、流式查询、错误处理和离线依赖升级检查。测试核对标准输出、标准错误和退出码，覆盖退出码 0、1、2。x64 通过 Rosetta 运行。新候选版另在 Windows x64、Linux x64、macOS arm64、macOS x64 的托管主机完成解包与工程模式重建，两版归档下载后均以各自的 SHA256SUMS 复核。[上次候选](https://github.com/gfushilu07-arch/sunbit/actions/runs/47086254078) · [工程模式候选](https://github.com/gfushilu07-arch/sunbit/actions/runs/47102950447)
+
+性能测量在 Apple M1、macOS 27.0 arm64 进行。两版使用 Apple Clang 21.0.0、`bit build --offline -O2` 和同一份源码。每个程序预热一次，再交错运行五轮。每轮都逐字节检查输出，并核对退出码和 stderr。吞吐由行数除以耗时中位数计算，RSS 为单个原生进程的峰值中位数。此表记录这台机器的观测值。
+
+| 输入 | 工具链 | 行/秒 | 耗时中位数（ms） | 峰值 RSS（字节） |
+| --- | --- | ---: | ---: | ---: |
+| `logq --count`，100 万条 JSON 日志 | `a697ef0` | 12,135,695 | 82.402 | 2,015,232 |
+| `logq --count`，100 万条 JSON 日志 | `ea3d704` | 12,076,979 | 82.802 | 2,015,232 |
+| `packidx --stdin sha1`，固定索引查询 10 万次 | `a697ef0` | 425,382 | 235.083 | 1,867,776 |
+| `packidx --stdin sha1`，固定索引查询 10 万次 | `ea3d704` | 410,429 | 243.647 | 1,867,776 |
+
+复跑时，将 `previous`、`candidate` 分别设为解包后的两个 `bit` 可执行文件的绝对路径。下列命令从 Git 导出当时的应用与测试。测量脚本同时记录输入的 SHA-256。[测量脚本](../../bench/project_compat.py)
+
+```sh
+fixed=$(mktemp -d)
+git archive a697ef0a examples/logq examples/packidx test/logq_cli.py test/packidx_cli.py test/release_target.py | tar -x -C "$fixed"
+for bit in "$previous" "$candidate"; do
+    python3 "$fixed/test/logq_cli.py" --exe "$bit"
+    python3 "$fixed/test/packidx_cli.py" --exe "$bit"
+done
+python3 bench/project_compat.py --previous "$previous" --candidate "$candidate" --examples "$fixed/examples"
+```
+
 ## M1 签收后的五项设计 · 2026-12-02
 
 12 月 2 日确定了以下两条开发线。协程 C1 到 C5 的候选验收结果和工程线接下来的开发顺序见下节。
