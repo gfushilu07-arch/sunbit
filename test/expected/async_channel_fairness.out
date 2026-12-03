@@ -1,0 +1,11 @@
+received 10
+received 20
+received 12
+Completed { 42 }
+abandoned receiver cleaned
+Completed { 42 }
+Completed { 0 }
+Completed { 20 }
+selection 0 1 at 4000000
+Completed { 8 }
+Failed { -1 }

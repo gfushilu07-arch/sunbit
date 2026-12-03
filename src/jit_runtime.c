@@ -24,6 +24,7 @@ static void gs_jit_exit(int code);
 #include "runtime/runtime_ext.h"
 #include "runtime/runtime_os.h"
 #include "runtime/runtime_tasks.h"
+#include "runtime/runtime_channels.h"
 
 static void gs_jit_exit(int code) {
     gs_task_leave();  /* This program can exit while its root executor is running. */

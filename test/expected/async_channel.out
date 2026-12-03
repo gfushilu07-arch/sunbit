@@ -1,0 +1,6 @@
+readable 0 at 5000000
+Completed { 42 }
+buffered
+closed at 3000000
+Completed { 22 }
+Failed { -2 }

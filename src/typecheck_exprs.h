@@ -654,6 +654,8 @@ inline void TypeCheck::ResolveMemberLValue(LVal &lv, Dot *d) {
     if (IsTaskReady(lv.type) && !ast.IsTaskModule(d->line.fileidx))
         Error(d, "readiness ticket fields are private to the task executor");
     auto t = lv.type;
+    if (IsChannelEnd(t) && !ast.IsChannelModule(d->line.fileidx))
+        Error(d, "the representation of a channel endpoint is private");
     if (IsFileReader(t) && !ast.IsFileModule(d->line.fileidx))
         Error(d, "the representation of an owned file reader is private");
     // Steps the path into the named field of a field run; a frame

@@ -10,6 +10,7 @@
 #include "../../src/runtime/runtime_ext.h"
 #include "../../src/runtime/runtime_os.h"
 #include "../../src/runtime/runtime_tasks.h"
+#include "../../src/runtime/runtime_channels.h"
 
 static void check(int ok, const char *what) {
     if (!ok) { fprintf(stderr, "task slot check failed: %s\n", what); exit(2); }
@@ -126,7 +127,96 @@ static void selection_lifetime(void) {
     }
 }
 
+static void channel_requests(void) {
+    check(gs_task_enter(1), "channel root");
+    uint64_t root = gs_task_next(), domain = gs_task_domain(), rx = 0;
+    uint64_t tx = gs_channel_open(1, sizeof(int64_t), &rx);
+    check(tx && rx && !gs_channel_clone(domain + 1, tx, 1), "foreign endpoint rejected");
+    gs_task_leave();
+
+    check(gs_task_enter(1), "new channel root");
+    root = gs_task_next();
+    domain = gs_task_domain();
+    tx = gs_channel_open(1, sizeof(int64_t), &rx);
+    int64_t first = 20, second = 22, received = 0;
+    gs_channel_stage_send(domain, tx, &first, sizeof first);
+    gs_channel_park(root);
+    check(gs_task_next() == root && gs_channel_delivered(), "buffered first item");
+    uint64_t group = gs_task_group_open(), child = gs_task_spawn(group);
+    gs_channel_stage_send(domain, tx, &second, sizeof second);
+    gs_channel_park(root);
+    check(gs_task_lookup(root)->transfer.linked && gs_task_next() == child, "full ring parks sender");
+    gs_channel_stage_recv(domain, rx, sizeof received);
+    gs_channel_park(child);
+    check(gs_task_next() == child && gs_channel_delivered(), "receive committed");
+    gs_channel_take(&received, sizeof received);
+    check(received == first && !gs_task_lookup(root)->transfer.linked, "oldest sender committed into freed slot");
+    gs_task_finish(0, 0);
+    check(gs_task_next() == root && gs_channel_delivered(), "one wake for a committed send");
+    gs_channel_close(domain, tx, 1);
+    gs_channel_stage_recv(domain, rx, sizeof received);
+    gs_channel_park(root);
+    check(gs_task_next() == root && gs_channel_delivered(), "buffer remains after final sender close");
+    gs_channel_take(&received, sizeof received);
+    check(received == second && gs_channel_readable(rx) == 1, "end-of-channel is readable");
+    gs_channel_close(domain, rx, 0);
+    check(gs_channel_readable(rx) < 0, "retired observation cannot alias a new endpoint");
+    gs_task_drain_close(group, 0, NULL);
+    gs_task_leave();
+
+    check(gs_task_enter(0), "cancel pending receive");
+    root = gs_task_next();
+    domain = gs_task_domain();
+    tx = gs_channel_open(1, sizeof received, &rx);
+    gs_channel_stage_recv(domain, rx, sizeof received);
+    gs_channel_park(root);
+    gs_task_slot *waiting = gs_task_lookup(root);
+    check(waiting->state == GS_TASK_WAITING && waiting->transfer.linked, "receiver waits without polling");
+    gs_task_cancel_job(waiting, GS_CANCEL_REQUESTED);
+    check(!waiting->transfer.linked && !waiting->transfer.payload, "cancel unlinks and frees receiver storage");
+    check(gs_task_next() == root, "cancel resumes receiver once");
+    gs_channel_close(domain, rx, 0);
+    gs_channel_close(domain, tx, 1);
+    check(!gs_tasks.head, "late close does not enqueue a cancelled request twice");
+    gs_task_leave();
+
+    check(gs_task_enter(0), "cancel after a receive committed");
+    root = gs_task_next();
+    domain = gs_task_domain();
+    tx = gs_channel_open(1, sizeof first, &rx);
+    check(gs_channel_try_send(domain, tx, &first, sizeof first) == GS_CHANNEL_DELIVERED, "one ready value");
+    gs_channel_stage_recv(domain, rx, sizeof received);
+    gs_channel_park(root);
+    waiting = gs_task_lookup(root);
+    check(waiting->state == GS_TASK_READY && waiting->transfer.payload, "received value awaits delivery");
+    gs_task_cancel_job(waiting, GS_CANCEL_REQUESTED);
+    check(!waiting->transfer.payload && gs_task_next() == root, "cancel retires an already committed receive");
+    check(gs_channel_try_recv(domain, rx, &received, sizeof received) == GS_CHANNEL_BLOCKED,
+          "committed receive is not rolled back");
+    gs_channel_close(domain, rx, 0);
+    gs_channel_close(domain, tx, 1);
+    gs_task_leave();
+
+    check(gs_task_enter(0), "cancel a non-consuming channel observation");
+    gs_task_use_virtual_clock();
+    root = gs_task_next();
+    domain = gs_task_domain();
+    tx = gs_channel_open(1, sizeof received, &rx);
+    check(gs_task_select_begin(2), "register timer and channel");
+    gs_task_select_add(0, GS_READY_READABLE, domain, rx, 0);
+    gs_task_select_add(1, GS_READY_TIMER, domain, 0, 100);
+    gs_task_select_wait(root);
+    check(gs_tasks.channel_observers == 1 && gs_tasks.first_timer, "both observations armed");
+    gs_task_cancel_job(gs_task_lookup(root), GS_CANCEL_REQUESTED);
+    check(!gs_tasks.channel_observers && !gs_tasks.first_timer, "cancel retires both observations");
+    check(gs_task_next() == root, "one cancellation wake");
+    gs_channel_close(domain, rx, 0);
+    gs_channel_close(domain, tx, 1);
+    gs_task_leave();
+}
+
 int main(void) {
+    channel_requests();
     selection_lifetime();
     stream_slots();
     uint64_t previous = 0;
@@ -170,6 +260,17 @@ int main(void) {
     }
     gs_task_drain_close(group, 0, NULL);
     check(dropped == tree_depth && !gs_tasks.jobs && !gs_tasks.head, "entire tree drained once");
+    gs_task_leave();
+    /* The channel and its sender fit, the second endpoint cannot be
+       allocated. Neither half may be published or left in the slot table. */
+    check(gs_task_enter(0) && gs_task_next(), "pair admission rollback");
+    gs_task_generation = UINT32_MAX - 2;
+    uint64_t unpublished = 99;
+    check(!gs_channel_open(1, sizeof(int64_t), &unpublished) && !unpublished &&
+          gs_task_error() == GS_TASK_CAPACITY, "half-open channel reports capacity");
+    for (uint32_t i = 0; i < gs_tasks.used; ++i)
+        check(gs_tasks.slots[i].id == gs_tasks.root || gs_tasks.slots[i].kind == GS_TASK_FREE,
+              "partial pair retired");
     gs_task_leave();
     puts("task slot generations and wakeups verified");
     return 0;

@@ -1,7 +1,7 @@
 // A cold task is consumed by its root executor or discarded before entry.
 namespace task;
 
-enum Wait { Checkpoint, Selection { ticket: u64 }, Timer { at: i64 }, Ticket { id: u64 }, GroupEnd { id: u64 }, StreamNext { id: u64 }, StreamClose { id: u64 }, StreamItem { id: u64 }, Failure { code: i64 } }
+enum Wait { Checkpoint, Selection { ticket: u64 }, Channel { ticket: u64 }, Timer { at: i64 }, Ticket { id: u64 }, GroupEnd { id: u64 }, StreamNext { id: u64 }, StreamClose { id: u64 }, StreamItem { id: u64 }, Failure { code: i64 } }
 enum Unit { Value }
 struct Ready { kind: u8, domain: u64, ticket: u64, at: i64 }
 struct Instant { ns: i64 }
@@ -69,6 +69,12 @@ async fn select<T>(choices: T) -> i64 {
     await wait;
     return select_result();
 }
+
+fn channel_wait() -> Wait { return Wait.Channel { ticket: current_ticket() }; }
+fn channel_readable(domain: u64, id: u64) -> Ready {
+    return Ready { kind: 3, domain: domain, ticket: id, at: 0 };
+}
+extern fn channel_park(id: u64) = "gs_channel_park";
 
 fn checkpoint() -> Wait { return Wait.Checkpoint; }
 fn open_group() -> Group {
@@ -146,6 +152,7 @@ fn schedule(wait: Wait) {
     match wait {
         Checkpoint => requeue(),
         Selection registration => select_wait(registration.ticket),
+        Channel registration => channel_park(registration.ticket),
         Timer timer => sleep_until(timer.at),
         Ticket ticket => park(ticket.id),
         GroupEnd group => park(group.id),

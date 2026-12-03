@@ -108,10 +108,13 @@ inline Val TypeCheck::CheckNamedCall(Call *c, Ident *id, TypeExpr *expected) {
     if (cands.empty()) {
         DefaultScopeName(id->name, c, false);
         cands = ast.LookupFunctions(id->name, id->ns);
-        if (ast.IsTaskModule(c->line.fileidx) || ast.IsStreamModule(c->line.fileidx) || ast.IsTimeModule(c->line.fileidx) || c->scopeop) {
+        if (c->resourcecleanup) erase_if(cands, [&](SFunction *sf) { return !ResourceClose(sf); });
+        if (ast.IsTaskModule(c->line.fileidx) || ast.IsStreamModule(c->line.fileidx) || ast.IsTimeModule(c->line.fileidx) || ast.IsChannelModule(c->line.fileidx) || c->scopeop) {
             // The executor dispatches its own protocol. An application may
             // extend the namespace without replacing an internal overload.
             erase_if(cands, [&](SFunction *sf) {
+                if (ast.IsChannelModule(c->line.fileidx) && sf->ns == "channel" && !ast.IsChannelModule(sf->line.fileidx))
+                    return true;
                 return sf->ns == "task" && !ast.IsTaskModule(sf->line.fileidx) &&
                        !(sf->corodriver && sf->corodriver->sf->isasync);
             });
@@ -519,6 +522,17 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
         if (best.sf->name != "discard" && t->struc->st->coroframe->sf->streamitem)
             Error(c, "register an async producer with g.stream before reading it");
     }
+    if (ChannelFunction(best.sf) && !ast.IsChannelModule(c->line.fileidx) &&
+        best.sf->name != "bounded" && best.sf->name != "clone" && best.sf->name != "close" &&
+        best.sf->name != "send" && best.sf->name != "recv" && best.sf->name != "readable")
+        Error(c, "the channel driver is private");
+    if (ChannelFunction(best.sf) && TaskAdmission(best.sf) && InDeferBody())
+        Error(c, "a deferred cleanup cannot open or clone channel endpoints");
+    if (ChannelFunction(best.sf, "bounded")) {
+        auto t = best.bindings.front().second;
+        if (ClassOf(t) != SC_FIXED || !IsFlat(t) || IsResource(t) || HoldsRelRef(t) || HoldsIndexT(t) || ZeroSizeKind(t))
+            Error(c, "a channel message must be a nonempty fixed value without owners, indices or references");
+    }
     if (ast.IsTaskModule(best.sf->line.fileidx) && best.sf->name == "select") {
         auto t = best.paramtypes.front();
         if (IsArrayKind(t, A_FIXED)) t = t->arr->sub;
@@ -528,12 +542,12 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
     if (!c->scopeop && !ast.IsTaskModule(c->line.fileidx) && ast.IsTaskModule(best.sf->line.fileidx) &&
         (best.sf->name == "open_group" || best.sf->name == "close_group" || best.sf->name == "end_group"))
         Error(c, "only an async scope can open or close its task group");
-    if (!c->scopeop && !c->taskdriver && !ast.IsTaskModule(c->line.fileidx) && !ast.IsStreamModule(c->line.fileidx) && !ast.IsTimeModule(c->line.fileidx) && ast.IsTaskModule(best.sf->line.fileidx) &&
+    if (!c->scopeop && !c->taskdriver && !ast.IsTaskModule(c->line.fileidx) && !ast.IsStreamModule(c->line.fileidx) && !ast.IsTimeModule(c->line.fileidx) && !ast.IsChannelModule(c->line.fileidx) && ast.IsTaskModule(best.sf->line.fileidx) &&
         best.sf->name != "run" && best.sf->name != "run_virtual" && best.sf->name != "discard" && best.sf->name != "checkpoint" &&
         best.sf->name != "fail" && best.sf->name != "join" && best.sf->name != "cancel" &&
         best.sf->name != "request_cancel" && best.sf->name != "finished" && best.sf->name != "select" && !TaskSpawn(best.sf))
         Error(c, "the task executor driver is private");
-    if (!c->scopeop && !c->taskdriver && !ast.IsTaskModule(c->line.fileidx) && !ast.IsTimeModule(c->line.fileidx) &&
+    if (!c->scopeop && !c->taskdriver && !ast.IsTaskModule(c->line.fileidx) && !ast.IsTimeModule(c->line.fileidx) && !ast.IsChannelModule(c->line.fileidx) &&
         ((best.sf->corodriver && best.sf->corodriver->sf->isasync) ||
          (best.sf->isextern && ast.IsTaskModule(best.sf->line.fileidx))))
         Error(c, "the task executor driver is private");
@@ -568,7 +582,7 @@ inline Val TypeCheck::ResolveCall(Call *c, vector<SFunction *> &cands, FnSpec *e
             frames.back().isfunval || InDeferBody())
             Error(c, "task::fail must exit its enclosing async fn directly");
         ResourceExit(frames.back().scopebase, frames.back().varbase, false);
-    } else if (TaskSpawn(best.sf) && !frames.empty() && frames.back().sf && !frames.back().sf->corodriver &&
+    } else if (TaskAdmission(best.sf) && !frames.empty() && frames.back().sf && !frames.back().sf->corodriver &&
                !ast.IsTaskModule(c->line.fileidx) && !InDeferBody()) {
         // Admission may fail after the cold frame has taken its arguments.
         // At that point the other live owners need the same exit coverage
@@ -2853,12 +2867,17 @@ inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
     bool box = ast.IsTaskModule(sf->line.fileidx) &&
                (sf->cname == "gs_task_box_save" || sf->cname == "gs_task_box_take" ||
                sf->cname == "gs_task_item_save" || sf->cname == "gs_task_item_take");
-    if (!box && !sf->generics.empty())
+    bool width = ChannelFunction(sf, "message_width") && sf->cname == "gs_channel_message_width";
+    bool channelvalue = ChannelFunction(sf) && (sf->cname == "gs_channel_put_value" || sf->cname == "gs_channel_get_value");
+    if (!width && !channelvalue && !box && !sf->generics.empty())
         Error(sf->line, cat("extern fn ", sf->name, " cannot be generic"));
     // The symbol is written into the C as a name, the prototype's or the
     // pointer's a dynamic extern is called through, so it is a C
     // identifier: a leading underscore allowed, since the symbol is C's
     // own (_exit), and a keyword not, since the C would not compile.
+    if (sf->cname.starts_with("gs_channel_") && !ChannelFunction(sf) &&
+        !(ast.IsTaskModule(sf->line.fileidx) && sf->cname == "gs_channel_park"))
+        Error(sf->line, "the native channel bridge is private");
     if (sf->cname.starts_with("gs_file_reader_") && !FileFunction(sf))
         Error(sf->line, "the native file resource bridge is private");
     if (sf->cname.starts_with("gs_task_") && !ast.IsTaskModule(sf->line.fileidx))
@@ -2894,7 +2913,7 @@ inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
         Error(sf->line, cat("extern fn ", sf->name, " returns at most one value"));
     spec->rets.clear();
     for (auto rt : sf->rets) {
-        auto t = box ? SubstOwn(rt, spec->bindings) : Subst(rt);
+        auto t = box || channelvalue ? SubstOwn(rt, spec->bindings) : Subst(rt);
         ValidateType(t, sf->line, VT_LOCAL);
         string why;
         if (!box && (!ExternValueOk(t, why) || !DylibValueOk(sf, t, why)))

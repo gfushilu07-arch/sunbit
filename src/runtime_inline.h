@@ -4422,6 +4422,14 @@ R"GSRT(GS_API uint8_t gs_os_read_file(sl_u8 path, gs_rref out);
 GS_API uint64_t gs_file_reader_open(sl_u8 path, gs_i64 *error);
 GS_API int64_t gs_file_reader_read(uint64_t token, int64_t max, gs_rref out);
 GS_API int64_t gs_file_reader_close(uint64_t token);
+GS_API uint64_t gs_channel_open(int64_t capacity, int64_t bytes, uint64_t *receiver);
+GS_API uint64_t gs_channel_clone(uint64_t domain, uint64_t id, uint8_t sending);
+GS_API void gs_channel_close(uint64_t domain, uint64_t id, uint8_t sending);
+GS_API void gs_channel_stage_send(uint64_t domain, uint64_t id, const void *value, size_t bytes);
+GS_API void gs_channel_stage_recv(uint64_t domain, uint64_t id, int64_t bytes);
+GS_API void gs_channel_park(uint64_t job);
+GS_API uint8_t gs_channel_delivered(void);
+GS_API void gs_channel_take(void *value, size_t bytes);
 GS_API uint8_t gs_task_enter(uint32_t job_limit);
 GS_API void gs_task_leave(void);
 GS_API uint64_t gs_task_next(void);
@@ -6080,14 +6088,14 @@ GS_API uint8_t gs_slice_pool_trim(gs_rref nodes, void *tree, sl_u8 items, int64_
 R"GSRT(/* Single-threaded structured task executor. A public ticket names a slot and
    its incarnation. The ready list uses indices so growing the table cannot
    invalidate a link. Code that drives a frame can allocate more slots. */
-enum gs_task_kind { GS_TASK_FREE, GS_TASK_JOB, GS_TASK_GROUP };
+enum gs_task_kind { GS_TASK_FREE, GS_TASK_JOB, GS_TASK_GROUP, GS_TASK_CHANNEL, GS_TASK_SENDER, GS_TASK_RECEIVER };
 enum gs_task_state { GS_TASK_READY, GS_TASK_RUNNING, GS_TASK_WAITING, GS_TASK_IDLE, GS_TASK_ENDED };
 enum gs_task_cancel_reason { GS_CANCEL_REQUESTED = 1, GS_CANCEL_DEADLINE = 2 };
 /* Codes exposed as task::CLOSED and task::CAPACITY. */
 enum gs_task_error_code { GS_TASK_CLOSED = -1, GS_TASK_CAPACITY = -2 };
 
 )GSRT"
-R"GSRT(enum gs_ready_kind { GS_READY_TIMER = 1, GS_READY_FINISHED = 2 };
+R"GSRT(enum gs_ready_kind { GS_READY_TIMER = 1, GS_READY_FINISHED = 2, GS_READY_READABLE = 3 };
 
 )GSRT"
 R"GSRT(typedef struct {
@@ -6100,11 +6108,22 @@ R"GSRT(typedef struct {
 R"GSRT(typedef struct {
     gs_task_choice *choices;
     uint32_t count, cursor, winner;
+    uint8_t readable;
 } gs_task_selection;
 
 )GSRT"
 R"GSRT(typedef struct {
+    uint64_t endpoint, channel;
+    uint32_t prev, next;
+    void *payload;
+    size_t bytes;
+    uint8_t sending, linked, result;
+} gs_channel_request;
+
+)GSRT"
+R"GSRT(typedef struct {
     gs_task_selection selection;
+    gs_channel_request transfer;
     uint64_t id, parent, owner, scope, waiting;
     uint32_t next, timer_prev, timer_next;
     int64_t due;
@@ -6125,10 +6144,15 @@ R"GSRT(typedef struct {
     gs_task_slot *slots;
     uint32_t used, capacity, free_head, head, tail, jobs, job_limit;
     uint64_t root, current, domain;
-    uint32_t first_timer, last_timer;
+    uint32_t first_timer, last_timer, channel_observers;
     uint8_t virtual_clock;
     int64_t virtual_now;
 } gs_task_loop;
+
+)GSRT"
+R"GSRT(/* The queue implementation follows the executor in the runtime image. */
+static void gs_channel_drop_request(gs_task_slot *s);
+static int gs_channel_readable(uint64_t receiver);
 
 )GSRT"
 R"GSRT(static GS_TLS gs_task_loop gs_tasks;
@@ -6224,6 +6248,10 @@ R"GSRT(static void gs_task_due(int64_t now);
 
 )GSRT"
 R"GSRT(static void gs_task_clear_choices(gs_task_slot *s) {
+    if (s->selection.readable) {
+        --gs_tasks.channel_observers;
+        s->selection.readable = 0;
+    }
     free(s->selection.choices);
     s->selection.choices = NULL;
     s->selection.count = 0;
@@ -6231,6 +6259,7 @@ R"GSRT(static void gs_task_clear_choices(gs_task_slot *s) {
 
 )GSRT"
 R"GSRT(static void gs_task_release(gs_task_slot *s) {
+    if (s->transfer.endpoint) gs_channel_drop_request(s);
     gs_task_clear_choices(s);
     gs_task_disarm(s);
     uint32_t index = (uint32_t)s->id;
@@ -6247,6 +6276,7 @@ R"GSRT(static void gs_task_release(gs_task_slot *s) {
 
 )GSRT"
 R"GSRT(static void gs_task_enqueue(gs_task_slot *s) {
+    if (s->transfer.endpoint && (s->failed || s->cancelled)) gs_channel_drop_request(s);
     gs_task_clear_choices(s);
     gs_task_disarm(s);
     uint32_t index = (uint32_t)s->id;
@@ -6284,6 +6314,7 @@ R"GSRT(GS_API void gs_task_leave(void) {
         free(gs_tasks.slots[i].box);
         free(gs_tasks.slots[i].item);
         free(gs_tasks.slots[i].selection.choices);
+        free(gs_tasks.slots[i].transfer.payload);
     }
     free(gs_tasks.slots);
     memset(&gs_tasks, 0, sizeof gs_tasks);
@@ -6356,6 +6387,7 @@ R"GSRT(static uint8_t gs_task_group_close(uint64_t id) {
 R"GSRT(static void gs_task_cancel_job(gs_task_slot *job, uint8_t reason) {
     if (job->state == GS_TASK_ENDED) return;
     if (!job->cancelled) job->cancelled = reason;
+    if (job->transfer.endpoint) gs_channel_drop_request(job);
     if (job->state == GS_TASK_WAITING || job->state == GS_TASK_IDLE) gs_task_enqueue(job);
 }
 
@@ -6419,6 +6451,10 @@ R"GSRT(GS_API void gs_task_select_add(int64_t index, uint8_t kind, uint64_t doma
     gs_task_choice *choice = &s->selection.choices[index];
     int local = domain == gs_tasks.domain || (!domain && kind == GS_READY_TIMER && !gs_tasks.virtual_clock);
     choice->kind = local ? kind : 0;
+    if (choice->kind == GS_READY_READABLE && !s->selection.readable) {
+        s->selection.readable = 1;
+        ++gs_tasks.channel_observers;
+    }
     choice->ticket = target;
     choice->at = at;
 }
@@ -6438,15 +6474,17 @@ static void gs_task_probe_choices(gs_task_slot *s, int64_t now) {
             ready = c->at <= now;
             if (c->at < earliest) earliest = c->at;
             timed = 1;
+        } else if (c->kind == GS_READY_READABLE) {
+            ready = gs_channel_readable(c->ticket);
         } else {
             gs_task_slot *job = gs_task_lookup(c->ticket);
             gs_task_slot *group = job && job->kind == GS_TASK_JOB && !job->stream ? gs_task_lookup(job->parent) : NULL;
-            if (c->kind != GS_READY_FINISHED || !group || group->owner != s->id) {
-                if (!s->failed) { s->failed = 1; s->error = GS_TASK_CLOSED; }
-                gs_task_enqueue(s);
-                return;
-            }
-            ready = job->state == GS_TASK_ENDED;
+            ready = c->kind == GS_READY_FINISHED && group && group->owner == s->id ? job->state == GS_TASK_ENDED : -1;
+        }
+        if (ready < 0) {
+            if (!s->failed) { s->failed = 1; s->error = GS_TASK_CLOSED; }
+            gs_task_enqueue(s);
+            return;
         }
         if (ready && winner == UINT32_MAX) winner = i;
         if (++i == set->count) i = 0;
@@ -6639,6 +6677,7 @@ R"GSRT(GS_API void gs_task_drive_current(int64_t sp, const gs_loc *at) {
     gs_task_slot *s = gs_task_lookup(gs_tasks.current);
     if (!s || !s->callback || s->state != GS_TASK_RUNNING) abort();
     s->dropping = s->cancelled || s->failed;
+    if (s->dropping && s->transfer.endpoint) gs_channel_drop_request(s);
     s->callback(s->id, s->dropping ? 2 : 1, sp, at);
 }
 
@@ -6778,6 +6817,274 @@ GS_API void gs_task_drain_close(uint64_t group, int64_t sp, const gs_loc *at) {
         }
     }
     if (!gs_task_group_close(group)) abort();
+}
+)GSRT"
+    ) },
+    { "runtime_channels.h", string_view(
+R"GSRT(/* Bounded fixed-message channels. A direction has one slot per independently
+   closable endpoint. An endpoint's parent names the shared ring by generation.
+   Only its executor may inspect or modify the ring. */
+enum gs_channel_result { GS_CHANNEL_BLOCKED, GS_CHANNEL_DELIVERED, GS_CHANNEL_CLOSED };
+
+)GSRT"
+R"GSRT(typedef struct {
+    size_t capacity, width, head, count;
+    uint32_t senders, receivers;
+    uint32_t head_wait[2], tail_wait[2];  /* receive, send */
+    unsigned char data[];
+} gs_channel_ring;
+
+)GSRT"
+R"GSRT(static gs_task_slot *gs_channel_endpoint(uint64_t domain, uint64_t id, uint8_t kind) {
+    gs_task_slot *e = gs_task_lookup(id);
+    if (!gs_tasks.root || domain != gs_tasks.domain || !e || e->kind != kind) return NULL;
+    return e;
+}
+
+)GSRT"
+R"GSRT(static gs_channel_ring *gs_channel_ring_of(const gs_task_slot *endpoint) {
+    gs_task_slot *channel = gs_task_lookup(endpoint->parent);
+    return (gs_channel_ring *)channel->box;
+}
+
+)GSRT"
+R"GSRT(static uint64_t gs_channel_add_endpoint(uint64_t channel, uint8_t kind) {
+    gs_task_slot *e = gs_task_allocate(kind);
+    if (!e) return 0;
+    e->parent = channel;
+    gs_channel_ring *q = gs_channel_ring_of(e);
+    if (kind == GS_TASK_SENDER) ++q->senders;
+    else ++q->receivers;
+    return e->id;
+}
+
+)GSRT"
+R"GSRT(static uint64_t gs_channel_fail(int64_t code) {
+    gs_task_slot *s = gs_task_lookup(gs_tasks.current);
+    if (s && !s->failed) { s->failed = 1; s->error = code; }
+    return 0;
+}
+
+)GSRT"
+R"GSRT(GS_API uint64_t gs_channel_open(int64_t capacity, int64_t bytes, uint64_t *receiver) {
+    size_t width = (size_t)bytes;
+    *receiver = 0;
+    if (!gs_tasks.current || gs_task_lookup(gs_tasks.current)->dropping) return gs_channel_fail(GS_TASK_CLOSED);
+    if (capacity <= 0 || bytes <= 0 || (uint64_t)bytes > SIZE_MAX ||
+        (uint64_t)capacity > (SIZE_MAX - sizeof(gs_channel_ring)) / width) return gs_channel_fail(GS_TASK_CAPACITY);
+    gs_channel_ring *q = (gs_channel_ring *)malloc(sizeof *q + (size_t)capacity * width);
+    if (!q) return gs_channel_fail(GS_TASK_CAPACITY);
+    memset(q, 0, sizeof *q);
+    q->capacity = (size_t)capacity;
+    q->width = width;
+    gs_task_slot *s = gs_task_allocate(GS_TASK_CHANNEL);
+    if (!s) { free(q); return gs_channel_fail(GS_TASK_CAPACITY); }
+    s->box = q;
+    uint64_t channel = s->id, sender = gs_channel_add_endpoint(channel, GS_TASK_SENDER);
+    if (sender) *receiver = gs_channel_add_endpoint(channel, GS_TASK_RECEIVER);
+    if (!*receiver) {
+        if (sender) gs_task_release(gs_task_lookup(sender));
+        gs_task_release(gs_task_lookup(channel));
+        return gs_channel_fail(GS_TASK_CAPACITY);
+    }
+    return sender;
+}
+
+)GSRT"
+R"GSRT(GS_API uint64_t gs_channel_clone(uint64_t domain, uint64_t id, uint8_t sending) {
+    uint8_t kind = sending ? GS_TASK_SENDER : GS_TASK_RECEIVER;
+    gs_task_slot *e = gs_channel_endpoint(domain, id, kind);
+    if (!e || !gs_tasks.current || gs_task_lookup(gs_tasks.current)->dropping) return gs_channel_fail(GS_TASK_CLOSED);
+    uint64_t copy = gs_channel_add_endpoint(e->parent, kind);
+    return copy ? copy : gs_channel_fail(GS_TASK_CAPACITY);
+}
+
+)GSRT"
+R"GSRT(static void gs_channel_complete(gs_task_slot *job, uint8_t result);
+static void gs_channel_progress(uint64_t channel, uint64_t retired);
+
+)GSRT"
+R"GSRT(GS_API void gs_channel_close(uint64_t domain, uint64_t id, uint8_t sending) {
+    gs_task_slot *e = gs_channel_endpoint(domain, id, sending ? GS_TASK_SENDER : GS_TASK_RECEIVER);
+    if (!e) return;
+    uint64_t channel = e->parent;
+    gs_channel_ring *q = gs_channel_ring_of(e);
+    if (sending) --q->senders;
+    else if (!--q->receivers) q->count = 0;
+    gs_task_release(e);
+    /* Complete requests specific to this clone, including one behind a
+       blocked request on another clone. */
+    uint32_t index = q->head_wait[sending != 0];
+    while (index) {
+        gs_task_slot *job = &gs_tasks.slots[index - 1];
+        index = job->transfer.next;
+        if (job->transfer.endpoint == id) gs_channel_complete(job, GS_CHANNEL_CLOSED);
+    }
+    gs_channel_progress(channel, id);
+    if (!q->senders && !q->receivers) gs_task_release(gs_task_lookup(channel));
+}
+
+)GSRT"
+R"GSRT(static int gs_channel_try_send(uint64_t domain, uint64_t id, const void *value, size_t size) {
+    gs_task_slot *e = gs_channel_endpoint(domain, id, GS_TASK_SENDER);
+    if (!e) return GS_CHANNEL_CLOSED;
+    gs_channel_ring *q = gs_channel_ring_of(e);
+    if (!q->receivers) return GS_CHANNEL_CLOSED;
+    if (size != q->width) abort();
+    if (q->count == q->capacity) return GS_CHANNEL_BLOCKED;
+    size_t tail = q->head >= q->capacity - q->count
+                      ? q->head - (q->capacity - q->count) : q->head + q->count;
+    memcpy(q->data + tail * size, value, size);
+    ++q->count;
+    return GS_CHANNEL_DELIVERED;
+}
+
+)GSRT"
+R"GSRT(static int gs_channel_try_recv(uint64_t domain, uint64_t id, void *dest, size_t size) {
+    gs_task_slot *e = gs_channel_endpoint(domain, id, GS_TASK_RECEIVER);
+    if (!e) return GS_CHANNEL_CLOSED;
+    gs_channel_ring *q = gs_channel_ring_of(e);
+    if (size != q->width) abort();
+    if (!q->count) return q->senders ? GS_CHANNEL_BLOCKED : GS_CHANNEL_CLOSED;
+    memcpy(dest, q->data + q->head * size, size);
+    if (++q->head == q->capacity) q->head = 0;
+    --q->count;
+    return GS_CHANNEL_DELIVERED;
+}
+
+)GSRT"
+R"GSRT(static int gs_channel_readable(uint64_t receiver) {
+    gs_task_slot *e = gs_channel_endpoint(gs_tasks.domain, receiver, GS_TASK_RECEIVER);
+    if (!e) return -1;
+    gs_channel_ring *q = gs_channel_ring_of(e);
+    return q->count != 0 || !q->senders;
+}
+
+)GSRT"
+R"GSRT(static void gs_channel_unlink(gs_task_slot *job) {
+    gs_channel_request *r = &job->transfer;
+    if (!r->linked) return;
+    gs_channel_ring *q = (gs_channel_ring *)gs_task_lookup(r->channel)->box;
+    if (r->prev) gs_tasks.slots[r->prev - 1].transfer.next = r->next;
+    else q->head_wait[r->sending] = r->next;
+    if (r->next) gs_tasks.slots[r->next - 1].transfer.prev = r->prev;
+    else q->tail_wait[r->sending] = r->prev;
+    r->linked = 0;
+    r->prev = r->next = 0;
+}
+
+)GSRT"
+R"GSRT(static void gs_channel_drop_request(gs_task_slot *job) {
+    gs_channel_unlink(job);
+    free(job->transfer.payload);
+    memset(&job->transfer, 0, sizeof job->transfer);
+}
+
+)GSRT"
+R"GSRT(static void gs_channel_complete(gs_task_slot *job, uint8_t result) {
+    gs_channel_request *r = &job->transfer;
+    gs_channel_unlink(job);
+    r->result = result;
+    if (r->sending || result == GS_CHANNEL_CLOSED) {
+        free(r->payload);
+        r->payload = NULL;
+    }
+    gs_task_enqueue(job);
+}
+
+)GSRT"
+R"GSRT(/* Commit only at FIFO heads. Registering a coming operation does not allow
+   it to overtake an older waiter, even when the ring already has room. */
+static void gs_channel_progress(uint64_t channel, uint64_t retired) {
+    gs_channel_ring *q = (gs_channel_ring *)gs_task_lookup(channel)->box;
+    int changed;
+    do {
+        changed = 0;
+        for (int sending = 0; sending <= 1; ++sending) {
+            uint32_t index = q->head_wait[sending];
+            if (!index) continue;
+            gs_task_slot *job = &gs_tasks.slots[index - 1];
+            gs_channel_request *r = &job->transfer;
+            int result = sending ? gs_channel_try_send(gs_tasks.domain, r->endpoint, r->payload, q->width)
+                                 : gs_channel_try_recv(gs_tasks.domain, r->endpoint, r->payload, q->width);
+            if (result == GS_CHANNEL_BLOCKED) continue;
+            gs_channel_complete(job, (uint8_t)result);
+            changed = 1;
+        }
+    } while (changed);
+    if (!gs_tasks.channel_observers) return;
+    for (uint32_t i = 0; i < gs_tasks.used; ++i) {
+        gs_task_slot *s = &gs_tasks.slots[i];
+        if (s->state != GS_TASK_WAITING || !s->selection.readable) continue;
+        for (uint32_t j = 0; j < s->selection.count; ++j) {
+            gs_task_choice *choice = &s->selection.choices[j];
+            if (choice->kind != GS_READY_READABLE) continue;
+            gs_task_slot *e = gs_task_lookup(choice->ticket);
+            if (choice->ticket == retired || (e && e->parent == channel)) {
+                gs_task_probe_choices(s, gs_task_now());
+                break;
+            }
+        }
+    }
+}
+
+)GSRT"
+R"GSRT(static void gs_channel_stage(uint64_t domain, uint64_t id, const void *value, size_t bytes, uint8_t sending) {
+    gs_task_slot *job = gs_task_lookup(gs_tasks.current);
+    if (!job || job->transfer.endpoint) abort();
+    gs_task_slot *e = gs_channel_endpoint(domain, id, sending ? GS_TASK_SENDER : GS_TASK_RECEIVER);
+    if (!e) { gs_channel_fail(GS_TASK_CLOSED); return; }
+    if (gs_channel_ring_of(e)->width != bytes) abort();
+    void *storage = malloc(bytes);
+    if (!storage) { gs_channel_fail(GS_TASK_CAPACITY); return; }
+    if (sending) memcpy(storage, value, bytes);
+    job->transfer.endpoint = id;
+    job->transfer.channel = e->parent;
+    job->transfer.sending = sending;
+    job->transfer.bytes = bytes;
+    job->transfer.payload = storage;
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_channel_stage_send(uint64_t domain, uint64_t id, const void *value, size_t bytes) {
+    gs_channel_stage(domain, id, value, bytes, 1);
+}
+GS_API void gs_channel_stage_recv(uint64_t domain, uint64_t id, int64_t bytes) {
+    gs_channel_stage(domain, id, NULL, (size_t)bytes, 0);
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_channel_park(uint64_t current) {
+    gs_task_slot *job = gs_task_lookup(gs_tasks.current);
+    if (!job || job->id != current || !job->transfer.endpoint) abort();
+    gs_channel_request *r = &job->transfer;
+    gs_channel_ring *q = (gs_channel_ring *)gs_task_lookup(r->channel)->box;
+    uint32_t index = (uint32_t)current, prev = q->tail_wait[r->sending];
+    if (prev) gs_tasks.slots[prev - 1].transfer.next = index;
+    else q->head_wait[r->sending] = index;
+    q->tail_wait[r->sending] = index;
+    r->linked = 1;
+    r->prev = prev;
+    job->state = GS_TASK_WAITING;
+    gs_tasks.current = 0;
+    gs_channel_progress(r->channel, 0);
+}
+
+)GSRT"
+R"GSRT(GS_API uint8_t gs_channel_delivered(void) {
+    gs_task_slot *job = gs_task_lookup(gs_tasks.current);
+    if (!job || !job->transfer.result) abort();
+    uint8_t ok = job->transfer.result == GS_CHANNEL_DELIVERED;
+    if (!ok || job->transfer.sending) gs_channel_drop_request(job);
+    return ok;
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_channel_take(void *value, size_t bytes) {
+    gs_task_slot *job = gs_task_lookup(gs_tasks.current);
+    if (!job || job->transfer.sending || job->transfer.result != GS_CHANNEL_DELIVERED || job->transfer.bytes != bytes) abort();
+    memcpy(value, job->transfer.payload, bytes);
+    gs_channel_drop_request(job);
 }
 )GSRT"
     ) },

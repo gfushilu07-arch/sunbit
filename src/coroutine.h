@@ -64,7 +64,7 @@ struct CoroutineLowering {
         plan.frame = frame = ast.StructOf(layout, {}, line);
         if (source->sf->isasync && ast.taskmodule < 0)
             tc.Error(line, "async fn requires import task from the standard library");
-        if (source->sf->isasync || any_of(source->argtypes.begin(), source->argtypes.end(), IsFileReader) ||
+        if (source->sf->isasync || any_of(source->argtypes.begin(), source->argtypes.end(), IsOwnedHandle) ||
             SuspendsWithDefer(source->sf->body)) {
             layout->driverref = ast.RefTo(frame, line);
             ast.hasresources = true;
@@ -82,12 +82,12 @@ struct CoroutineLowering {
         for (size_t i = 0; i < source->argtypes.size(); ++i) {
             auto &p = source->sf->params[i];
             auto t = source->argtypes[i];
-            if (!IsFileReader(t) && !tc.CoroutineStaticSlice(t, plan.args[i])) CheckStored(t, p.line);
+            if (!IsOwnedHandle(t) && !tc.CoroutineStaticSlice(t, plan.args[i])) CheckStored(t, p.line);
             auto field = ast.Intern(cat("#slot", i));
             AddField(field, t, p.line);
             ctor->params.push_back({ p.name, p.line, t });
             Node *value = Id(p.line, p.name);
-            if (IsFileReader(t)) value = ast.New<Take>(p.line, value);
+            if (IsOwnedHandle(t)) value = ast.New<Take>(p.line, value);
             lit->inits.push_back({ field, value });
         }
         ctor->body->stmts.push_back(Ret(line, lit));
@@ -126,23 +126,23 @@ struct CoroutineLowering {
             if (tc.coroutines.at(child).checking)
                 tc.Error(v->line, "recursive task storage requires an indirect task frame");
             tc.FinishCoroutine(child);
-        } else if (!IsFileReader(v->type) && !IsOpenResult(v->type) && !IsGroupHandle(v->type) &&
+        } else if (!IsOwnedHandle(v->type) && !IsOpenResult(v->type) && !IsGroupHandle(v->type) &&
                    !tc.CoroutineStaticSlice(v->type, v->ref)) CheckStored(v->type, v->line);
         auto name = ast.Intern(cat("#slot", fields.size()));
         fields.emplace(v, name);
         AddField(name, v->type, v->line);
     }
 
-    bool ContainsTransfer(Node *n, bool include_spawn = false) {
+    bool ContainsTransfer(Node *n, bool include_admission = false) {
         if (!n || Is<FnDecl>(n) || Is<FunVal>(n)) return false;
         if (auto c = Is<Call>(n); c && c->spec) {
             auto sf = c->spec->sf;
-            if (tc.TaskFailure(sf) || (include_spawn && tc.TaskSpawn(sf)))
+            if (tc.TaskFailure(sf) || (include_admission && tc.TaskAdmission(sf)))
                 return true;
         }
         if (Is<Yield>(n) || Is<Return>(n) || Is<Break>(n) || Is<Continue>(n)) return true;
         bool found = false;
-        n->Children([&](Node *child) { if (!found) found = ContainsTransfer(child, include_spawn); });
+        n->Children([&](Node *child) { if (!found) found = ContainsTransfer(child, include_admission); });
         return found;
     }
 
@@ -724,8 +724,9 @@ struct CoroutineLowering {
         auto cold = arm(0);
         cold->stmts.push_back(Write(line, FieldAt(line, CoroutinePC), Int(line, CoroutineRunning)));
         for (auto p : source->params) {
-            if (!IsFileReader(p->type)) continue;
-            auto close = ast.New<Call>(p->line, Id(p->line, "file::close"));
+            if (!IsOwnedHandle(p->type)) continue;
+            auto close = ast.New<Call>(p->line, Id(p->line, IsChannelEnd(p->type) ? "channel::close" : "file::close"));
+            close->resourcecleanup = true;
             close->args.push_back(ast.New<Take>(p->line, FieldAt(p->line, fields.at(p))));
             auto cleanup = ast.New<Block>(p->line);
             cleanup->stmts.push_back(close);

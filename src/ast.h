@@ -1114,6 +1114,7 @@ NODE(Call)
     // (TypeCheck::ConstNamesIn).
     bool implicit = false;
     bool intrinsic = false;     // A compiler-generated call with fixed builtin semantics.
+    bool resourcecleanup = false; // Cold frame disposal calls the registered library close.
     bool scopeop = false;       // Lexical task-group entry or exit.
     SFunction *taskdriver = nullptr; // Exact private child driver selected by await lowering.
     // Filled by typecheck: exactly one resolution among these.
@@ -1255,6 +1256,7 @@ NODE_END
 // A { stmt* expr? } sequence; tail is the value-producing trailing expression.
 NODE(Block)
     BCE_WALK
+    bool channelend = false;  // Independently owned standard channel endpoint.
     bool taskgroup = false;  // The first declaration binds the source scope name.
     vector<Node *> stmts;
     Node *tail = nullptr;
@@ -1613,6 +1615,7 @@ struct SStruct {
     Line end;                   // As SFunction::end.
     string_view doc;            // As SFunction::doc.
     bool filereader = false;  // The standard library file resource declaration.
+    bool channelend = false;  // Independently owned standard channel endpoint.
     bool taskgroup = false;   // A capability introduced by an async scope.
     bool taskready = false;          // A library-created, non-consuming observation.
     bool taskstream = false;         // A single consumer of a group-owned producer.
@@ -1769,6 +1772,10 @@ enum SizeClass { SC_FIXED, SC_VARIABLE, SC_RESIZABLE, SC_ROOT };
 inline bool IsFileReader(const TypeExpr *t) {
     return t && t->kind == TY_STRUCT && t->struc->st->filereader;
 }
+inline bool IsChannelEnd(const TypeExpr *t) {
+    return t && t->kind == TY_STRUCT && t->struc->st->channelend;
+}
+inline bool IsOwnedHandle(const TypeExpr *t) { return IsFileReader(t) || IsChannelEnd(t); }
 inline bool IsOpenResult(const TypeExpr *t) {
     return t && t->kind == TY_ENUM && t->enu->en->openresult;
 }
@@ -1780,7 +1787,7 @@ inline bool IsStream(const TypeExpr *t) { return t && t->kind == TY_STRUCT && t-
 inline bool IsTaskReady(const TypeExpr *t) { return t && t->kind == TY_STRUCT && t->struc->st->taskready; }
 inline bool IsGroupHandle(const TypeExpr *t) { return IsJoin(t) || IsStream(t); }
 inline bool IsGroup(const TypeExpr *t) { return t && t->kind == TY_STRUCT && t->struc->st->taskgroup; }
-inline bool IsResource(const TypeExpr *t) { return IsFileReader(t) || IsOpenResult(t) || IsOwnedFrame(t) || IsGroupHandle(t); }
+inline bool IsResource(const TypeExpr *t) { return IsOwnedHandle(t) || IsOpenResult(t) || IsOwnedFrame(t) || IsGroupHandle(t); }
 
 // One checked variable: a global, local, parameter, or binding (for/match/
 // function value). Created per specialization, so generic code has concrete
@@ -2705,6 +2712,8 @@ struct Ast {
     vector<Package> packages;
     vector<int> filepkg;                                // Per source, its package.
     int filemodule = -1;       // The configured stdlib/file.goose, including when opened as the entry file.
+    int channelmodule = -1;
+    bool IsChannelModule(int fileidx) const { return fileidx >= 0 && fileidx == channelmodule; }
     int timemodule = -1;
     bool IsTimeModule(int fileidx) const { return fileidx >= 0 && fileidx == timemodule; }
     int streammodule = -1;

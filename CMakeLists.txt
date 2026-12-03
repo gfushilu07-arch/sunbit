@@ -80,6 +80,7 @@ add_executable(goose
     src/runtime/runtime_ext.h
     src/runtime/runtime_os.h
     src/runtime/runtime_tasks.h
+    src/runtime/runtime_channels.h
     src/runtime/goose.h
     src/gfx.h
 )

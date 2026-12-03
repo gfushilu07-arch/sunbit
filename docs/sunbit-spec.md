@@ -37,6 +37,8 @@ Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调
 
 多路等待写作 `await task::select(a, b, …)`，参数也可以是单个票据或一个定长的票据数组。`time::ready_at(instant)` 观察单调时间，`task::finished(h)` 借用所属组的子任务句柄。返回值是从零开始的胜者序号。同一任务多次面对同时就绪的选项时，从上一次胜者的下一项开始选择。等待结束会注销其他选项，调用方仍可用原句柄 join。已领取结果的旧票据或另一执行器上的子任务票据触发 `task::CLOSED`。在执行器之外创建的定时器票据可用于真实时钟执行器；虚拟时间票据与创建它的根绑定。就绪票据必须由公开观察操作生成。编译器拒绝为它构造默认值，也拒绝将就绪票据或执行器等待事件写入或读出字节映像，包括嵌套在数组或结构中的情况。[就绪顺序与取消](../test/codegen/async_select.goose) · [票据生存期](../test/codegen/async_select_scope.goose) · [跨线程执行器隔离](../test/threads/async_observer_domain.goose)
 
+`import channel` 提供同一根执行器内的有界通道。`let tx, rx = channel::bounded<T>(capacity);` 同时取得 `own channel::Sender<T>` 与 `own channel::Receiver<T>`，正容量按消息个数计算。`channel::clone(endpoint)` 新建独立端点，`channel::close(take endpoint)` 消费一端。`await channel::send(tx, v)` 返回 Sent 或携带未提交值的 Closed；`await channel::recv(rx)` 返回 Item 或 Closed。最后一个发送端关闭后仍可读完已提交的队列。发送方、接收方分别按 FIFO 等待，取消撤销未提交的操作。`channel::readable(rx)` 供 select 观察数据或发送侧结束。当前消息支持无 owner、无引用和索引依赖的非空定长值。手写穷举 `task::Wait` 的调试工具需覆盖新增的 Channel 事件，普通 await 由标准库负责分派。[运行用例](../test/codegen/async_channel.goose) · [端点所有权与诊断](../test/errors_tc/async_channel_ownership.goose)
+
 ## 已知失败与修复顺序
 
 按固定提交的夹具首行计数，共 **19** 个：11 个应拒绝却被接受，5 个合法程序在类型检查阶段遭拒，2 个合法程序在 C 生成阶段报错，1 个程序在特定优化级别产生错误输出。同一夹具可以在多个后端或优化级别各记录一次 XFAIL。表中条款是正确行为的依据，分级是 Sunbit 对候选包的处置建议。[上游测试判定规则](testing.md#known-fixture-failures)

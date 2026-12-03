@@ -66,11 +66,12 @@ inline void ResolveTypeNames(Ast &ast) {
     }
     for (auto st : ast.structs) {
         st->filereader = st->qname == "file::Reader" && ast.IsFileModule(st->line.fileidx);
+        st->channelend = ast.IsChannelModule(st->line.fileidx) && (st->qname == "channel::Sender" || st->qname == "channel::Receiver");
         st->taskgroup = st->qname == "task::Group" && ast.IsTaskModule(st->line.fileidx);
         st->taskready = st->qname == "task::Ready" && ast.IsTaskModule(st->line.fileidx);
         st->taskstream = st->qname == "task::Stream" && ast.IsTaskModule(st->line.fileidx);
         st->taskjoin = st->qname == "task::Join" && ast.IsTaskModule(st->line.fileidx);
-        ast.hasresources |= st->filereader;
+        ast.hasresources |= st->filereader || st->channelend;
     }
     for (auto en : ast.enums)
         en->openresult = en->qname == "file::OpenResult" && ast.IsFileModule(en->line.fileidx);
@@ -121,8 +122,10 @@ inline void ResolveTypeNames(Ast &ast) {
         if (t->kind != TY_UNRESOLVED) continue;
         auto nm = t->named;
         auto s = ast.LookupStruct(nm->name, nm->ns);
-        if (nm->owned && !(s && s->filereader) && !ast.LookupAlias(nm->name, nm->ns))
+        if (nm->owned && !(s && (s->filereader || s->channelend)) && !ast.LookupAlias(nm->name, nm->ns))
             ErrorAt(t, nm, "own requires a standard library resource type");
+        if (s && s->channelend && !nm->owned && !ast.IsChannelModule(t->line.fileidx))
+            ErrorAt(t, nm, cat("write own ", s->qname, " for the channel endpoint type"));
         if (s && s->filereader && !nm->owned && !ast.IsFileModule(t->line.fileidx))
             ErrorAt(t, nm, "write own file::Reader for the file ownership type");
         if (s) {
@@ -247,7 +250,7 @@ inline void ResolveTypeNames(Ast &ast) {
             assert(depth <= (int)ast.aliases.size());   // checkaliases ended every cycle.
             target = ast.LookupAlias(target->named->name, target->named->ns)->type;
         }
-        if (use->owned && !IsFileReader(target))
+        if (use->owned && !IsOwnedHandle(target))
             ErrorAt(t, use, "own requires a standard library resource type");
         auto varmode = use->varmode;
         if (varmode && target->kind == TY_ENUM && target->enu->varmode) {

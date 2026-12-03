@@ -148,6 +148,25 @@ inline void CodeGen::EmitCallInto(Call *c, vector<Dst> &dsts) {
 // temporary like any other C value.
 inline vector<string> CodeGen::EmitExternCall(Call *c, FnSpec *sp) {
     auto op = sp->sf->cname;
+    if (ast.IsChannelModule(sp->sf->line.fileidx)) {
+        if (op == "gs_channel_message_width")
+            return {cat("((int64_t)sizeof(", CT(sp->bindings.front().second), "))")};
+        if (op == "gs_channel_put_value") {
+            auto an = CallArgNodes(c, sp->argtypes.size());
+            auto domain = Snapshot(sp->argtypes[0], GenXD(an[0], sp->argtypes[0]));
+            auto id = Snapshot(sp->argtypes[1], GenXD(an[1], sp->argtypes[1]));
+            auto value = T();
+            FixedLocal(sp->argtypes[2], value, GenXD(an[2], sp->argtypes[2]));
+            L("gs_channel_stage_send(", domain, ", ", id, ", &", value, ", sizeof(", value, "));");
+            return {};
+        }
+        if (op == "gs_channel_get_value") {
+            auto value = T();
+            FixedLocal(sp->rets[0], value);
+            L("gs_channel_take(&", value, ", sizeof(", value, "));");
+            return {value};
+        }
+    }
     if (ast.IsTaskModule(sp->sf->line.fileidx) && op.starts_with("gs_task_")) {
         auto an = CallArgNodes(c, sp->argtypes.size());
         if (op == "gs_task_box_save" || op == "gs_task_box_take" ||

@@ -2519,8 +2519,14 @@ struct TypeCheck {
         return sf && sf->ns == "file" && ast.IsFileModule(sf->line.fileidx) &&
                (name.empty() || sf->name == name);
     }
+    bool ChannelFunction(SFunction *sf, string_view name = {}) const {
+        return sf && sf->ns == "channel" && ast.IsChannelModule(sf->line.fileidx) && (name.empty() || sf->name == name);
+    }
+    bool TaskAdmission(SFunction *sf) const {
+        return TaskSpawn(sf) || ChannelFunction(sf, "bounded") || ChannelFunction(sf, "clone");
+    }
     bool ResourceClose(SFunction *sf) const {
-        return FileFunction(sf, "close") || (sf && ast.IsTaskModule(sf->line.fileidx) && sf->name == "discard") ||
+        return FileFunction(sf, "close") || ChannelFunction(sf, "close") || (sf && ast.IsTaskModule(sf->line.fileidx) && sf->name == "discard") ||
                (sf && sf->corodriver && (sf->name == "close" || sf->name == "dispose"));
     }
     bool TaskFailure(SFunction *sf) const {

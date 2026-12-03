@@ -170,6 +170,7 @@ inline Node *Call::Clone1(Ast &ast) const {
     for (auto t : tyargs) c->tyargs.push_back(ast.CloneExpansionType(t));
     c->implicit = implicit;
     c->intrinsic = intrinsic;
+    c->resourcecleanup = resourcecleanup;
     c->scopeop = scopeop;
     c->taskdriver = taskdriver;
     for (size_t i = 0; i < args.size(); i++)

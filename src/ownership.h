@@ -5,7 +5,7 @@
 namespace goose {
 
 inline void TypeCheck::CheckResourceUses() {
-    enum Use { Ordinary, Consume, Borrow, Destination, GroupReceiver, JoinBinding, JoinOperand, StreamOperand, AwaitOperand };
+    enum Use { Ordinary, Consume, EndpointPair, Borrow, Destination, GroupReceiver, JoinBinding, JoinOperand, StreamOperand, AwaitOperand };
     vector<VarDef *> borrowed;
     unordered_set<VarDef *> groups;
     const Node *pending = nullptr;
@@ -15,7 +15,8 @@ inline void TypeCheck::CheckResourceUses() {
             Error(n, "evaluate the control-flow argument before transferring the resource",
                   {{LocOf(pending), "ownership would be in transit here"}});
         auto t = n->exprtype;
-        bool application = !ast.IsTaskModule(n->line.fileidx) && !ast.IsStreamModule(n->line.fileidx);
+        bool application = !ast.IsTaskModule(n->line.fileidx) && !ast.IsStreamModule(n->line.fileidx) &&
+                           !ast.IsChannelModule(n->line.fileidx);
         if (application && IsGroup(t) && use != GroupReceiver) {
             auto opening = Is<Call>(n);
             if (!opening || !opening->scopeop) Error(n, "a task group can only be used as its operation's receiver");
@@ -34,6 +35,7 @@ inline void TypeCheck::CheckResourceUses() {
                 Error(n, "a resource move needs a consuming destination");
             if (find(borrowed.begin(), borrowed.end(), take->source) != borrowed.end())
                 Error(n, IsOwnedFrame(t) ? "cannot move a frame while the same call drives it"
+                                         : IsChannelEnd(t) ? "cannot move a channel endpoint while the same call borrows it"
                                          : "cannot move a reader while the same call borrows it");
             return;
         }
@@ -42,7 +44,7 @@ inline void TypeCheck::CheckResourceUses() {
                 Error(id, cat("use take ", id->name, " to transfer ownership"));
             return;
         }
-        if (IsResource(t) && use != Consume && use != Destination && use != AwaitOperand &&
+        if (IsResource(t) && use != Consume && use != EndpointPair && use != Destination && use != AwaitOperand &&
             !(IsGroupHandle(t) && (use == JoinBinding || use == JoinOperand || use == StreamOperand || use == Ordinary)))
             Error(n, "an owned result must be consumed");
         if (auto y = Is<Yield>(n); y && y->awaits) {
@@ -51,6 +53,8 @@ inline void TypeCheck::CheckResourceUses() {
         }
         if (auto c = Is<Call>(n)) {
             auto sf = c->spec ? c->spec->sf : nullptr;
+            if (application && ChannelFunction(sf, "bounded") && use != EndpointPair)
+                Error(c, "bind both channel endpoints at the same declaration");
             bool taskapi = sf && ast.IsTaskModule(sf->line.fileidx);
             bool streamapi = sf && ast.IsStreamModule(sf->line.fileidx);
             if (application && streamapi && (sf->name == "next" || sf->name == "close") && use != AwaitOperand)
@@ -62,7 +66,7 @@ inline void TypeCheck::CheckResourceUses() {
             if (application && IsJoin(t) && (!taskapi || sf->name != "spawn" ||
                 (use != JoinBinding && use != JoinOperand && use != Ordinary)))
                 Error(n, "a join handle cannot escape its task group");
-            if (pending && c->spec && (!c->spec->needs.empty() || TaskFailure(sf) || TaskSpawn(sf)))
+            if (pending && c->spec && (!c->spec->needs.empty() || TaskFailure(sf) || TaskAdmission(sf)))
                 Error(c, "evaluate this possibly nonlocal call before transferring the resource",
                       {{LocOf(pending), "ownership would be in transit here"}});
             if (IsResource(t) && (!c->spec || c->builtin >= 0))
@@ -72,16 +76,21 @@ inline void TypeCheck::CheckResourceUses() {
                                IsOwnedFrame(c->spec->argtypes.front()->ref->sub);
             const bool read = c->spec && FileFunction(c->spec->sf, "read_into");
             const bool observe = taskapi && (sf->name == "request_cancel" || sf->name == "finished");
+            const bool channelio = ChannelFunction(sf, "send") || ChannelFunction(sf, "recv");
+            if (application && channelio && use != AwaitOperand)
+                Error(n, "channel::send and channel::recv must be awaited by the endpoint owner");
+            const bool endpoint = channelio || ChannelFunction(sf, "clone") || ChannelFunction(sf, "readable");
             const bool streamread = streamapi && sf->name == "next";
             auto outerpending = pending;
             Saved<const Node *> arguments(pending, outerpending);
             for (size_t i = 0; i < an.size(); ++i) {
                 auto pt = c->spec && i < c->spec->argtypes.size() ? c->spec->argtypes[i] : nullptr;
                 auto arg = an[i];
-                if (i == 0 && (read || drive || observe || streamread)) {
+                if (i == 0 && (read || drive || observe || endpoint || streamread)) {
                     if (auto ref = Is<Unary>(arg); ref && ref->synth) arg = ref->child;
                     auto id = Is<Ident>(arg);
                     if (!id) {
+                        if (endpoint) Error(arg, "a channel operation requires a named endpoint");
                         if (streamread) Error(arg, "stream::next requires a named stream handle");
                         if (observe) Error(arg, sf->name == "finished" ? "task observation requires a named join handle"
                                                                       : "task cancellation requires a named join handle");
@@ -100,10 +109,17 @@ inline void TypeCheck::CheckResourceUses() {
             pending = outerpending;   // The call now owns its evaluated arguments.
             if (c->fvbody) visit(c->fvbody, use);
             if (c->defaultinit) visit(c->defaultinit, use);
-            if (read || drive || streamread || observe) borrowed.pop_back();
+            if (read || drive || streamread || observe || endpoint) borrowed.pop_back();
             return;
         }
         if (auto vd = Is<VarDecl>(n)) {
+            if (vd->defs.size() == 2 && vd->inits.size() == 1) {
+                auto pair = Is<Call>(vd->inits.front());
+                if (pair && pair->spec && ChannelFunction(pair->spec->sf, "bounded")) {
+                    visit(pair, EndpointPair);
+                    return;
+                }
+            }
             if (vd->defs.size() == 1 && vd->inits.size() == 1 && IsGroup(vd->defs[0]->type)) {
                 auto open = Is<Call>(vd->inits.front());
                 if (open && open->scopeop) groups.insert(vd->defs[0]);
@@ -148,7 +164,7 @@ inline void TypeCheck::CheckResourceUses() {
         CheckItem([&] { visit(g, Ordinary); });
     }
     for (auto sp : ast.fnspecs) {
-        if (sp->failed || !sp->body || FileFunction(sp->sf) || ast.IsTaskModule(sp->sf->line.fileidx) ||
+        if (sp->failed || !sp->body || FileFunction(sp->sf) || ChannelFunction(sp->sf) || ast.IsTaskModule(sp->sf->line.fileidx) ||
             ast.IsStreamModule(sp->sf->line.fileidx) || sp->sf->isextern ||
             sp->sf->corosource || sp->sf->corodriver) continue;
         borrowed.clear();

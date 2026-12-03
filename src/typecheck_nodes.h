@@ -323,6 +323,8 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
         tc.Error(this, "task wait tickets are created by the executor");
     if ((IsFileReader(t) || IsOpenResult(t) || (t->kind == TY_VARIANT && IsOpenResult(t->var->adt))) &&
         !tc.ast.IsFileModule(line.fileidx)) tc.Error(this, "file resources can only be constructed by file::open_reader");
+    if (IsChannelEnd(t) && !tc.ast.IsChannelModule(line.fileidx))
+        tc.Error(this, "channel endpoints are created by channel::bounded or channel::clone");
     if (IsTaskReady(t) && !tc.ast.IsTaskModule(line.fileidx))
         tc.Error(this, "readiness tickets must come from an observable operation");
     if (IsStream(t) && !tc.ast.IsTaskModule(line.fileidx))
@@ -723,8 +725,8 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
             if (IsOwnedFrame(local->type))
                 tc.Error(this, cat("cannot store an owning coroutine frame ", local->name, " across yield"));
             if (!local->reserved)
-                tc.Error(this, cat("reader ", local->name, " has no registered close at yield"),
-                         {{LocOf(local->line), "reader acquired here"}});
+                tc.Error(this, cat(IsChannelEnd(local->type) ? "channel endpoint " : "reader ", local->name, " has no registered close at yield"),
+                         {{LocOf(local->line), IsChannelEnd(local->type) ? "endpoint acquired here" : "reader acquired here"}});
             continue;
         }
         if (tc.CoroutineStaticSlice(local->type, local->ref)) continue;

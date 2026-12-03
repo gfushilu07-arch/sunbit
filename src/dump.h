@@ -91,7 +91,7 @@ inline void TypeExpr::Dump(string &s, size_t limit) const {
         case TY_FLT:  s += FltStorageName(fltstorage); break;
         case TY_BOOL: s += "bool"; break;
         case TY_STRUCT:
-            if (IsFileReader(this)) s += "own ";
+            if (IsOwnedHandle(this)) s += "own ";
             s += struc->st->qname;
             ArgsDump(struc->args);
             break;
