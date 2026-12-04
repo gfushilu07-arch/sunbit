@@ -77,7 +77,8 @@ inline int RunProjectDeps(const vector<string> &args) {
         ProjectResolution reader(project, ProjectResolution::UseLock);
         reader.Read();
         auto report = ProjectDepsText(reader.previous, why);
-        fputs(report.c_str(), stdout);
+        if (fputs(report.c_str(), stdout) == EOF || fflush(stdout) == EOF)
+            throw CompileError { cat("cannot write dependency report: ", strerror(errno)) };
         return 0;
     } catch (const CompileError &e) {
         fprintf(stderr, "bit deps: %s\n", e.msg.c_str());

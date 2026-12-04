@@ -93,6 +93,30 @@ def check(bit, work):
     assert archived_lock.read_bytes() == original and archived_lock.stat().st_mtime_ns == original_time
     assert sorted(p.name for p in archive.iterdir()) == ["bit.lock", manifest.name]
 
+    # Even a qualified edge to an already visited node must agree with its
+    # selected commit if the requirement itself names a full Git object ID.
+    graph = json.loads(original)
+    requirements = next(n for n in graph["packages"] if n["name"] == "right")["requires"]
+    edge = requirements[0]
+    for oid in (commit.upper(), "b" * 40, "C" * 64):
+        edge["ref"] = oid
+        archived_lock.write_text(json.dumps(graph))
+        if oid == commit.upper():
+            assert query(*args, "--why", "packindex")[-1].endswith(f'ref "{oid}"')
+        else:
+            assert "requested object ID" in query(*args, code=1)
+    graph["roots"].append(edge)
+    requirements.clear()
+    archived_lock.write_text(json.dumps(graph))
+    assert "requested object ID" in query(*args, code=1)
+    archived_lock.write_bytes(original)
+
+    # A buffered write can succeed initially and fail only when flushed.
+    with archived_lock.open("rb") as readonly:
+        lost = subprocess.run([bit, "deps", *args], cwd=work, env=env, stdout=readonly, stderr=subprocess.PIPE)
+    assert lost.returncode == 1 and b"cannot write dependency report" in lost.stderr, lost
+    assert archived_lock.read_bytes() == original
+
     for argv in [("--why",), ("--why", "left", "--why", "right"), ("--project",),
                  ("--project", selected, "--project", selected), ("--unknown",)]:
         assert "invalid" in query(*argv, code=1)

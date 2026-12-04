@@ -116,6 +116,11 @@ struct ProjectLock {
                 throw CompileError { "expected a normalized relative lock path" };
             return p;
         };
+        auto check_ref = [](string ref, const string &commit) {
+            for (char &c : ref) c = (char)tolower((unsigned char)c);
+            if (!GitObjectFormat(ref).empty() && ref != commit)
+                throw CompileError { "locked Git commit differs from the requested object ID" };
+        };
         auto read_edges = [&](const Json &o, const string &key) {
             set<LockRequirement> edges;
             for (auto &e : array(o, key)) {
@@ -164,10 +169,7 @@ struct ProjectLock {
                 p.ref = p.registry.empty() ? text(*node.Get("ref")) : p.commit;
                 if (GitObjectFormat(p.commit) != text(*node.Get("objectFormat")))
                     throw CompileError { "invalid locked Git object format or commit" };
-                auto requested = p.ref;
-                for (char &c : requested) c = (char)tolower((unsigned char)c);
-                if (!GitObjectFormat(requested).empty() && requested != p.commit)
-                    throw CompileError { "locked Git commit differs from the requested object ID" };
+                check_ref(p.ref, p.commit);
                 if (ProjectUrlHasCredentials(p.url)) throw CompileError { "embedded credentials in lock" };
             } else throw CompileError { "unknown lock package kind" };
             p.requires_packages = read_edges(node, "requires");
@@ -184,6 +186,7 @@ struct ProjectLock {
             if ((!edge.path.empty() && edge.path != to->second.path) ||
                 (!edge.url.empty() && edge.url != to->second.url))
                 throw CompileError { cat("conflicting lock sources for ", edge.name) };
+            if (!edge.url.empty()) check_ref(edge.ref, to->second.commit);
             if (reachable.insert(edge.name).second) {
                 auto &children = to->second.requires_packages;
                 pending.insert(pending.end(), children.begin(), children.end());
