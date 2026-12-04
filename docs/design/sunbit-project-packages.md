@@ -194,3 +194,5 @@ Deno 根据工作区配置选择语言服务器，rust-analyzer 在扩展宿主�
 Codex 在仓库外另行解包下载的 macOS arm64 归档，使用空缓存按包内说明完成建项、两个后端的测试与校验工具构建。用同一编译器升级 `snapshot-ea3d704` 随包的 `logq`，保留格式 1 清单和锁，两条日志中一条 error 时输出 `1`，锁文件的原始字节保持一致。移走新工具链和缓存后，独立的 `sumcheck` 与系统 `shasum -a 256 -c SHA256SUMS` 对八个下载文件的输出完全一致。已从四个归档复查对应 `bit` 的处理器架构。
 
 复验时将五个 Actions artifact 的外层下载分别解到同一目录，保留内层归档。使用 Python 3.12 或更高版本从仓库运行 `python3 test/release_project.py --assets <产物目录> --platform <表中目标> --version snapshot-b1050d5`。无需仓库的读者可按包内步骤手动复验。[包内指南](../packages.md#use-an-unpacked-candidate-for-a-new-project)
+
+复查同一批下载件时，四个独立 `logq` 的 SHA-256 均与相应归档内的程序一致。此前将另一份 `logq` 混入下载目录再生成清单，旧脚本仍会通过。验收现用已经复算的独立文件摘要核对归档内的副本，并在移走源码、工具链和缓存后运行新建工程的原生产物，对照其 JIT 输出。文档测试也只从指定小节读取具有结束标记的示例。已在 macOS arm64 用原候选包重跑完整验收，混入其他程序或移除文档示例时均得到对应诊断。[验收脚本](../../test/release_project.py)

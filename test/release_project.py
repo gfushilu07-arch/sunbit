@@ -22,7 +22,7 @@ def check_assets(assets, version):
     names = {archive_name(version, target) for target in RELEASE_TARGETS}
     names.update(f"logq-{version}-{target}" + (".exe" if target == "windows-x64" else "")
                  for target in RELEASE_TARGETS)
-    checked = []
+    checked = {}
     for row in (assets / "SHA256SUMS").read_text(encoding="ascii").splitlines():
         match = re.fullmatch(r"([a-f0-9]{64})  (.+)", row)
         if not match or match[2] not in names:
@@ -33,7 +33,7 @@ def check_assets(assets, version):
         if actual != match[1]:
             raise ValueError(f"{name}: checksum differs from SHA256SUMS")
         names.remove(name)
-        checked.append(name)
+        checked[name] = actual
     if names:
         raise ValueError(f"assets missing from SHA256SUMS: {sorted(names)}")
     return checked
@@ -46,10 +46,14 @@ def run(argv, cwd, env):
     return result
 
 
-def exercise(package, work, assets, target, version, names):
+def exercise(package, work, assets, target, version, digests):
     suffix = ".exe" if target == "windows-x64" else ""
     bit = package / ("bit" + suffix)
     check_release_target(bit, target)
+    logq_name = f"logq-{version}-{target}{suffix}"
+    with (package / ("logq" + suffix)).open("rb") as packed:
+        if hashlib.file_digest(packed, "sha256").hexdigest() != digests[logq_name]:
+            raise ValueError(f"{logq_name}: downloaded executable differs from the copy in the archive")
     cache = work / "empty cache"
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GOOSE_", "SUNBIT_"))}
     env.update(SUNBIT_HOME=str(cache), GOOSE_HOME=str(cache), GIT_ALLOW_PROTOCOL="file")
@@ -73,15 +77,24 @@ def exercise(package, work, assets, target, version, names):
     tests.mkdir()
     # Exercise the example in the documentation that came in this archive.
     guide = (package / "docs/packages.md").read_text(encoding="utf-8")
-    section = guide.split("### Testing an application\n", 1)[1]
-    snippet = section.split("```goose\n", 1)[1].split("\n```", 1)[0]
-    (tests / "arithmetic_test.goose").write_text(snippet + "\n", encoding="utf-8")
+    section = guide.partition("\n### Testing an application\n")[2]
+    section = re.split(r"^#{1,3} ", section, maxsplit=1, flags=re.MULTILINE)[0]
+    example = re.search(r"^```goose\n(.+?)^```[ \t]*$", section, re.MULTILINE | re.DOTALL)
+    if not example:
+        raise ValueError("docs/packages.md: missing Sunbit example under 'Testing an application'")
+    (tests / "arithmetic_test.goose").write_text(example[1], encoding="utf-8")
     for backend in ("--jit", "--native"):
         result = run([bit, "test", *flags, backend], project, env)
         if result.stdout.splitlines() != [b"ok tests/arithmetic_test.goose", b"1 passed, 0 failed"]:
             raise ValueError(f"{backend}: {result.stdout!r}")
+    standalone = work / "standalone"
+    standalone.mkdir()
+    hello_app = project / ("hello" + suffix)
+    run([bit, "build", *flags, "-o", hello_app], project, env)
+    hello_app = hello_app.rename(standalone / hello_app.name)
+    check_release_target(hello_app, target)
     if lock.read_bytes() != original:
-        raise ValueError("project lock changed during check, run or test")
+        raise ValueError("project lock changed during check, run, test or build")
     print("New project: Hello, Sunbit!; documented test passed on JIT and native", flush=True)
 
     source = package / "examples/sumcheck"
@@ -90,14 +103,17 @@ def exercise(package, work, assets, target, version, names):
     run([bit, "build", *flags, "-O2", "-o", built], source, env)
     if (source / "bit.lock").read_bytes() != original_lock:
         raise ValueError("sumcheck lock changed during the offline build")
-    standalone = work / "standalone"
-    standalone.mkdir()
     app = built.rename(standalone / built.name)
     check_release_target(app, target)
     shutil.rmtree(cache)
     shutil.rmtree(package)
-    result = run([app, assets / "SHA256SUMS"], standalone, standalone_environment())
-    expected = [f"{name}: OK".encode() for name in names]
+    shutil.rmtree(project)
+    runtime_env = standalone_environment()
+    native = run([hello_app], standalone, runtime_env)
+    if native.stdout != hello.stdout or native.stderr:
+        raise ValueError(f"relocated new project: {native.stdout!r}, {native.stderr!r}")
+    result = run([app, assets / "SHA256SUMS"], standalone, runtime_env)
+    expected = [f"{name}: OK".encode() for name in digests]
     if result.stdout.splitlines() != expected or result.stderr:
         raise ValueError(f"standalone sumcheck: {result.stdout!r}, {result.stderr!r}")
     print(result.stdout.decode().strip(), flush=True)
@@ -110,7 +126,7 @@ def main():
     parser.add_argument("--version", required=True)
     args = parser.parse_args()
     assets = args.assets.resolve()
-    names = check_assets(assets, args.version)
+    digests = check_assets(assets, args.version)
     archive = assets / archive_name(args.version, args.platform)
     with tempfile.TemporaryDirectory(prefix="sunbit consumer ") as tmp:
         work = Path(tmp)
@@ -121,7 +137,7 @@ def main():
             with tarfile.open(archive) as src:
                 src.extractall(work, filter="data")
         package = work / f"sunbit-{args.version}-{args.platform}"
-        exercise(package, work, assets, args.platform, args.version, names)
+        exercise(package, work, assets, args.platform, args.version, digests)
 
 
 if __name__ == "__main__":
