@@ -85,6 +85,12 @@ def check_init(bit, work, env):
         denied = run_process([bit, "init", unsupported], cwd=work, env=env, code=1)
         assert b"literal backslash" in denied.stderr and not (work / unsupported).exists()
 
+        alias = work / unsupported
+        alias.symlink_to(target, target_is_directory=True)
+        denied = run_process([bit, "init", alias / "child"], cwd=work, env=env, code=1)
+        assert b"literal backslash" in denied.stderr and not (target / "child").exists()
+        alias.unlink()
+
         def limit_writes():
             resource.setrlimit(resource.RLIMIT_FSIZE, (8, 8))
             signal.signal(signal.SIGXFSZ, signal.SIG_IGN)

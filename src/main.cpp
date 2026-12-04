@@ -1481,6 +1481,10 @@ static int RunInit(int argc, char **argv) {
     created.reserve(3);
     bool created_dir = false;
     try {
+        // The driver normalizes the supplied path before it opens a manifest,
+        // including components which the filesystem would resolve as symlinks.
+        if (dir.generic_u8string().find(u8'\\') != u8string::npos)
+            throw CompileError { "project path contains a literal backslash" };
         created_dir = filesystem::create_directory(dir);
         for (auto name : { "main.goose", "bit.lock", "bit.project" }) {
             if (filesystem::exists(filesystem::symlink_status(dir / name)))
