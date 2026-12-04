@@ -34,9 +34,11 @@ jobs:
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     strategy:
       fail-fast: false
-      matrix:
+      matrix: &release_platforms
         include:
           # Older images where there is a choice, since what a release is
           # built with sets what it needs: the static libraries a `goose
@@ -79,6 +81,7 @@ jobs:
           libdecor-0-dev liburing-dev mesa-vulkan-drivers libvulkan1
 
       - name: Name the release
+        id: version
         shell: bash
         run: |
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ]; then
@@ -87,6 +90,7 @@ jobs:
             version="snapshot-${GITHUB_SHA::7}"
           fi
           echo "RELEASE_NAME=sunbit-$version-${{ matrix.platform }}" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "GOOSE_VERSION=$version" >> "$GITHUB_ENV"
           if [ "$RUNNER_OS" = Windows ]; then
             echo "GOOSE_CC=msvc" >> "$GITHUB_ENV"
@@ -215,10 +219,42 @@ jobs:
           path: dist/SHA256SUMS
           if-no-files-found: error
 
+  project:
+    name: Project acceptance / ${{ matrix.platform }}
+    needs: [build, checksums]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: *release_platforms
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /test/release_project.py
+            /test/release_target.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create, test and build offline from the downloaded toolchain
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: >-
+          python test/release_project.py --assets dist
+          --platform ${{ matrix.platform }} --version "${VERSION}"
+        shell: bash
+
   release:
     name: Publish
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: checksums
+    needs: project
     runs-on: ubuntu-latest
     permissions:
       contents: write

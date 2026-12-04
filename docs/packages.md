@@ -37,6 +37,32 @@ preserves the existing contents. Sunbit treats backslashes as path separators on
 all platforms, so a Unix directory name containing a literal backslash cannot host
 a generated project.
 
+### Use an unpacked candidate for a new project
+
+Extract the toolchain for your OS and CPU and add its directory to `PATH`.
+Run `bit version` and record the candidate identifier. In a new working directory,
+run the `bit init hello` example above. Add the arithmetic test below and run
+`bit test --locked --offline` and `bit test --native --locked --offline` in `hello`.
+Each command should print `1 passed, 0 failed`.
+
+To verify a complete candidate, download its separate `SHA256SUMS` and platform
+artifacts from the same workflow run. Extract the outer artifact downloads into
+one directory so that it contains the manifest, four inner toolchain archives
+and four standalone `logq` files. Keep the inner archives compressed.
+In the unpacked toolchain’s `examples/sumcheck` directory, run
+`bit build --locked --offline -O2 -o sumcheck` (use `-o sumcheck.exe` on Windows).
+Move the resulting executable to another directory and run it with the absolute
+path to `SHA256SUMS`. Each of the eight file names should be followed by `: OK`;
+the process should exit zero. Unpacking or recompressing an inner archive changes
+the bytes being checked.
+
+For an existing project, keep its `bit.project`, `bit.lock` and local package
+directories together. Switch the compiler on `PATH`, run `bit check --locked
+--offline` and `bit test --locked --offline`, then rebuild the native executable.
+For Git or registry dependencies on a fresh machine, first populate the cache
+with `bit fetch --locked`. Projects that use only local files can do the whole
+upgrade offline. [Versioned compatibility and migration](sunbit-spec.md)
+
 ### Testing an application
 
 Put each test program directly under `tests/` beside the manifest. For example,

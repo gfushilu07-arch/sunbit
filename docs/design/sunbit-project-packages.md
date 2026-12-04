@@ -177,3 +177,7 @@ Go 的 VS Code 扩展 v0.48.0 将调试启动配置与所属工作区和显式�
 Deno 根据工作区配置选择语言服务器，rust-analyzer 在扩展宿主检查可能冲突的旧 Rust 扩展。Goose 与 Sunbit 共用已有源码，旧扩展也会主动启动后台检查。两者在同一窗口都启用时，将高亮之外的自动语言服务交给 Goose，Sunbit 仍提供显式检查、构建和调试命令。要由 Sunbit 接管，在当前工作区禁用 Goose 并重载窗口。Sunbit 单独启用时使用自己的语言服务器或保存后检查。[Deno 的选择规则](https://github.com/denoland/vscode_deno/blob/a93c5fd2109381cf4723156db925b09141125c1c/README.md) · [rust-analyzer 的扩展冲突检查](https://github.com/rust-lang/rust-analyzer/blob/8331f2ce9a3b914946c6ae16befe4d13b4c2cfc4/editors/code/src/main.ts) · [VS Code 1.100.3 配置与扩展 API](https://github.com/microsoft/vscode/blob/1.100.3/src/vscode-dts/vscode.d.ts)
 
 验收从本地 VSIX 安装到隔离的扩展目录，在同一份旧工程上检查语言模式、语义高亮、跨模块跳转、运行、原生构建和断点。另启干净窗口验证新旧设置优先级、旧扩展共存时的实际后台服务，以及受限模式下的执行限制。
+
+## 新工程的解包验收 · 2026-12-04
+
+候选包先沿用现有矩阵构建与解包测试，待八个文件和总清单上传后，各平台再从新的 runner 下载同一份产物。参考 Go 1.25.0 的 distpack 按目标枚举归档成员的做法，验收先按版本和目标核对清单的八个文件及其独立摘要，再解包本机工具链。GitHub download-artifact v4 能将各任务上传的文件汇入同目录，适合用原始清单核对四种目标。新任务只检出验收脚本。工程、工具链和空缓存位于临时目录；脚本核对已解包的编译器与独立程序的目标架构。运行最终程序前移走工具链，清空工具链搜索路径。[Go 归档检查](https://github.com/golang/go/blob/go1.25.0/src/cmd/distpack/test.go) · [download-artifact v4](https://github.com/actions/download-artifact/tree/v4) · [验收脚本](../../test/release_project.py)

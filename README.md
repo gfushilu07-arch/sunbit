@@ -26,6 +26,8 @@ The [logq guide](examples/logq/README.md) includes file and pipeline examples.
 [packidx](examples/packidx/README.md) uses a Sunbit source package to look up
 object offsets in Git pack indexes. The [sumcheck project](examples/sumcheck/README.md)
 verifies all assets listed in a release’s `SHA256SUMS` from any working directory.
+The [unpacked candidate guide](docs/packages.md#use-an-unpacked-candidate-for-a-new-project)
+covers creating a project, running its tests and building the verifier offline.
 
 ### Try a Sunbit candidate
 
