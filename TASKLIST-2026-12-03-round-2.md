@@ -1,6 +1,6 @@
 # Sunbit 第二轮开发任务清单
 
-2026-12-04 更新 · 规划基线 `31aed199` · 已完成 10 项，待办 4 项
+2026-12-04 更新 · 规划基线 `31aed199` · 已完成 11 项，待办 3 项
 
 本轮建议先让用户从发行包取得已经写好的功能，再打通从空目录创建、测试和调试一个独立工程的流程。语言侧优先解决应用里已经出现的关闭错误、暂停表达式和帧存储问题。上一轮的工程清单、锁定、私有只读注册表、Writer 和协程文件复制已完成。[第一轮 21 项验收记录](TASKLIST-2026-12-03.md) · [基线 CI](https://github.com/gfushilu07-arch/sunbit/actions/runs/47112620132)
 
@@ -26,7 +26,7 @@
 
 - [x] **9. 给文件操作增加可移植的错误分类。** 同步和异步接口均可区分路径缺失、目标已存在和权限不足，保留原始码及独立的写入进度。macOS arm64 和 Windows 11 x64 实机均在 JIT、原生 `-O0/-O2` 验证了 `filecopy` 的真实路径和权限错误。可控驱动以同一权限码分别返回已知零进度和未知进度。[平台实测值](docs/design/sunbit-linear-resources-and-coroutines.md#文件错误类别与写入进度--2026-12-04) · [验收用例](test/filecopy_cli.py)
 - [x] **10. 支持复合表达式中的 `await`。** 异步函数按源顺序求值调用实参、运算和构造表达式，短路和条件只执行选中的路径。macOS arm64 已用 JIT 和原生 `-O0/-O2` 核对实参副作用、按值复制与视图、下标、复合赋值、嵌套和递归等待，以及取消时的清理顺序。[语义与边界](docs/design/sunbit-coroutines.md#表达式中的-await--2026-12-04) · [顺序与取消](test/codegen/async_expression_order.goose) · [位置与值](test/codegen/async_expression_locations.goose) · [控制流](test/codegen/async_expression_control.goose)
-- [ ] **11. 减少协程帧保存的短命数据。** 先测 `filecopy`、异步流及递归等待用例每个暂停点的帧大小，列出真正跨暂停使用的局部变量。选一例可重复的无用大槽位再优化。用同一工具链和输入比较优化前后的帧字节数，验证取消、递归恢复和 defer 中仍会读取的局部变量。把实测数据和适用边界写入基准记录。[帧分配](src/coroutine.h) · [协程基准](bench/coroutine_counter)
+- [x] **11. 减少协程帧保存的短命数据。** 同步 `match` 分支中的纯值绑定直接在分支内使用。macOS arm64 同工具链实测，异步流消费者帧从 14,541 减至 9,733 字节，`filecopy` 从 24,831 减至 24,823 字节。已逐项记录暂停位置、恢复及清理所需的局部变量。[前后对照与复测命令](bench/coroutine_counter/frame-sizes.md) · [取消清理回归](test/codegen/async_match_payload_lifetime.goose)
 
 ### 四、用 Sunbit 自己校验发行归档
 

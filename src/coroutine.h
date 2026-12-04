@@ -189,8 +189,17 @@ struct CoroutineLowering {
             Allocate(loop->vdef);
             if (loop->idxdef) Allocate(loop->idxdef);
         }
-        if (auto m = Is<MatchExpr>(n))
-            for (auto &arm : m->arms) if (arm.binder) Allocate(arm.binder);
+        if (auto m = Is<MatchExpr>(n)) {
+            for (auto &arm : m->arms) {
+                if (!arm.binder) continue;
+                auto t = arm.binder->type;
+                // A plain payload used entirely by one synchronous arm lives
+                // in the dispatch invocation, including its lexical defers.
+                if (!arm.pat.byref && !IsResource(t) && tc.ClassOf(t) == SC_FIXED &&
+                    tc.IsFlat(t) && !ContainsTransfer(arm.body, true)) continue;
+                Allocate(arm.binder);
+            }
+        }
         if (auto v = Is<VarDecl>(n))
             for (auto d : v->defs) Allocate(d);
         if (Is<FnDecl>(n) || Is<FunVal>(n)) return;
@@ -802,15 +811,20 @@ struct CoroutineLowering {
             auto original = arm;
             original.body = nullptr;
             auto a = CloneArm(ast, original);
-            int entry = result.empty() ? Lower(arm.body, next, onbreak, oncontinue) : StoreValue(arm.body, result, next);
             auto b = ast.New<Block>(arm.body->line);
-            if (arm.binder) {
-                if (arm.pat.byref) tc.Error(arm.body, "a borrowed match payload cannot cross yield");
-                Node *value = Id(b->line, a.pat.binder);
-                if (IsResource(arm.binder->type)) value = ast.New<Take>(b->line, value);
-                b->stmts.push_back(Write(b->line, FieldAt(b->line, fields.at(arm.binder)), value));
+            if (arm.binder && !fields.count(arm.binder)) {
+                auto body = Copy(arm.body);
+                b->stmts.push_back(result.empty() ? body : Write(b->line, FieldAt(b->line, result), body));
+            } else {
+                int entry = result.empty() ? Lower(arm.body, next, onbreak, oncontinue) : StoreValue(arm.body, result, next);
+                if (arm.binder) {
+                    if (arm.pat.byref) tc.Error(arm.body, "a borrowed match payload cannot cross yield");
+                    Node *value = Id(b->line, a.pat.binder);
+                    if (IsResource(arm.binder->type)) value = ast.New<Take>(b->line, value);
+                    b->stmts.push_back(Write(b->line, FieldAt(b->line, fields.at(arm.binder)), value));
+                }
+                b->stmts.push_back(Transition(b->line, entry));
             }
-            b->stmts.push_back(Transition(b->line, entry));
             a.body = b;
             dispatch->arms.push_back(std::move(a));
         }

@@ -1,0 +1,64 @@
+"""Measure source coroutine frame layouts with bit and Clang on the same target."""
+
+import argparse
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SOURCES = (
+    'examples/filecopy/main.goose',
+    'test/codegen/async_stream_storage.goose',
+    'test/codegen/async_recursive_await.goose',
+)
+DECLARATION = re.compile(r'^async (?:coro )?fn (\w+)\(')
+CONSTRUCTOR = re.compile(
+    r'^#line (\d+) "([^"\n]+)"\nstatic [^\n]+?\b_create(\d+)_g\([^\n]*\) \{', re.M)
+
+
+def frame_sizes(compiler, clang, source, generated):
+    subprocess.run([compiler, '-O0', '-g', '-o', generated, source], check=True)
+    layouts = subprocess.check_output(
+        [clang, '-Xclang', '-fdump-record-layouts', '-fsyntax-only', generated], text=True)
+    sizes = {}
+    for record in layouts.split('*** Dumping AST Record Layout'):
+        frame = re.match(r'\s*0 \| struct _coroutine(\d+)_g\n', record)
+        if frame:
+            size = re.search(r'\[sizeof=(\d+), align=\d+\]', record)
+            if not size:
+                raise ValueError(f'Clang omitted the layout size for {frame[0].strip()}')
+            sizes[frame[1]] = int(size[1])
+
+    # Resolve private serial numbers via the constructor's debug location.
+    # The fixtures call each declared coroutine in one specialization.
+    declarations = {line: match[1] for line, text in enumerate(source.read_text(encoding='utf-8').splitlines(), 1)
+                    if (match := DECLARATION.match(text))}
+    measured = {}
+    for match in CONSTRUCTOR.finditer(generated.read_text(encoding='utf-8')):
+        if Path(match[2]).resolve() != source:
+            continue
+        line = int(match[1])
+        if line in measured:
+            raise ValueError(f'multiple frame layouts at {source}:{line}')
+        measured[line] = sizes[match[3]]
+    if not declarations or measured.keys() != declarations.keys():
+        raise ValueError(f'frame declarations and emitted constructors differ for {source}')
+    return [(line, name, measured[line]) for line, name in declarations.items()]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('bit', type=Path, help='compiler executable to measure')
+    parser.add_argument('--clang', default='clang', help='Clang executable for this target')
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as directory:
+        generated = Path(directory) / 'frames.c'
+        for source in SOURCES:
+            for line, name, size in frame_sizes(args.bit.resolve(), args.clang, ROOT / source, generated):
+                print(f'{source}:{line} {name} {size}')
+
+
+if __name__ == '__main__':
+    main()
