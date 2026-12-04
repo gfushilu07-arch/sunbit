@@ -63,7 +63,11 @@ def check_independent_projects(bit, scripts, root, env, indexes, *, registry):
     args = [sys.executable, scripts / "setup_pack_projects.py", "--exe", bit, "--out", projects]
     if registry:
         args.append("--registry")
-    run(args, cwd=root, env=env)
+    # A developer may ignore lock files globally in other projects.
+    config = root / "user config"
+    (config / "git").mkdir(parents=True)
+    (config / "git/ignore").write_text("bit.lock\n", encoding="utf-8")
+    run(args, cwd=root, env={**env, "XDG_CONFIG_HOME": str(config)})
     source = projects / "packindex"
     commit = run(["git", "rev-parse", "HEAD"], cwd=source, env=env).stdout.decode().strip()
     assert commit == "a859ed6355ece0bf415e1871bf9e03243f64fb83", commit
@@ -87,6 +91,7 @@ def check_independent_projects(bit, scripts, root, env, indexes, *, registry):
         assert (project / ".git").is_dir()
         assert (project / "README.md").is_file()
         snapshot = (project / "bit.lock").read_bytes()
+        assert run(["git", "show", "HEAD:bit.lock"], cwd=project, env=env).stdout == snapshot
         lock = json.loads(snapshot)
         assert lock["format"] == (2 if registry else 1)
         assert lock["roots"] == ["packindex"] and lock["packages"] == [package], lock

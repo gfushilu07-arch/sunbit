@@ -23,7 +23,7 @@ def setup(bit, out, *, registry=False):
                GIT_AUTHOR_NAME="Sunbit Examples", GIT_COMMITTER_NAME="Sunbit Examples",
                GIT_AUTHOR_EMAIL="examples@sunbit.invalid", GIT_COMMITTER_EMAIL="examples@sunbit.invalid")
     def git(cwd, *args, extra=None):
-        return subprocess.check_output(["git", "-c", "core.autocrlf=false", *args],
+        return subprocess.check_output(["git", "-c", "core.autocrlf=false", "-c", f"core.excludesFile={os.devnull}", *args],
                                        cwd=cwd, env={**env, **(extra or {})}, text=True).strip()
 
     def init(name):
