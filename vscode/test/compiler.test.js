@@ -5,7 +5,8 @@ const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { compilerPath } = require('../src/config');
+const { argumentsFor, compilerPath, settings } = require('../src/config');
+const { serverSetup } = require('../src/client');
 const { runCompiler, parseDiagnostics, parseJsonDiagnostics } = require('../src/diagnostics');
 
 const root = path.resolve(__dirname, '../..');
@@ -22,6 +23,37 @@ function removeFixture(dir) {
     assert.ok(path.basename(dir).startsWith('goose vscode '));
     fs.rmSync(dir, { recursive: true, force: true });
 }
+
+test('a missing lock reports the CLI failure while explicit files keep their own entry', {
+    skip: !available || !/^bit(?:\.exe)?$/i.test(path.basename(compiler))
+}, async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'goose vscode '));
+    t.after(() => removeFixture(dir));
+    const folder = { uri: { fsPath: dir } };
+    const uri = { scheme: 'file', fsPath: path.join(dir, 'solo.goose') };
+    const values = { compilerPath: compiler, entryFile: 'solo.goose' };
+    const vscode = { window: {}, workspace: { textDocuments: [], workspaceFolders: [folder], getWorkspaceFolder: () => folder,
+        getConfiguration: () => ({ get: (key, fallback) => values[key] ?? fallback }) } };
+    fs.writeFileSync(uri.fsPath, 'fn main() {}\n');
+    const manifest = path.join(dir, 'bit.project');
+    fs.writeFileSync(manifest, 'format = 1; name = "test"; entry = "solo.goose";\n');
+    const project = settings(vscode, uri);
+    assert.deepEqual(argumentsFor('check', project), ['check', '--project', manifest, '--locked']);
+    assert.deepEqual(serverSetup(vscode).entryFiles, []);
+    const missing = await runCompiler(project).promise;
+    assert.equal(missing.error.code, 1);
+    assert.match(missing.output, /bit\.lock/);
+    const explicit = settings(vscode, uri, { file: '${file}' });
+    assert.equal((await runCompiler(explicit).promise).error, null);
+    assert.deepEqual(argumentsFor('generateC', settings(vscode, uri, { action: 'generateC' })),
+        ['-o', path.join(dir, 'solo.c'), uri.fsPath]);
+    assert.equal(fs.existsSync(path.join(dir, 'bit.lock')), false);
+    values.compilerPath = 'goose';
+    assert.deepEqual(argumentsFor('check', settings(vscode, uri)), ['check', uri.fsPath]);
+    values.compilerPath = compiler;
+    fs.unlinkSync(manifest);
+    assert.deepEqual(serverSetup(vscode).entryFiles, [uri.fsPath]);
+});
 
 test('real compiler lexer and type errors resolve to the correct source files', options, async () => {
     for (const file of ['test/errors/bad_escape.goose', 'test/errors_tc/let_assign.goose']) {

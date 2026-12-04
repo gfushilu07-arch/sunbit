@@ -2,12 +2,16 @@
 
 const vscode = require('vscode');
 const path = require('node:path');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const execFile = require('node:util').promisify(require('node:child_process').execFile);
 const { settings, argumentsFor, stdlibDirectories, absolute } = require('./config');
 const { parseDiagnostics, parseJsonDiagnostics, failureMessage, runCompiler, CheckQueue } = require('./diagnostics');
 const { declarations, imports, importCandidates } = require('./language');
 const { probe, serverSetup, createClient } = require('./client');
 
 const isGoose = doc => doc.languageId === 'goose' && doc.uri.scheme === 'file';
+const isProjectInput = doc => isGoose(doc) || (doc.uri.scheme === 'file' && ['bit.project', 'bit.lock'].includes(path.basename(doc.uri.fsPath)));
 
 // What deactivation stops: the language server of the window, if one runs.
 let stopOnDeactivate = async () => {};
@@ -194,8 +198,8 @@ async function activate(context) {
     const queue = new CheckQueue(runCompiler, results => {
         void publish(results).catch(error => output.appendLine(`Diagnostics: ${error.message}`));
     });
-    const cwdOf = doc => settings(vscode, doc.uri).cwd;
-    const dirtyIn = cwd => vscode.workspace.textDocuments.some(doc => isGoose(doc) && doc.isDirty && cwdOf(doc) === cwd);
+    const cwdOf = doc => vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.fsPath || path.dirname(doc.uri.fsPath);
+    const dirtyIn = cwd => vscode.workspace.textDocuments.some(doc => isProjectInput(doc) && doc.isDirty && cwdOf(doc) === cwd);
 
     function check(doc) {
         if (disposed || !fallback || !vscode.workspace.isTrusted || !isGoose(doc) || doc.isDirty) return;
@@ -228,7 +232,7 @@ async function activate(context) {
     // lexical scan and the import links, which the server provides otherwise.
     function startFallback() {
         if (fallback || disposed) return;
-        const watcher = vscode.workspace.createFileSystemWatcher('**/*.goose');
+        const watcher = vscode.workspace.createFileSystemWatcher('**/{*.goose,bit.project,bit.lock}');
         const changedOnDisk = async uri => {
             const cwd = settings(vscode, uri).cwd;
             // Filesystem notifications can arrive after a manual check of a just-
@@ -255,7 +259,7 @@ async function activate(context) {
                     const dirs = stdlibDirectories(config);
                     const links = [];
                     for (const item of imports(doc.getText())) {
-                        for (const candidate of importCandidates(item, doc.uri.fsPath, config.file, dirs)) {
+                        for (const candidate of importCandidates(item, doc.uri.fsPath, config.source, dirs)) {
                             if (token.isCancellationRequested) return [];
                             try {
                                 const uri = vscode.Uri.file(candidate);
@@ -273,13 +277,13 @@ async function activate(context) {
             }),
             vscode.workspace.onDidOpenTextDocument(check),
             vscode.workspace.onDidSaveTextDocument(doc => {
-                if (isGoose(doc)) refresh(cwdOf(doc));
+                if (isProjectInput(doc)) refresh(cwdOf(doc));
             }),
             vscode.workspace.onDidChangeTextDocument(event => {
-                if (isGoose(event.document) && event.contentChanges.length) queue.stale(cwdOf(event.document));
+                if (isProjectInput(event.document) && event.contentChanges.length) queue.stale(cwdOf(event.document));
             }),
             vscode.workspace.onDidCloseTextDocument(doc => {
-                if (isGoose(doc)) refresh(cwdOf(doc));
+                if (isProjectInput(doc)) refresh(cwdOf(doc));
             }),
             watcher, watcher.onDidCreate(changedOnDisk), watcher.onDidChange(changedOnDisk), watcher.onDidDelete(changedOnDisk)
         );
@@ -298,6 +302,7 @@ async function activate(context) {
 
     async function stopServer() {
         const client = server.client;
+        server.watcher?.dispose();
         server = { status: 'off' };
         if (client) {
             try { await client.stop(); } catch { /* It may be gone already. */ }
@@ -309,9 +314,15 @@ async function activate(context) {
     async function startServer(setup, version) {
         await stopServer();
         if (disposed) return;
-        const client = createClient(require('vscode-languageclient/node'), setup, output,
-            vscode.workspace.createFileSystemWatcher('**/{*.goose,bit.project,bit.lock}'));
-        server = { status: 'starting', client, setup, version };
+        const watcher = vscode.workspace.createFileSystemWatcher('**/{*.goose,bit.project,bit.lock}');
+        const client = createClient(require('vscode-languageclient/node'), setup, output, watcher);
+        const changedEntry = uri => {
+            if (path.basename(uri.fsPath) === 'bit.project' &&
+                JSON.stringify(serverSetup(vscode).entryFiles) !== JSON.stringify(setup.entryFiles)) void decide();
+        };
+        watcher.onDidCreate(changedEntry);
+        watcher.onDidDelete(changedEntry);
+        server = { status: 'starting', client, watcher, setup, version };
         updateCheckStatus();
         output.appendLine(`> ${setup.compiler} ${setup.args.map(arg => JSON.stringify(arg)).join(' ')}  (language server, protocol ${version})`);
         try {
@@ -321,6 +332,7 @@ async function activate(context) {
         } catch (error) {
             if (server.client !== client) return;
             output.appendLine(`The Goose language server did not start: ${error.message}`);
+            watcher.dispose();
             server = { status: 'off' };
             void vscode.window.showWarningMessage(`The Goose language server did not start (${error.message}); checking saved files instead. See the Goose output.`);
             startFallback();
@@ -367,11 +379,20 @@ async function activate(context) {
         if (doc.isUntitled && !await doc.save()) return undefined;
         const active = await pick();
         if (!active || !isGoose(active)) return undefined;
-        const cwd = cwdOf(active);
+        return await saveInputs(cwdOf(active)) ? active : undefined;
+    }
+
+    async function saveInputs(cwd) {
         for (const open of vscode.workspace.textDocuments) {
-            if (isGoose(open) && open.isDirty && cwdOf(open) === cwd && !await open.save()) return undefined;
+            if (isProjectInput(open) && open.isDirty && cwdOf(open) === cwd && !await open.save()) return false;
         }
-        return active;
+        return true;
+    }
+
+    function folderTarget(folder, action) {
+        if (!folder) return undefined;
+        const config = settings(vscode, folder.uri, { action }, folder);
+        return config.file !== folder.uri.fsPath ? vscode.Uri.file(config.file) : undefined;
     }
 
     function makeTask(definition, uri, scope, name) {
@@ -379,7 +400,9 @@ async function activate(context) {
         const config = settings(vscode, uri, definition, typeof scope === 'object' ? scope : undefined);
         const titles = { check: 'Check Program', run: 'Run with JIT', build: 'Build Executable', generateC: 'Generate C' };
         if (!titles[definition.action]) return undefined;
-        const task = new vscode.Task({ ...definition, type: 'goose', file: config.file },
+        const identity = { ...definition, type: 'goose' };
+        if (!config.project) identity.file = config.file;
+        const task = new vscode.Task(identity,
             scope || config.workspaceFolder || vscode.TaskScope.Workspace,
             name || titles[definition.action], 'Goose',
             new vscode.ProcessExecution(config.compiler, argumentsFor(definition.action, config), { cwd: config.cwd }), '$goose');
@@ -388,6 +411,40 @@ async function activate(context) {
         if (definition.action === 'run') task.group = vscode.TaskGroup.Build;
         task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, panel: vscode.TaskPanelKind.Dedicated, clear: true };
         return task;
+    }
+
+    // Build a fresh executable for each session, including when two windows
+    // debug the same target. LLDB needs its executable and symbols until exit.
+    async function debugProgram(config) {
+        const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbit-debug-'));
+        const program = path.join(dir, process.platform === 'win32' ? 'program.exe' : 'program');
+        const cleanup = () => fs.rm(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 })
+            .catch(error => output.appendLine(error.message));
+        let listener;
+        let started = false;
+        try {
+            const args = argumentsFor('buildDebug', { ...config, output: program });
+            await execFile(config.compiler, args, { cwd: config.cwd, windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
+            if (!vscode.workspace.isTrusted) return;
+            listener = vscode.debug.onDidTerminateDebugSession(session => {
+                if (session.configuration.program === program) {
+                    listener.dispose();
+                    void cleanup();
+                }
+            });
+            started = await vscode.debug.startDebugging(config.workspaceFolder, {
+                type: 'lldb-dap', request: 'launch', name: 'Debug ' + path.basename(config.cwd),
+                program, cwd: config.cwd, args: config.runArguments
+            });
+        } catch (error) {
+            output.appendLine([error.stdout, error.stderr].filter(Boolean).join('\n') || error.message);
+            output.show(true);
+        } finally {
+            if (!started) {
+                listener?.dispose();
+                await cleanup();
+            }
+        }
     }
 
     const runStatus = vscode.window.createStatusBarItem('goose.run', vscode.StatusBarAlignment.Left, 5);
@@ -400,44 +457,44 @@ async function activate(context) {
         else runStatus.hide();
     }
 
-    const jitConfigurations = () => [{ type: 'goose', request: 'launch', name: 'Goose: Run with JIT', noDebug: true }];
-    // Participate in the native Run configuration picker without claiming a
-    // debugger. Launch the same terminal task, then stop debug resolution.
+    const jitLaunch = { type: 'goose', request: 'launch', name: 'Goose: Run with JIT', noDebug: true };
+    const launchConfigurations = () => [{ ...jitLaunch },
+        { type: 'goose', request: 'launch', name: 'Goose: Debug Program with LLDB', mode: 'native' }];
+    // The JIT runs in a task terminal. Native launches delegate to LLVM's adapter.
     const launchProvider = {
-        provideDebugConfigurations: jitConfigurations,
+        provideDebugConfigurations: launchConfigurations,
         resolveDebugConfiguration(_folder, config) {
-            return { ...jitConfigurations()[0], ...config, noDebug: true };
+            return { ...jitLaunch, ...config, noDebug: config.mode !== 'native' };
         },
         async resolveDebugConfigurationWithSubstitutedVariables(folder, config) {
             if (!vscode.workspace.isTrusted) return undefined;
             if (config.request !== 'launch') {
-                void vscode.window.showErrorMessage('Goose supports JIT launch only; attaching a debugger is not available.');
+                void vscode.window.showErrorMessage('Choose a launch configuration to run a Goose program.');
                 return undefined;
             }
             const active = vscode.window.activeTextEditor?.document;
-            const entry = (folder || active) && vscode.workspace.getConfiguration('goose', folder?.uri || active.uri).get('entryFile', '');
             let uri;
-            if (config.program || entry) {
-                const file = config.program || entry;
+            if (config.program) {
+                const file = config.program;
                 const base = folder?.uri.fsPath || (active?.uri.scheme === 'file' ? path.dirname(active.uri.fsPath) : undefined);
                 if (!base && !path.isAbsolute(file)) {
                     void vscode.window.showErrorMessage('Open a workspace folder or use an absolute Goose program path.');
                     return undefined;
                 }
                 uri = vscode.Uri.file(absolute(file, base || path.dirname(file), active?.uri.fsPath || ''));
-            } else if (!folder || active && vscode.workspace.getWorkspaceFolder(active.uri)?.uri.toString() === folder.uri.toString()) {
+            } else if (active?.languageId === 'goose' && (!folder || cwdOf(active) === folder.uri.fsPath)) {
                 uri = (await savedDocument())?.uri;
-            }
+            } else uri = folderTarget(folder, 'run');
             if (!uri) {
-                void vscode.window.showErrorMessage('Open a Goose file or set goose.entryFile to run with JIT.');
+                void vscode.window.showErrorMessage('Open a project or a Goose file, or set goose.entryFile.');
                 return undefined;
             }
-            const definition = { type: 'goose', action: 'run', file: uri.fsPath };
-            const cwd = settings(vscode, uri, definition, folder).cwd;
-            for (const doc of vscode.workspace.textDocuments) {
-                if (isGoose(doc) && doc.isDirty && cwdOf(doc) === cwd && !await doc.save()) return undefined;
-            }
-            await vscode.tasks.executeTask(makeTask(definition, uri, folder));
+            const definition = { type: 'goose', action: 'run' };
+            if (config.program) definition.file = uri.fsPath;
+            const target = settings(vscode, uri, definition, folder);
+            if (!await saveInputs(target.cwd)) return undefined;
+            if (config.mode === 'native') await debugProgram(target);
+            else await vscode.tasks.executeTask(makeTask(definition, uri, folder));
             return undefined;
         }
     };
@@ -449,9 +506,13 @@ async function activate(context) {
         vscode.languages.onDidChangeDiagnostics(() => { if (server.status !== 'off') updateCheckStatus(); }),
         vscode.workspace.onDidGrantWorkspaceTrust(() => { updateRunStatus(); updateCheckStatus(); void decide(); }),
         vscode.debug.registerDebugConfigurationProvider('goose', launchProvider),
-        vscode.debug.registerDebugConfigurationProvider('goose', { provideDebugConfigurations: jitConfigurations }, vscode.DebugConfigurationProviderTriggerKind.Dynamic),
+        vscode.debug.registerDebugConfigurationProvider('goose', { provideDebugConfigurations: launchConfigurations }, vscode.DebugConfigurationProviderTriggerKind.Dynamic),
         vscode.commands.registerCommand('goose.showOutput', () => output.show()),
         vscode.commands.registerCommand('goose.restartServer', () => decide(true)),
+        vscode.commands.registerCommand('goose.debug', async () => {
+            const doc = await savedDocument();
+            if (doc) await debugProgram(settings(vscode, doc.uri));
+        }),
         vscode.commands.registerCommand('goose.check', async () => {
             const doc = await savedDocument();
             if (!doc) return;
@@ -489,15 +550,17 @@ async function activate(context) {
             provideTasks() {
                 if (!vscode.workspace.isTrusted) return [];
                 const doc = vscode.window.activeTextEditor?.document;
-                if (doc && isGoose(doc)) return ['run', 'check', 'build', 'generateC'].map(action => makeTask({ type: 'goose', action }, doc.uri));
-                // A configured program is runnable even when another editor (or
-                // just the Run view) has focus.
-                return (vscode.workspace.workspaceFolders || []).flatMap(folder => {
-                    const entry = vscode.workspace.getConfiguration('goose', folder.uri).get('entryFile', '');
-                    if (!entry) return [];
-                    const uri = vscode.Uri.file(absolute(entry, folder.uri.fsPath, ''));
-                    return ['run', 'check', 'build', 'generateC'].map(action => makeTask({ type: 'goose', action }, uri, folder));
-                });
+                const folders = vscode.workspace.workspaceFolders || [];
+                const active = doc && isGoose(doc) ? doc.uri : undefined;
+                const owner = active && vscode.workspace.getWorkspaceFolder(active);
+                const tasks = active && !owner ? ['run', 'check', 'build', 'generateC'].map(action => makeTask({ action }, active)) : [];
+                for (const folder of folders) {
+                    for (const action of ['run', 'check', 'build', 'generateC']) {
+                        const uri = folder.uri.fsPath === owner?.uri.fsPath ? active : folderTarget(folder, action);
+                        if (uri) tasks.push(makeTask({ action }, uri, folder));
+                    }
+                }
+                return tasks;
             },
             resolveTask(task) {
                 if (!vscode.workspace.isTrusted) return undefined;
@@ -505,11 +568,10 @@ async function activate(context) {
                 const active = vscode.window.activeTextEditor?.document;
                 const base = folder?.uri.fsPath;
                 const file = task.definition.file;
-                const configuredEntry = folder && vscode.workspace.getConfiguration('goose', folder.uri).get('entryFile', '');
                 const uri = file && base && !file.includes('${file}')
                     ? vscode.Uri.file(absolute(file, base, ''))
                     : active && isGoose(active) && (!base || cwdOf(active) === base) ? active.uri
-                    : configuredEntry ? vscode.Uri.file(absolute(configuredEntry, base, '')) : undefined;
+                    : !file ? folderTarget(folder, task.definition.action) : undefined;
                 if (!uri) return undefined;
                 const resolved = makeTask(task.definition, uri, task.scope, task.name);
                 if (resolved) {

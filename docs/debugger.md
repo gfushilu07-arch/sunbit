@@ -145,8 +145,13 @@ which builds the program and starts it:
 }
 ```
 
-Breakpoints in `.goose` files need `"debug.allowBreakpointsEverywhere":
-true`, as VS Code only allows them in languages a debugger has declared.
+With the bundled Sunbit language extension and LLVM LLDB DAP installed, set a
+breakpoint in a `.goose` file and choose **Goose: Debug Program with LLDB**.
+The command builds with debug information and the owning workspace's
+`bit.project` and `bit.lock`, including when the open file belongs to a local
+dependency. The language extension declares breakpoint support for `.goose`.
+The JIT launch configuration remains available for terminal runs.
+[Editor configuration](../vscode/README.md#run-configurations)
 
 **Neovim** (nvim-dap) is to come.
 

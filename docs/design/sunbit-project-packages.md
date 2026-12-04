@@ -161,3 +161,11 @@ Cargo 随 Rust 1.90 发布的集成测试按目录发现独立目标；Go 1.25 �
 默认按包名列出每个选定的包一次。凡是出现在锁的根依赖中的都标为直接依赖，其余为传递依赖。路径包报告相对路径，Git 包报告仓库、请求的 ref 和已解析源码提交；注册表包另列版本、索引地址与索引提交。`--why` 先给出目标包的同一条记录，再由目标沿反向边查找所有上游，按父包和子包名输出这部分图。项目根与同名包有不同标记。不同请求 ref 或路径形成的边保留各自限定；共享子图和环中的每条锁边只输出一次。空图查询成功，未知包、缺锁、坏锁及工程身份不符均退出 1。
 
 Go 1.25 的 `go mod why` 选择一条最短导入链。Cargo 随 Rust 1.90 发布的 `cargo tree --invert` 展开反向依赖，并对重复子树做标记。Sunbit 需要同时解释菱形的两支，采用反向可达子图，不逐条展开可能成倍增长的完整路径。直接复用锁中已解析的版本、源码与索引身份，避免为了回答查询而重新解析依赖。这也保留了锁作为可独立审阅快照的用途。[Go 1.25 实现](https://github.com/golang/go/blob/go1.25.0/src/cmd/go/internal/modcmd/why.go) · [Cargo 1.90 用法](https://github.com/rust-lang/cargo/blob/rust-1.90.0/src/doc/man/cargo-tree.md) · [七种包管理器锁文件的实证研究](https://arxiv.org/abs/2505.04834) · [锁文件格式的设计取舍](https://nesbitt.io/2026/01/17/lockfile-format-design-and-tradeoffs.html)
+
+### 编辑器选择工程与原生调试 · 2026-12-04
+
+工作区根的 `bit.project` 与旁边的 `bit.lock` 是编辑器和 CLI 的共同输入。任务有明确的文件夹作用域时按该文件夹选择，否则按活动文档的所属文件夹选择。检查、JIT、构建和原生调试显式传入 `--project <清单> --locked`。缺锁或锁过期时直接展示 CLI 错误。任务的 `file`、JIT 启动配置的 `program` 和源码上的 Run CodeLens 可选择独立文件。没有工程清单时沿用 `goose.entryFile` 与活动文件；生成 C 和旧 `goose` 驱动保留文件模式。
+
+Go 的 VS Code 扩展 v0.48.0 将调试启动配置与所属工作区和显式程序路径一起解析。Sunbit 沿用编辑器的工作区对象区分同名模块，包解析继续交给编译器。LLVM 20.1.8 的 LLDB DAP 可直接启动带调试信息的可执行文件。编辑器调用现有的 `bit build -g`，每个会话单独分配临时输出，成功后交给 LLVM 扩展，退出时清理。VS Code 的工作区信任机制覆盖命令、任务、调试和后台编译器进程。[Go 扩展启动配置](https://github.com/golang/vscode-go/blob/v0.48.0/extension/src/goDebugConfiguration.ts) · [LLVM LLDB DAP](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lldb/tools/lldb-dap/README.md) · [VS Code 工作区信任](https://code.visualstudio.com/api/extension-guides/workspace-trust)
+
+双工作区用例将两个工程入口都命名为 `app.goose`，各自锁定工作区内的路径包，在同名依赖中返回不同的值。验收读取实际任务参数、运行 JIT 和原生产物，读取 LLDB 停止帧的绝对路径和行号，并逐项对照编辑器与命令行诊断。受限窗口使用独立配置运行同一组命令，同时开启后台检查和语言服务器，检查编译器、任务和调试器的启动记录。本次实测环境为 macOS arm64、VS Code 1.100.3 和 Apple LLDB 2103.0.34.407。[验收入口](../../vscode/test/run_project_host.py)

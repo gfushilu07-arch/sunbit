@@ -41,7 +41,9 @@
       { "scopeName": "markdown.goose.codeblock", "path": "./syntaxes/goose.markdown.json", "injectTo": ["text.html.markdown"], "embeddedLanguages": { "meta.embedded.block.goose": "goose" } }
     ],
     "snippets": [{ "language": "goose", "path": "./snippets/goose.json" }],
+    "breakpoints": [{ "language": "goose" }],
     "commands": [
+      { "command": "goose.debug", "title": "Debug Program with LLDB", "category": "Goose", "enablement": "editorLangId == goose && isWorkspaceTrusted" },
       { "command": "goose.check", "title": "Check Program", "category": "Goose", "enablement": "editorLangId == goose && isWorkspaceTrusted" },
       { "command": "goose.run", "title": "Run with JIT", "category": "Goose", "icon": "$(play)", "enablement": "editorLangId == goose && isWorkspaceTrusted" },
       { "command": "goose.build", "title": "Build Executable", "category": "Goose", "enablement": "editorLangId == goose && isWorkspaceTrusted" },
@@ -59,13 +61,14 @@
     ],
     "debuggers": [{
       "type": "goose",
-      "label": "Goose: Run with JIT",
+      "label": "Goose",
       "languages": ["goose"],
       "configurationAttributes": {
         "launch": {
           "required": [],
           "properties": {
-            "program": { "type": "string", "description": "Entry file. Defaults to goose.entryFile or the active Goose file.", "default": "${file}" }
+            "mode": { "type": "string", "enum": ["jit", "native"], "default": "jit", "description": "Run with JIT or build a native program and debug it with LLVM LLDB DAP." },
+            "program": { "type": "string", "description": "Explicit standalone source. Omit to use the workspace bit.project, configured entry, or active file.", "default": "${file}" }
           }
         }
       },
@@ -80,7 +83,7 @@
       "title": "Goose",
       "properties": {
         "goose.compilerPath": { "type": "string", "default": "", "scope": "resource", "description": "Compiler executable or command on PATH. Empty searches for bit in the workspace root and build directories, then on PATH. Relative paths use the workspace folder. Supports ${workspaceFolder}." },
-        "goose.entryFile": { "type": "string", "default": "", "scope": "resource", "description": "Program entry file, relative to the workspace folder. Empty checks/runs the current file. Set this when editing imported modules. Supports ${workspaceFolder}." },
+        "goose.entryFile": { "type": "string", "default": "", "scope": "resource", "description": "Fallback entry for folders without a Sunbit project. Relative to the workspace folder. Empty selects the current source file. Supports ${workspaceFolder}." },
         "goose.stdlibPath": { "type": "string", "default": "", "scope": "resource", "description": "Standard-library directory passed as --stdlib. Empty uses the compiler's default lookup (including GOOSE_STDLIB). Supports ${workspaceFolder}." },
         "goose.useLanguageServer": { "type": "boolean", "default": true, "scope": "window", "description": "Start the compiler's language server (bit lsp) for diagnostics as you type, hover, go to definition, symbols, semantic highlighting and signature help. A compiler without it, or this off, checks saved files instead (goose.checkOnSave)." },
         "goose.checkOnSave": { "type": "boolean", "default": true, "scope": "resource", "description": "Without the language server: check saved Goose files on open and save. Checks wait until open Goose files in the same workspace folder are saved." },
@@ -93,7 +96,7 @@
       "type": "goose", "required": ["action"],
       "properties": {
         "action": { "type": "string", "enum": ["run", "check", "build", "generateC"], "description": "Compiler operation. Run uses the JIT and is the contributed build task; build makes an executable beside the source with `goose build`." },
-        "file": { "type": "string", "description": "Source file relative to the workspace folder. Defaults to goose.entryFile or the active file. Supports ${workspaceFolder} and ${file}." },
+        "file": { "type": "string", "description": "Source file relative to the workspace folder. Omit to select the workspace bit.project for check, run and build, then goose.entryFile or the active file. Supports ${workspaceFolder} and ${file}." },
         "output": { "type": "string", "description": "C output file for generateC; defaults to the source basename with .c." }
       }
     }],

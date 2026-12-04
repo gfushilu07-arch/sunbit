@@ -12,7 +12,7 @@ has the configuration for Neovim, Helix and Emacs.
 
 - With the language server:
   - errors and warnings as you type, over every file of the program (the
-    entry file set in `goose.entryFile`, or the open file);
+    workspace project, configured entry file, or open file);
   - hover with declarations, types, instantiations and documentation
     comments;
   - go to definition (including across imports and on `import` lines);
@@ -146,8 +146,9 @@ usual lookup, including `GOOSE_STDLIB` and directories near the executable.
 
 The language server is started once per window. It uses the compiler and
 standard library of the first workspace folder (or of the open file, if
-there is no folder), and analyzes every folder's `goose.entryFile` as a
-program. A Goose file that no entry file imports is analyzed on its own, as
+there is no folder). With `bit`, each workspace folder with a root
+`bit.project` uses that project and its lock. Other folders can select a
+program with `goose.entryFile`. A Goose file that no entry file imports is analyzed on its own, as
 `goose check` would analyze it. The extension asks the compiler whether it
 provides a language server (`goose lsp --probe`) at activation and whenever
 the Goose settings, the folders or the workspace's trust change, and
@@ -165,12 +166,13 @@ saved files, wait while any open Goose file in the same folder has unsaved
 changes, and keep the last result, marked stale, until the next check completes.
 Changing Goose settings or workspace folders, or closing the files that use an
 entry file, clears its results instead.
-Explicit commands save open Goose files in the same folder first. The compiler
+Explicit commands save edited Goose files, manifests and locks in the same folder first. The compiler
 currently stops at the first error and typechecks instantiated functions; the
 extension preserves those limitations. Configuring the entry file is particularly
 useful for libraries.
 
-**Run with JIT** uses `--jit` and needs a Goose build with TinyCC enabled.
+**Run with JIT** uses `bit run --project <manifest> --locked` in a project.
+Standalone files use `--jit`. Both need a compiler built with TinyCC.
 **Generate C** writes a `.c` file alongside the entry file, replacing an existing
 file of that name. Compiler execution is disabled in untrusted workspaces;
 highlighting, snippets and the outline remain available.
@@ -188,8 +190,11 @@ your existing VS Code build/debug shortcuts instead, set
 are preserved. Buttons contributed by other extensions, such as CMake Tools,
 still control their own build systems; use the **Run** button for Goose.
 
-**Tasks: Run Task** offers tasks for the current Goose file (or configured entry,
-even when no Goose editor is active).
+**Tasks: Run Task** offers checks, builds and JIT runs for each workspace project,
+including when a dependency module is open or the editor has closed. For an
+external source such as a shared package cache, select its consuming folder’s
+task in **Tasks: Run Task**. Generate C
+uses a source file.
 For a persistent task, add this to your project's `.vscode/tasks.json`:
 
 ```json
@@ -215,16 +220,18 @@ For a persistent task, add this to your project's `.vscode/tasks.json`:
 }
 ```
 
-`file` defaults to `goose.entryFile` or the active Goose document; `${file}` and
-`${workspaceFolder}` are supported. `output` defaults to the entry file with a
+With `bit`, omitting `file` selects the task folder’s `bit.project` and existing
+`bit.lock`. A missing or stale lock produces the usual CLI error. Outside a
+project the default is `goose.entryFile` or the active Goose document. An
+explicit `file` selects standalone mode and supports `${file}` and `${workspaceFolder}`. `output` defaults to the entry file with a
 `.c` suffix. Tasks use process arguments directly, including paths with spaces.
 Use VS Code's task save behavior to save edited files before running custom tasks.
 
 ## Run configurations
 
 Select **Goose: Run with JIT** in the Run and Debug configuration picker to use
-VS Code's native Run controls. This launches the same terminal task, using
-`goose.entryFile` or the current Goose file. An optional `.vscode/launch.json`
+VS Code's native Run controls. This launches the same terminal task with the
+selected folder’s project, configured entry or active Goose file. An optional `.vscode/launch.json`
 configuration can choose a specific program:
 
 ```json
@@ -240,9 +247,23 @@ configuration can choose a specific program:
 }
 ```
 
-Run configurations execute programs without breakpoints or stepping. Stop
+The JIT configuration runs in a task terminal. Stop
 an executing program with **Tasks: Terminate Task** or its terminal's trash
 button. Program arguments still come from `goose.runArguments`.
+
+For native source breakpoints, install the LLVM **LLDB DAP** extension and
+point its `lldb-dap.executable-path` setting at the LLVM adapter if needed.
+Set a breakpoint in a dependency and choose **Goose: Debug Program with LLDB**
+from the Command Palette. The extension runs `bit build -g` with the same
+project and lock, then launches the resulting executable with that folder as
+its working directory and `goose.runArguments` as its arguments. Each
+session uses its own temporary executable, removed when the session ends.
+You can also choose **Goose: Debug Program with LLDB** in the Run and Debug
+picker. A folder-scoped launch uses that project even while viewing a shared
+source outside the workspace. In `launch.json` use `"type": "goose"`,
+`"request": "launch"`, and `"mode": "native"`; add `"program"` to select a
+standalone source.
+[Native debugging guide](https://github.com/gfushilu07-arch/sunbit/blob/main/docs/debugger.md)
 
 ## Verification
 
@@ -269,6 +290,18 @@ compiler has a language server, it checks a hover answered by the server and
 the server's code lenses: a generic function's instantiations, and **Run**
 running the file it is in rather than the entry file. Build the compiler with
 TinyCC first.
+
+For the two-folder project suite, bundle the extension and run the following
+from the repository root. Supply the VS Code application executable (on macOS,
+`Code` or `Electron` under `Visual Studio Code.app/Contents/MacOS`) and the installed LLVM
+extension directory containing its `package.json`. The runner creates fresh
+workspaces and profiles for trusted and restricted runs.
+
+```sh
+npm --prefix vscode run bundle
+python3 vscode/test/run_project_host.py --editor "$CODE_EXE" --bit "$BIT_EXE" \
+  --lldb-dap "$LLDB_DAP" --lldb-extension "$LLDB_EXTENSION"
+```
 
 The implementation uses VS Code's [TextMate grammar support](https://code.visualstudio.com/api/language-extensions/syntax-highlight-guide),
 [task provider API](https://code.visualstudio.com/api/extension-guides/task-provider),

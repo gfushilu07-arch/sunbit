@@ -2,7 +2,7 @@
 
 const path = require('node:path');
 const { execFile } = require('node:child_process');
-const { compilerPath, absolute } = require('./config');
+const { compilerPath, absolute, projectManifest } = require('./config');
 
 // Whether a compiler serves an editor: `goose lsp --probe` prints the
 // protocol version it serves and exits with 0, where one without the verb
@@ -30,13 +30,14 @@ function serverSetup(vscode) {
     const cwd = first ? first.uri.fsPath : doc ? path.dirname(doc.uri.fsPath) : process.cwd();
     const config = vscode.workspace.getConfiguration('goose', first?.uri || doc?.uri);
     const stdlib = config.get('stdlibPath', '') ? absolute(config.get('stdlibPath'), cwd, '') : '';
+    const compiler = compilerPath(config.get('compilerPath', ''), cwd);
     const entryFiles = folders.flatMap(folder => {
         const entry = vscode.workspace.getConfiguration('goose', folder.uri).get('entryFile', '');
-        return entry ? [absolute(entry, folder.uri.fsPath, '')] : [];
+        return entry && !projectManifest(folder, compiler) ? [absolute(entry, folder.uri.fsPath, '')] : [];
     });
     return {
         enabled: config.get('useLanguageServer', true),
-        compiler: compilerPath(config.get('compilerPath', ''), cwd),
+        compiler,
         cwd, stdlib, entryFiles,
         args: ['lsp', ...(stdlib ? ['--stdlib', stdlib] : [])]
     };

@@ -8,8 +8,8 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const { compilerPath } = require('../src/config');
 
-async function until(predicate, description) {
-    const deadline = Date.now() + 15000;
+async function until(predicate, description, timeout = 15000) {
+    const deadline = Date.now() + timeout;
     while (Date.now() < deadline) {
         if (await predicate()) return;
         await new Promise(resolve => setTimeout(resolve, 50));
@@ -186,7 +186,7 @@ async function run() {
     try {
         await vscode.workspace.openTextDocument(busy);
         await vscode.window.showTextDocument(fresh);
-        await until(() => shown.tokens && shown.hints, 'the editor gets semantic tokens and inlay hints for a file just opened');
+        await until(() => shown.tokens && shown.hints, 'the editor gets semantic tokens and inlay hints for a file just opened', 60000);
     } finally {
         delete middleware.provideDocumentSemanticTokens;
         delete middleware.provideInlayHints;

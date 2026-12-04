@@ -25,19 +25,29 @@ function compilerPath(configured, folder) {
     return 'bit';
 }
 
+function projectManifest(folder, compiler) {
+    if (!folder || !/^bit(?:\.exe)?$/i.test(path.basename(compiler))) return undefined;
+    const manifest = path.join(folder.uri.fsPath, 'bit.project');
+    // An occupied or dangling manifest should produce the CLI's project error.
+    return fs.lstatSync(manifest, { throwIfNoEntry: false }) ? manifest : undefined;
+}
+
 function settings(vscode, uri, definition = {}, taskFolder) {
     const workspaceFolder = taskFolder || vscode.workspace.getWorkspaceFolder(uri);
     const cwd = workspaceFolder ? workspaceFolder.uri.fsPath : path.dirname(uri.fsPath);
     const config = vscode.workspace.getConfiguration('goose', taskFolder?.uri || uri);
-    const file = absolute(definition.file || config.get('entryFile', '') || uri.fsPath, cwd, uri.fsPath);
+    const compiler = compilerPath(config.get('compilerPath', ''), cwd);
+    const project = !definition.file && definition.action !== 'generateC'
+        ? projectManifest(workspaceFolder, compiler) : undefined;
+    const source = absolute(definition.file || config.get('entryFile', '') || uri.fsPath, cwd, uri.fsPath);
+    const file = project || source;
     return {
-        workspaceFolder, cwd, file,
-        compiler: compilerPath(config.get('compilerPath', ''), cwd),
+        workspaceFolder, cwd, file, source, project, compiler,
         stdlib: config.get('stdlibPath', '') ? absolute(config.get('stdlibPath'), cwd, uri.fsPath) : '',
         timeout: Math.min(300000, Math.max(1000, config.get('checkTimeout', 15000))),
         checkOnSave: config.get('checkOnSave', true),
         runArguments: config.get('runArguments', []),
-        output: definition.output ? absolute(definition.output, cwd, file) : file.replace(/(?:\.goose)?$/, '.c')
+        output: definition.output ? absolute(definition.output, cwd, source) : source.replace(/(?:\.goose)?$/, '.c')
     };
 }
 
@@ -45,14 +55,20 @@ function settings(vscode, uri, definition = {}, taskFolder) {
 // asks for its errors and warnings as JSON on stdout (docs/implementation.md
 // §1), which a compiler without the flag rejects.
 function argumentsFor(action, config, options = {}) {
-    // `goose check` and `goose build` are verbs, which come first; the rest are flags.
-    const args = action === 'build' || action === 'check' ? [action] : [];
+    const args = [];
+    switch (action) {
+        case 'check': case 'build': args.push(action); break;
+        case 'buildDebug': args.push('build', '-g', '-o', config.output); break;
+        case 'run': if (config.project) args.push('run'); break;
+        case 'generateC': break;
+        default: throw new Error(`Unknown Goose task action: ${action}`);
+    }
     if (options.diagnostics) args.push('--diagnostics', options.diagnostics);
     if (config.stdlib) args.push('--stdlib', config.stdlib);
-    if (action === 'run') args.push('--jit');
-    else if (action === 'generateC') args.push('-o', config.output);
-    else if (action !== 'build' && action !== 'check') throw new Error(`Unknown Goose task action: ${action}`);
-    args.push(config.file);
+    if (action === 'run' && !config.project) args.push('--jit');
+    if (action === 'generateC') args.push('-o', config.output);
+    if (config.project) args.push('--project', config.project, '--locked');
+    else args.push(config.file);
     if (action === 'run' && config.runArguments.length) args.push('--', ...config.runArguments);
     return args;
 }
@@ -78,4 +94,4 @@ function stdlibDirectories(config, env = process.env) {
     return [...new Set(dirs)];
 }
 
-module.exports = { absolute, compilerPath, settings, argumentsFor, stdlibDirectories };
+module.exports = { absolute, compilerPath, projectManifest, settings, argumentsFor, stdlibDirectories };
