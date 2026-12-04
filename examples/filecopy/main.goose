@@ -10,14 +10,23 @@ var target: u8[>..] = [];
 var confirmed: i64 = 0;
 var unconfirmed: i64 = 0;
 
+fn path_detail(code: i64) -> const u8[:] {
+    match io::error_kind(code) {
+        NotFound => { return ": not found"; },
+        AlreadyExists => { return ": already exists"; },
+        PermissionDenied => { return ": permission denied"; },
+        Other => { return ""; },
+    }
+}
+
 async fn copy() -> i64 {
     var close_status: i64 = 0;
     match await io::open_reader(source) {
-        OpenError code => { write_stderr(str("filecopy: cannot open ", source, "\n")); return code; },
+        OpenError code => { write_stderr(str("filecopy: cannot open ", source, path_detail(code), "\n")); return code; },
         Opened reader => {
             defer file::close(take reader);
             match await io::create_new(target) {
-                CreateError code => { write_stderr(str("filecopy: cannot create ", target, "\n")); return code; },
+                CreateError code => { write_stderr(str("filecopy: cannot create ", target, path_detail(code), "\n")); return code; },
                 Created writer => {
                     defer close_status = file::close(take writer);
                     loop {

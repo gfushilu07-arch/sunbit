@@ -1,5 +1,6 @@
 /* Delegate opens, reads and short writes to libuv. For cancellation, retain
    the user's borrowed bytes until the scheduler asks for acknowledgement. */
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +30,12 @@ static int read_at(void *loop, uint64_t d, uint64_t j, uint64_t s, int fd, int64
                    unsigned char *bytes, unsigned size, void **req) {
     if (offset > 0 && !strcmp(mode, "read-error")) return -54;
     return host->read_at(loop, d, j, s, fd, offset, bytes, size, req);
+}
+
+static int create_new(void *loop, uint64_t d, uint64_t j, uint64_t s, const char *path, void **req) {
+    if (!strcmp(mode, "deny-create")) return -EACCES;
+    if (!strcmp(mode, "other-create")) return -55;
+    return host->create_new(loop, d, j, s, path, req);
 }
 
 static int write_at(void *loop, uint64_t d, uint64_t j, uint64_t s, int fd, int64_t offset,
@@ -62,7 +69,7 @@ static void poll_loop(void *loop, int64_t timeout) {
     if (!payload) { host->poll(loop, timeout); return; }
     if (!cancelled) { if (timeout < 0) abort(); return; }
     if (memcmp(payload, "abcd", 4)) abort();
-    int64_t result = -55;
+    int64_t result = -EACCES;
     *uncertain = !strcmp(mode, "cancel-unknown");
     if (!strcmp(mode, "cancel-short")) {
         /* A real two-byte write races the logical cancellation. */
@@ -82,6 +89,7 @@ uint64_t gs_test_file_backend(void) {
     host = (const gs_io_driver *)(uintptr_t)gs_uv_backend_token();
     driver = *host;
     driver.open_loop = open_loop;
+    driver.create_new = create_new;
     driver.read_at = read_at;
     driver.write_at = write_at;
     driver.cancel = cancel_request;

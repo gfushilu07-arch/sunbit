@@ -46,6 +46,7 @@ static void gs_jit_exit(int code) {
 #define GS_JIT_SYMBOL(f) { #f, (const void *)f },
 static const GooseJitSymbol gs_jit_symbols[] = {
     GS_JIT_SYMBOL(gs_uv_backend_token)
+    GS_JIT_SYMBOL(gs_uv_file_errno)
 #include "jit_symbols.inc"
     GS_JIT_SYMBOL(memcpy)
     GS_JIT_SYMBOL(memmove)

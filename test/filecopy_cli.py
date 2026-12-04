@@ -1,5 +1,6 @@
 """Verify exclusive file copying and drive the generated application through short writes."""
 import argparse
+import csv
 import errno
 import os
 from pathlib import Path
@@ -20,6 +21,22 @@ def expect(r, code=0, stdout=b"", contains=b""):
     if (r.returncode != code or r.stdout != stdout or contains not in r.stderr
             or (code == 0 and r.stderr)):
         raise RuntimeError(f"{r.args}: exit {r.returncode}, stdout={r.stdout!r}, stderr={r.stderr!r}")
+
+
+def windows_acl_probe(argv):
+    # libuv opens with backup semantics. Give this test child ordinary ACL checks
+    # even when the account running the suite has enabled backup privileges.
+    import ctypes
+    token = ctypes.c_void_p()
+    security = ctypes.windll.advapi32
+    if not security.OpenProcessToken(ctypes.c_void_p(-1), 0x20, ctypes.byref(token)):  # TOKEN_ADJUST_PRIVILEGES
+        raise ctypes.WinError()
+    try:
+        if not security.AdjustTokenPrivileges(token, True, None, 0, None, None):
+            raise ctypes.WinError()
+    finally:
+        ctypes.windll.kernel32.CloseHandle(token)
+    return subprocess.call(argv)
 
 
 def real_files(command, root):
@@ -48,7 +65,7 @@ def real_files(command, root):
         dest.unlink()
     def refused(existing):
         r = run([*command, src.name, existing.name], root)
-        expect(r, 1, contains=b"cannot create")
+        expect(r, 1, contains=f"cannot create {existing.name}: already exists".encode())
         if b"confirmed 0 bytes" not in r.stderr or src.read_bytes() != data:
             raise RuntimeError(f"exclusive create changed source or progress: {r.stderr!r}")
     dest.write_bytes(b"keep original")
@@ -68,9 +85,33 @@ def real_files(command, root):
     else:
         refused(dest)
         dest.unlink()
-    expect(run([*command, "missing", dest.name], root), 1, contains=b"cannot open")
+    expect(run([*command, "missing", dest.name], root), 1, contains=b"cannot open missing: not found")
+    expect(run([*command, src.name, "absent/target"], root), 1, contains=b"cannot create absent/target: not found")
     if dest.exists():
         raise RuntimeError("a missing source created a destination")
+    private = root / "private-source"
+    private.write_bytes(b"private")
+    sid = None
+    probe = command
+    try:
+        if os.name == "nt":
+            identity = subprocess.check_output(["whoami", "/user", "/fo", "csv", "/nh"])
+            sid = "*" + next(csv.reader([identity.decode("ascii", errors="replace").strip()]))[1]
+            subprocess.run(["icacls", private, "/deny", sid + ":(RD)"], check=True, stdout=subprocess.DEVNULL)
+            probe = [sys.executable, Path(__file__).resolve(), "--windows-acl-probe", *command]
+        elif os.geteuid() == 0:
+            return  # The root account can read a mode-000 file.
+        else:
+            private.chmod(0)
+        expect(run([*probe, private.name, dest.name], root), 1, contains=b"cannot open private-source: permission denied")
+        if dest.exists():
+            raise RuntimeError("a denied source created a destination")
+    finally:
+        if sid is not None:
+            subprocess.run(["icacls", private, "/remove:d", sid], check=True, stdout=subprocess.DEVNULL)
+        else:
+            private.chmod(0o600)
+        private.unlink()
 
 
 def check_filecopy(exe, base, cc, *, jit=True, extra=()):
@@ -107,6 +148,14 @@ def check_filecopy(exe, base, cc, *, jit=True, extra=()):
 
         for opt in (0, 2):
             level = f"-O{opt}"
+            # This program only classifies errors. It must link without opening an event loop.
+            kinds = FIXTURES / "file_error_kinds.goose"
+            expected = (b"true ErrorKind.NotFound\nErrorKind.NotFound ErrorKind.NotFound\n"
+                        b"ErrorKind.Other ErrorKind.Other\nErrorKind.Other ErrorKind.Other\n")
+            run([exe, "build", level, "--offline", "-o", app, kinds], root).check_returncode()
+            expect(run([app], root), stdout=expected)
+            if jit:
+                expect(run([exe, "run", level, "--offline", kinds], root), stdout=expected)
             r = run([exe, "build", level, "--offline", "-o", app, SOURCE], root)
             if r.returncode:
                 raise RuntimeError(r.stderr.decode(errors="replace"))
@@ -117,6 +166,11 @@ def check_filecopy(exe, base, cc, *, jit=True, extra=()):
             data = bytes(range(256)) * 37
             (root / "input").write_bytes(data)
             out = root / "output"
+            for mode, raw, detail in (("deny-create", errno.EACCES, ": permission denied"), ("other-create", 55, "")):
+                r = injected(mode, ["input", "output"], "+r -r", 1)
+                if (r.stderr.splitlines() != [f"filecopy: cannot create output{detail}".encode(),
+                                              f"filecopy: error {raw}, confirmed 0 bytes".encode()] or out.exists()):
+                    raise RuntimeError(f"{mode}: wrong path diagnostic or destination: {r.stderr!r}")
             for mode in ("short", "reject", "zero", "unknown"):
                 r = injected(mode, ["input", "output"], "+r +w -w -r", 0 if mode == "short" else 1,
                              contains=b"" if mode == "short" else b"confirmed 733 bytes")
@@ -145,8 +199,9 @@ def check_filecopy(exe, base, cc, *, jit=True, extra=()):
             injected("bounds", [], "+w -w", stdout=b"true Known { 0 }\n" * 4 + b"Completed { 0 }\n")
             (root / "bounds").unlink()
             instrument(FIXTURES / "file_write_progress.goose")
-            for mode, line in (("cancel-short", "written 2"), ("cancel-unknown", "failure -55 Progress.Unknown"),
-                               ("cancel-zero", "failure -55 Known { 0 }")):
+            denied = f"failure {-errno.EACCES} ErrorKind.PermissionDenied"
+            for mode, line in (("cancel-short", "written 2"), ("cancel-unknown", denied + " Progress.Unknown"),
+                               ("cancel-zero", denied + " Known { 0 }")):
                 output = f"{line}\nCancelled {{ 1 }}\n{errno.EIO}\n{line}\nCompleted {{ 7 }}\n{errno.EIO}\n".encode()
                 injected(mode, [], "+w -w +w -w", stdout=output, close_error=True)
                 for name in ("early", "cancel"):
@@ -158,6 +213,8 @@ def check_filecopy(exe, base, cc, *, jit=True, extra=()):
 
 
 if __name__ == "__main__":
+    if os.name == "nt" and sys.argv[1:2] == ["--windows-acl-probe"]:
+        sys.exit(windows_acl_probe(sys.argv[2:]))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True)
     parser.add_argument("--no-jit", action="store_true")
@@ -165,4 +222,4 @@ if __name__ == "__main__":
     sys.path.insert(0, str(REPO / "scripts"))
     import toolchain
     check_filecopy(args.exe, None, toolchain.test_cc(os.environ.get("GOOSE_CC")), jit=not args.no_jit)
-    print("filecopy: exclusive creation, binary copies, short writes, cancellation and close errors verified")
+    print("filecopy: portable error kinds, exclusive creation, binary copies, short writes, cancellation and close errors verified")

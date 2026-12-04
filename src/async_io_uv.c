@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <uv.h>
@@ -142,6 +143,19 @@ static void gs_uv_cancel_fs(void *request) {
 static void gs_uv_cancel(void *request) { ((gs_uv_pending *)request)->cancel(request); }
 
 #include "async_tcp_uv.h"
+
+/* Opens report positive codes; reads and writes retain the negative result.
+   The task runtime can also reject a request locally with a CRT errno. */
+int64_t gs_uv_file_errno(int64_t code) {
+    int64_t negative = code > 0 ? -code : code;
+    switch (negative) {
+        case UV_ENOENT: return ENOENT;
+        case UV_EEXIST: return EEXIST;
+        case UV_EACCES: return EACCES;
+        case UV_EPERM: return EPERM;
+        default: return negative == INT64_MIN ? 0 : -negative;
+    }
+}
 
 uint64_t gs_uv_backend_token(void) {
     static const gs_io_driver driver = { gs_uv_open, gs_uv_close, gs_uv_poll, gs_uv_read_at, gs_uv_cancel, gs_uv_open_reader, &gs_uv_network, gs_uv_create_new, gs_uv_write_at };

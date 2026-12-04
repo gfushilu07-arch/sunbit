@@ -159,6 +159,14 @@ static int64_t gs_os_read_stream(FILE *f, int64_t max, gs_rref out) {
     return got;
 }
 
+/* Tags consumed by file::error_kind. Only a positive CRT errno is meaningful. */
+GS_API int64_t gs_file_errno_kind(int64_t code) {
+    if (code == ENOENT) return 1;
+    if (code == EEXIST) return 2;
+    if (code == EACCES || code == EPERM) return 3;
+    return 0;
+}
+
 /* Token access belongs to the trusted file module. Each success transfers
    one FILE to the caller and each close consumes it even on an I/O error. */
 GS_API uint64_t gs_file_reader_open(sl_u8 path, gs_i64 *error) {

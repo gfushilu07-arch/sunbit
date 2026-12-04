@@ -5,6 +5,11 @@ import task;
 
 enum ReadResult { Data { len: i64, bytes: u8[4096] }, Eof, ReadError { code: i64 } }
 
+extern fn file_errno(code: i64) -> i64 = "gs_uv_file_errno";
+
+// Use the code from an async file error. Write progress is carried separately.
+fn error_kind(code: i64) -> file::ErrorKind { return file::error_kind(file_errno(code)); }
+
 extern fn backend() -> u64 = "gs_uv_backend_token";
 extern fn submit(driver: u64, token: u64, offset: i64, max: i64) = "gs_io_read_begin";
 extern fn collect(bytes: u8[4096]&) -> i64 = "gs_io_read_take";

@@ -419,7 +419,8 @@ inline void TypeCheck::CheckCallProtocol(Call *c, const MatchInfo &best) {
         if (!api.count(best.sf->name)) Error(c, "the network driver is private");
     }
     if (IOFunction(best.sf) && !ast.IsIOModule(c->line.fileidx) && !c->scopeop && best.sf->name != "read_at" &&
-        best.sf->name != "open_reader" && best.sf->name != "write_at" && best.sf->name != "create_new")
+        best.sf->name != "open_reader" && best.sf->name != "write_at" && best.sf->name != "create_new" &&
+        best.sf->name != "error_kind")
         Error(c, "the asynchronous I/O driver is private");
     if (ChannelFunction(best.sf) && !c->scopeop && !ast.IsChannelModule(c->line.fileidx) &&
         best.sf->name != "bounded" && best.sf->name != "clone" && best.sf->name != "close" &&

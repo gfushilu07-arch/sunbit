@@ -7,6 +7,19 @@ struct Writer { token: u64 }
 enum CreateResult { Created { value: own Writer }, CreateError { code: i64 } }
 enum OpenResult { Opened { value: own Reader }, OpenError { code: i64 } }
 
+enum ErrorKind { Other, NotFound, AlreadyExists, PermissionDenied }
+
+extern fn errno_kind(code: i64) -> i64 = "gs_file_errno_kind";
+
+// Classify a synchronous open or close error. read_into's -1 carries no errno.
+fn error_kind(code: i64) -> ErrorKind {
+    let kind = errno_kind(code);
+    if kind == 1 { return ErrorKind.NotFound; }
+    if kind == 2 { return ErrorKind.AlreadyExists; }
+    if kind == 3 { return ErrorKind.PermissionDenied; }
+    return ErrorKind.Other;
+}
+
 extern fn native_open(path: const u8[:], error: i64&) -> u64 = "gs_file_reader_open";
 extern fn native_read(token: u64, max: i64, out: u8[>..]&) -> i64 = "gs_file_reader_read";
 extern fn native_close(token: u64) -> i64 = "gs_file_reader_close";

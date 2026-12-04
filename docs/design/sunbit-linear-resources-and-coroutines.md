@@ -173,3 +173,19 @@ GNU coreutils 9.7 的复制实现把目标关闭失败计入命令失败。Go 1.
 `filecopy` 在 Writer 所在的块登记 `defer close_status = file::close(take writer);`。读到 EOF 时先离开循环和 Writer 的块，再读外层变量。读写失败时，返回值在清理前已经确定。类型检查只把直接调用标准关闭操作或把该结果直接赋给变量视为登记。这样，关闭前无需先求值数组下标等可能失败的表达式。已有程序可继续丢弃关闭结果，采用新写法的源码须使用支持它的编译器。[语言规则](../sunbit-spec.md) · [复制程序](../../examples/filecopy/main.goose)
 
 故障注入在真实关闭目标后模拟宿主返回 `EIO`。用空文件和多块文件验证单独关闭失败，再在短写 733 字节后分别注入进度已知和进度未知的写入错误，同时令关闭失败。核对命令退出码、stderr、文件内容及读写句柄各一次的关闭记录。[回归用例](../../test/filecopy_cli.py)
+
+### 文件错误类别与写入进度 · 2026-12-04
+
+同步打开、关闭返回正的 C 运行库错误码。异步打开和创建也交付正数，但驱动错误来自 libuv；异步读写的失败码为负数。libuv 在 Unix 上通常使用负 errno，在 Windows 为同名错误分配独立的负值。Sunbit 提供 `file::error_kind(code)` 和 `io::error_kind(code)`，分别按调用来源解释，统一返回 `file::ErrorKind`。首批类别为 `NotFound`、`AlreadyExists`、`PermissionDenied` 和兜底的 `Other`。文件不存在、目标已存在分别对应 ENOENT、EEXIST，权限类别覆盖 EACCES 和 EPERM。零和未识别的值归入 Other。同步读取的 -1 仅表示失败，无法还原具体原因。
+
+Go 1.25 的系统调用错误可匹配通用权限、存在与缺失错误，同时保留具体系统错误。这里沿用同样的分层；在编译 libuv 后端时使用该平台头文件的 UV 常量，保持同步分类独立于异步库。已有结果的字段、数值、符号与调用方式保持兼容。写入错误仍单独携带 `Known` 或 `Unknown` 进度，类别相同也可能具有不同的进度。验收分别用真实的缺失路径、排他创建、可控驱动的权限错误和相同错误码的两种写入进度，并单独链接只调用分类函数的程序。[Go 1.25 的错误匹配](https://github.com/golang/go/blob/go1.25.0/src/syscall/syscall_unix.go) · [libuv 1.53.0 平台常量](https://github.com/libuv/libuv/blob/v1.53.0/include/uv/errno.h) · [Windows 原生错误到 libuv 的映射](https://github.com/libuv/libuv/blob/v1.53.0/src/win/error.c)
+
+2026-12-04 以同一份 `filecopy` 源码在 macOS arm64 和 Windows 11 x64 实机复验。表中是这两个宿主的实测原始码。应用按类别分支时能输出相同的路径提示。三种失败的退出码均为 1，已确认写入 0 字节。
+
+| 条件 | 分类 | macOS 原始码 | Windows 原始码 |
+| --- | --- | ---: | ---: |
+| 源路径缺失 | `NotFound` | 2 | 4058 |
+| 创建时目标已存在 | `AlreadyExists` | 17 | 4075 |
+| 拒绝读取源文件 | `PermissionDenied` | 13 | 4048 |
+
+Windows 上从本次源码用 MSVC 19.44 构建编译器，权限用例在临时文件设置拒绝读取的 ACL，并以关闭备份特权的测试子进程执行。macOS 使用无读权限的临时文件。两端均运行 TinyCC JIT 和原生 `-O0/-O2`，以及注入短写、取消、关闭失败的驱动用例。[复验入口](../../test/filecopy_cli.py)

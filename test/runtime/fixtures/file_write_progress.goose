@@ -8,7 +8,7 @@ async fn write_one(writer: own file::Writer) {
     defer close_status = file::close(take writer);
     match await io::write_at(writer, 0, "abcd") {
         Written result => { print("written ", result.count); },
-        WriteError error => { print("failure ", error.code, " ", error.progress); },
+        WriteError error => { print("failure ", error.code, " ", io::error_kind(error.code), " ", error.progress); },
     }
     await task::checkpoint();
     print("unexpected continuation");
