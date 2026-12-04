@@ -1,6 +1,7 @@
 """Measure source coroutine frame layouts with bit and Clang on the same target."""
 
 import argparse
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -14,8 +15,6 @@ SOURCES = (
     'test/codegen/async_recursive_await.goose',
 )
 DECLARATION = re.compile(r'^async (?:coro )?fn (\w+)\(')
-CONSTRUCTOR = re.compile(
-    r'^#line (\d+) "([^"\n]+)"\nstatic [^\n]+?\b_create(\d+)_g\([^\n]*\) \{', re.M)
 
 
 def frame_sizes(compiler, clang, source, generated):
@@ -36,13 +35,15 @@ def frame_sizes(compiler, clang, source, generated):
     declarations = {line: match[1] for line, text in enumerate(source.read_text(encoding='utf-8').splitlines(), 1)
                     if (match := DECLARATION.match(text))}
     measured = {}
-    for match in CONSTRUCTOR.finditer(generated.read_text(encoding='utf-8')):
-        if Path(match[2]).resolve() != source:
+    debug = json.loads(generated.with_suffix('.debug.json').read_text(encoding='utf-8'))
+    for function in debug['functions']:
+        constructor = re.fullmatch(r'#create(\d+)', function['name'])
+        if not constructor or Path(function['file']).resolve() != source:
             continue
-        line = int(match[1])
+        line = function['line']
         if line in measured:
             raise ValueError(f'multiple frame layouts at {source}:{line}')
-        measured[line] = sizes[match[3]]
+        measured[line] = sizes[constructor[1]]
     if not declarations or measured.keys() != declarations.keys():
         raise ValueError(f'frame declarations and emitted constructors differ for {source}')
     return [(line, name, measured[line]) for line, name in declarations.items()]
