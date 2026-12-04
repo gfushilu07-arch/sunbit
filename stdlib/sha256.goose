@@ -70,19 +70,22 @@ fn update(s: State&, data: const u8[:]) {
     s.bytes += data.len as u64;
     var at: i64 = 0;
     if used != 0 {
-        let n = min(64 - used, data.len);
-        // The input slice can refer to the old tail. Read it before replacing it.
+        let remaining = 64 - used;
+        if data.len < remaining {
+            s.tail[used..used + data.len].move_from(data);
+            return;
+        }
+        // The unread suffix of data can still refer to the old tail.
         var pending = s.tail;
-        for i in n { pending[used + i] = data[i]; }
-        if used + n < 64 { s.tail = pending; return; }
+        pending[used..].move_from(data[..remaining]);
         compress(s.words, pending);
-        at = n;
+        at = remaining;
     }
     while data.len - at >= 64 {
         compress(s.words, data[at..at + 64]);
         at += 64;
     }
-    for i in data.len - at { s.tail[i] = data[at + i]; }
+    if at < data.len { s.tail[..data.len - at].move_from(data[at..]); }
 }
 
 // Padding is applied to a copy. The caller can read another snapshot or append.

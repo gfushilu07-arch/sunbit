@@ -30,14 +30,20 @@ fn main() {
     print(hex(one("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")));
 
     // An input slice and its destination state can share the same tail.
-    for n in [24, 60, 64] {
-        var shared = sha256::init();
-        sha256::update(shared, "abcdefgh");
-        var separate = shared;
-        let original = shared.tail;
-        sha256::update(shared, shared.tail[..n]);
-        sha256::update(separate, original[..n]);
-        assert(sha256::digest(shared) == sha256::digest(separate));
+    var pattern: u8[64] = [0; 64];
+    for i in 64 { pattern[i] = (29 * i + 3) as! u8; }
+    for used in [0, 8, 31, 63] {
+        for start in [0, 3, 16, 40, 63] {
+            for end in start..65 {
+                var shared = sha256::init();
+                sha256::update(shared, pattern[..used]);
+                shared.tail = pattern;
+                var separate = shared;
+                sha256::update(shared, shared.tail[start..end]);
+                sha256::update(separate, pattern[start..end]);
+                assert(sha256::digest(shared) == sha256::digest(separate));
+            }
+        }
     }
 
     var bytes: u8[130] = [0; 130];
