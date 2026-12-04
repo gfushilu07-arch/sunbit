@@ -22,8 +22,8 @@ object offsets in Git pack indexes.
 
 ### Try a Sunbit candidate
 
-Sign in to GitHub and open a successful manual run of the
-[Sunbit Release workflow](https://github.com/gfushilu07-arch/sunbit/actions/workflows/release.yml).
+Sign in to GitHub and open the [verified four-platform candidate `snapshot-f88c51a`](https://github.com/gfushilu07-arch/sunbit/actions/runs/47275957196).
+The acceptance record lists each archive’s SHA-256 and the observed results. [Acceptance record](docs/design/sunbit-project-packages.md#四平台候选验收--2026-12-04)
 From that run's **Artifacts**, download the toolchain for your operating system
 and CPU and the separate `SHA256SUMS` artifact. Extract both downloads. Compare
 the **inner** toolchain archive's digest with its entry in `SHA256SUMS` using

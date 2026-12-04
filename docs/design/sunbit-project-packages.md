@@ -118,3 +118,18 @@ Cargo 的 yank 同样保护现有锁，Go 模块撤回则允许显式选取已�
 Go 1.25.0 的 distpack 检查归档里的必需路径，Cargo 随 Rust 1.90.0 交付的打包检查会解包并编译。Sunbit 的暂存回归逐字节核对示例源码、清单、锁和工具。归档验收用解压后的 `bit` 在空缓存中构建。两个索引工具共用归档内的 `examples/packidx/packindex`，保留原锁中的相对路径。[Go 的归档规则](https://github.com/golang/go/blob/go1.25.0/src/cmd/distpack/test.go) · [Cargo 的解包验证](https://github.com/rust-lang/cargo/blob/rust-1.90.0/src/cargo/ops/cargo_package/verify.rs)
 
 工程生成器、索引检查器与工作流模板一起放入 `scripts/`。验收从独立目录调用包内生成器，核对两个消费工程各自锁定的版本、源码提交与索引提交，再移走本地索引及库仓库，用各自缓存重建并按 Git 生成的索引核对输出。[包内用法](../../README.md#try-a-sunbit-candidate) · [打包内容测试](../../test/release_retries.py) · [离线重建测试](../../test/pack_consumers.py)
+
+## 四平台候选验收 · 2026-12-04
+
+手动运行的候选版本为 `snapshot-f88c51a`，四个平台都从提交 `f88c51aeb07dea9ec80e095faa00214cc32f70ef` 构建。每台主机解包后运行 `bit`，检查编译器及三个新示例的原生目标架构。随后重新下载四份归档，对内层文件逐一计算 SHA-256，与该次运行的 `SHA256SUMS` 核对，并复查归档中 `bit` 的可执行文件头。[候选包与校验清单](https://github.com/gfushilu07-arch/sunbit/actions/runs/47275957196)
+
+| 平台 | 归档内的可执行格式 | 内层工具链归档 SHA-256 |
+| --- | --- | --- |
+| Windows x64 | PE32+ AMD64 | `9bfe79747beb2b97f6027e28e64b3f61a8d86b4c4dfb851264beb91d83732c3d` |
+| Linux x64 | ELF64 x86-64 | `7af7c866d315efaf3c3ce24c939ca52c90621a561fd2d96cd233860f30aa8c6b` |
+| macOS arm64 | Mach-O arm64 | `80022320d4a4c57160e6769f20e522259732a1497694b164f23a9a76fbb72abe` |
+| macOS x64 | Mach-O x86_64 | `f634c75227da7572187c326a77ffdc8dfbb597036e8ed8d29d1852563a926bbc` |
+
+四个平台的 `filecopy` 均逐字节复制了 8,448 字节，遇到已存在目标时保留原内容，退出 1。两个消费工程分别锁定 `packindex 1.0.0` 的源码提交 `a859ed6355ece0bf415e1871bf9e03243f64fb83`。撤回该版本后，使用空缓存的新工程执行 `bit lock` 退出 1，未生成锁文件。移走索引和库仓库后，两份旧锁仍从各自缓存构建成功。
+
+离线重建的 `packstat` 对同一 SHA-1 夹具输出 `objects 24`、`wide_offsets 0`、`index_bytes 1744`。`packwhere` 查到的偏移为 `192`，与 `git show-index` 一致。复验可从仓库运行 `python3 test/pack_consumers.py --release <解包目录> --release-platform <平台>`，平台取 `windows-x64`、`linux-x64`、`macos-arm64` 或 `macos-x64`。[归档验收程序](../../test/pack_consumers.py)
