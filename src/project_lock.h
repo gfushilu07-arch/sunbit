@@ -79,6 +79,15 @@ struct ProjectLock {
         return out + "]\n}\n";
     }
 
+    void Save(const string &lockfile, const optional<string> &original) const {
+        if (ReadFileSnapshot(lockfile) != original)
+            throw CompileError { cat(lockfile, " changed during dependency resolution: retry bit lock") };
+        auto contents = Encode();
+        if (original && contents == *original) return;
+        if (!sunbit_write_file_atomic(lockfile.c_str(), contents.data(), contents.size()))
+            throw CompileError { cat("could not atomically write ", lockfile) };
+    }
+
     static ProjectLock Decode(const string &contents) {
         if (contents.find('\0') != string::npos) throw CompileError { "NUL in lock file" };
         auto doc = ParseJson(contents);
@@ -246,12 +255,7 @@ struct ProjectResolution {
         };
         verify(project.path, project.contents);
         for (auto &[path, source] : ast.sources) verify(path, *source);
-        if (ReadFileSnapshot(lockfile) != original)
-            throw CompileError { cat(lockfile, " changed during dependency resolution: retry bit lock") };
-        auto contents = current.Encode();
-        if (original && contents == *original) return;
-        if (!sunbit_write_file_atomic(lockfile.c_str(), contents.data(), contents.size()))
-            throw CompileError { cat("could not atomically write ", lockfile) };
+        current.Save(lockfile, original);
     }
 
     PackageSource SelectRelease(const string &name, const ProjectPackage &declaration) {

@@ -833,7 +833,7 @@ Commands:
   build      Build an executable or shared library with a C compiler.
   check      Parse and typecheck a program, and run nothing.
   fetch      Fetch the packages a program declares.
-@lockcommand@  format     Rewrite @language@ files in the standard layout.
+@projectcommands@  format     Rewrite @language@ files in the standard layout.
   toolchain  Report the C compiler, cmake and git found, and @home@.
   version    Print the compiler's version (or --version).
   lsp        Serve an editor over the Language Server Protocol.
@@ -916,6 +916,13 @@ nothing.
 
 Options:
 )", projectoption, COMPILEOPTIONS);
+    if (sunbit_driver && topic == "init") return
+R"(usage: bit init [DIRECTORY]
+
+Create bit.project, main.goose and bit.lock for an executable project.
+The default directory is the current one. A new directory needs an existing
+parent. If any of the three files already exists, initialization fails.
+)";
     if (sunbit_driver && topic == "lock") return
 R"(usage: bit lock [--project FILE] [--update PACKAGE]... [--offline]
 
@@ -1077,7 +1084,8 @@ static string DriverText(string text) {
         }
     };
     substitute("@cmd@", DriverName());
-    substitute("@lockcommand@", sunbit_driver ? "  lock       Record exact project dependencies in bit.lock.\n" : "");
+    substitute("@projectcommands@", sunbit_driver ? "  init       Create an executable Sunbit project.\n"
+                                                 "  lock       Record exact project dependencies in bit.lock.\n" : "");
     substitute("@home@", HomeVariable());
     substitute("@dir@", HomeDirectoryName());
     substitute("@language@", sunbit_driver ? "Sunbit" : "Goose");
@@ -1216,7 +1224,7 @@ CodeGen::StackConfig StackConfigOf(const vector<string> &cdefines) {
 // The commands, in the order the help lists them.
 static vector<string> DriverVerbs() {
     vector<string> verbs { "run", "build", "check", "fetch" };
-    if (sunbit_driver) verbs.push_back("lock");
+    if (sunbit_driver) verbs.insert(verbs.end(), { "init", "lock" });
     verbs.insert(verbs.end(), { "format", "toolchain", "version", "lsp", "completion", "help" });
     return verbs;
 }
@@ -1462,6 +1470,69 @@ static string ManPage() {
     return s;
 }
 
+static int RunInit(int argc, char **argv) {
+    if (argc > 1 || (argc == 1 && (!argv[0][0] || argv[0][0] == '-'))) {
+        fputs("usage: bit init [DIRECTORY]\n", stderr);
+        return 1;
+    }
+    string target = argc ? argv[0] : ".";
+    filesystem::path dir(u8string(target.begin(), target.end()));
+    vector<filesystem::path> created;
+    created.reserve(3);
+    bool created_dir = false;
+    try {
+        created_dir = filesystem::create_directory(dir);
+        for (auto name : { "main.goose", "bit.lock", "bit.project" }) {
+            if (filesystem::exists(filesystem::symlink_status(dir / name)))
+                throw CompileError { cat(name, " already exists") };
+        }
+        auto root = filesystem::canonical(dir);
+        // The project resolver treats backslashes as separators on every host.
+        if (root.generic_u8string().find(u8'\\') != u8string::npos)
+            throw CompileError { "project path contains a literal backslash" };
+        auto basename = root.filename().u8string();
+        ProjectLock lock;
+        lock.name = basename.empty() ? "app" : string(basename.begin(), basename.end());
+        lock.entry = "main.goose";
+        string manifest = "format = 1;\nname = ";
+        EscapeString(manifest, lock.name, '"');
+        manifest += ";\nentry = \"main.goose\";\n";
+
+        auto write_new = [&](const char *filename, string_view contents) {
+            auto path = dir / filename;
+#ifdef _WIN32
+            FILE *f = _wfopen(path.c_str(), L"wbx");
+#else
+            FILE *f = fopen(path.c_str(), "wbx");
+#endif
+            if (!f) throw CompileError { cat("cannot create ", filename, ": ", strerror(errno)) };
+            created.push_back(std::move(path));
+            bool written = contents.empty() || fwrite(contents.data(), 1, contents.size(), f) == contents.size();
+            if (fclose(f) != 0 || !written) throw CompileError { cat("could not write ", filename) };
+        };
+        // All initializers claim the entry first. Publish the manifest after
+        // its entry and lock are ready for project-mode commands.
+        write_new("main.goose", "fn main() {\n    print(\"Hello, Sunbit!\");\n}\n");
+        write_new("bit.lock", "");
+        auto lockpath = (dir / "bit.lock").u8string();
+        lock.Save(string(lockpath.begin(), lockpath.end()), string{});
+        write_new("bit.project", manifest);
+        return 0;
+    } catch (const CompileError &e) {
+        fprintf(stderr, "bit init: %s\n", e.msg.c_str());
+    } catch (const filesystem::filesystem_error &e) {
+        fprintf(stderr, "bit init: %s\n", e.what());
+    }
+    auto remove_created = [](const filesystem::path &path) {
+        error_code ec;
+        filesystem::remove(path, ec);
+        if (ec) fprintf(stderr, "bit init: cleanup failed: %s\n", ec.message().c_str());
+    };
+    for (auto it = created.rbegin(); it != created.rend(); ++it) remove_created(*it);
+    if (created_dir) remove_created(dir);
+    return 1;
+}
+
 int Main(int argc, char **argv) {
     sunbit_driver = LowerNoExe(BaseName(argv[0])) == "bit";
     auto exe = ExePath(argv[0]);
@@ -1537,6 +1608,7 @@ int Main(int argc, char **argv) {
             printf("goose %s (runtime %s)\n", CompilerVersion(), RuntimeVersion().c_str());
         return 0;
     }
+    if (verb == "init") return RunInit(argc - firstarg, argv + firstarg);
     if (verb == "lsp") return RunLsp(exe, vector<string>(argv + firstarg, argv + argc));
     if (verb == "format") return RunFormat(vector<string>(argv + firstarg, argv + argc));
     string outname, headername, stdlibdir, shaderfile, shadersource, dumpfile, projectpath;

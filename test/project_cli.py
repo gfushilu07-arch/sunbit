@@ -34,6 +34,83 @@ def check_execution(bit, work, manifest, cases, env):
             assert (result.stdout, result.stderr) == (expected, b""), (command, result)
 
 
+def check_init(bit, work, env):
+    help_text = run_process([bit, "init", "--help"], cwd=work, env=env).stdout
+    assert b"usage: bit init [DIRECTORY]" in help_text
+    assert run_process([bit, "help", "init"], cwd=work, env=env).stdout == help_text
+    project = work / "示例 app"
+    run_process([bit, "init", project.name], cwd=work, env=env)
+    files = {p.name: p.read_bytes() for p in project.iterdir()}
+    assert set(files) == {"bit.project", "bit.lock", "main.goose"}, files.keys()
+    assert json.loads(files["bit.lock"]) == {
+        "format": 1, "project": {"name": project.name, "entry": "main.goose"},
+        "roots": [], "packages": [],
+    }
+    assert not Path(env["SUNBIT_HOME"]).exists()
+    denied = run_process([bit, "init"], cwd=project, env=env, code=1)
+    assert b"main.goose" in denied.stderr, denied
+    assert {p.name: p.read_bytes() for p in project.iterdir()} == files
+
+    flags = ["--locked", "--offline"]
+    run_process([bit, "check", *flags], cwd=project, env=env)
+    output = run_process([bit, "run", *flags], cwd=project, env=env).stdout
+    binary = work / ("hello" + EXE_SUFFIX)
+    run_process([bit, "build", *flags, "-o", binary], cwd=project, env=env)
+    assert run_process([binary], cwd=work, env=env).stdout == output == b"Hello, Sunbit!\n"
+    (project / "bit.lock").unlink()
+    run_process([bit, "lock", "--offline"], cwd=project, env=env)
+    assert (project / "bit.lock").read_bytes() == files["bit.lock"]
+
+    target = work / "existing"
+    target.mkdir()
+    data = b"keep\0\xff\r\n"
+    (target / "README.md").write_bytes(data)
+    for name in files:
+        occupied = target / name
+        occupied.write_bytes(data)
+        denied = run_process([bit, "init"], cwd=target, env=env, code=1)
+        assert name.encode() in denied.stderr, denied
+        assert {p.name: p.read_bytes() for p in target.iterdir()} == {"README.md": data, name: data}
+        occupied.unlink()
+    occupied_dir = target / "bit.project"
+    occupied_dir.mkdir()
+    run_process([bit, "init"], cwd=target, env=env, code=1)
+    assert occupied_dir.is_dir() and {p.name for p in target.iterdir()} == {"bit.project", "README.md"}
+    occupied_dir.rmdir()
+    if os.name != "nt":
+        import resource
+        import signal
+
+        unsupported = r"literal\backslash"
+        denied = run_process([bit, "init", unsupported], cwd=work, env=env, code=1)
+        assert b"literal backslash" in denied.stderr and not (work / unsupported).exists()
+
+        def limit_writes():
+            resource.setrlimit(resource.RLIMIT_FSIZE, (8, 8))
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+
+        short = subprocess.run([bit, "init", "short-write"], cwd=work, env=env, capture_output=True,
+                               timeout=30, preexec_fn=limit_writes)
+        assert short.returncode == 1 and b"could not write main.goose" in short.stderr, short
+        assert not (work / "short-write").exists()
+        link = target / "bit.lock"
+        link.symlink_to(target / "missing")
+        run_process([bit, "init"], cwd=target, env=env, code=1)
+        assert link.is_symlink() and not link.exists()
+        assert {p.name for p in target.iterdir()} == {"bit.lock", "README.md"}
+        link.unlink()
+    commands = [subprocess.Popen([bit, "init"], cwd=target, env=env,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
+    for proc in commands:
+        proc.communicate(timeout=30)
+    assert sorted(proc.returncode for proc in commands) == [0, 1]
+    run_process([bit, "check", *flags], cwd=target, env=env)
+    assert (target / "README.md").read_bytes() == data
+    for args in (["unused", "extra"], ["--offline"], ["missing/child"]):
+        run_process([bit, "init", *args], cwd=work, env=env, code=1)
+    assert not (work / "unused").exists() and not (work / "missing").exists()
+
+
 def check(bit, work):
     env = {**os.environ, "SUNBIT_HOME": str(work / "cache")}
 
@@ -60,6 +137,7 @@ def check(bit, work):
         run("check", "--offline", root / "main.goose")
         return root, path, config
 
+    check_init(bit, work, env)
     _, logq, _ = example("logq")
     records = work / "input.jsonl"
     records.write_bytes(b'{"level":"ok"}\n{"level":"ok"}\n')

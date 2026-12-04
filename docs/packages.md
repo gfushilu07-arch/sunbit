@@ -16,6 +16,27 @@ use libraries that are not part of the compiler, and how to make such a
 library. The design behind this, and how the compiler implements it, are
 described in [design/packages.md](design/packages.md).
 
+With a Sunbit compiler that provides `bit init`, create a project and run it
+without fetching any dependencies:
+
+```sh
+bit init hello
+cd hello
+bit check --locked --offline
+bit run --locked --offline
+bit build --locked --offline -o hello
+```
+
+The program prints `Hello, Sunbit!`. Commit `bit.project`, `main.goose` and
+`bit.lock` together. Run `bit init` without an argument to initialize the
+current directory. The directory name becomes the project name. An explicit
+target may be a new directory in an existing parent. Unrelated files such as
+a README are allowed. If any of the three target names is occupied, including
+by a directory or a dangling symlink, the command exits with status 1 and
+preserves the existing contents. Sunbit treats backslashes as path separators on
+all platforms, so a Unix directory name containing a literal backslash cannot host
+a generated project.
+
 In a Sunbit source checkout, `bit check`, `bit build` and `bit run` read
 `bit.project` in the current directory when invoked without a source
 file. Each accepts `--project path/to/bit.project` from another directory.

@@ -133,3 +133,11 @@ Go 1.25.0 的 distpack 检查归档里的必需路径，Cargo 随 Rust 1.90.0 �
 四个平台的 `filecopy` 均逐字节复制了 8,448 字节，遇到已存在目标时保留原内容，退出 1。两个消费工程分别锁定 `packindex 1.0.0` 的源码提交 `a859ed6355ece0bf415e1871bf9e03243f64fb83`。撤回该版本后，使用空缓存的新工程执行 `bit lock` 退出 1，未生成锁文件。移走索引和库仓库后，两份旧锁仍从各自缓存构建成功。
 
 离线重建的 `packstat` 对同一 SHA-1 夹具输出 `objects 24`、`wide_offsets 0`、`index_bytes 1744`。`packwhere` 查到的偏移为 `192`，与 `git show-index` 一致。复验可从仓库运行 `python3 test/pack_consumers.py --release <解包目录> --release-platform <平台>`，平台取 `windows-x64`、`linux-x64`、`macos-arm64` 或 `macos-x64`。[归档验收程序](../../test/pack_consumers.py)
+
+### 从空目录建立可执行工程
+
+`bit init [DIRECTORY]` 用目录名作为清单名称，入口固定为 `main.goose`。默认在当前目录生成工程，也可在已有父目录中新建一层目录。清单、入口和锁是全部交付文件。没有依赖的程序使用已有的格式 1，锁与对同一清单执行 `bit lock --offline` 的输出逐字节相同。
+
+Cargo 在 `rust-1.90.0` 的 `cargo init` 中会探测现有源文件来选择目标。Gleam 1.19.2 的 `new` 在写入前检查计划生成的文件名，允许目录中已有无关文件。Sunbit 采用后者的冲突约定。同名入口可能依赖包或特定目录布局，自动采纳它会让初始化承担依赖解析，超出这个无依赖模板的约定。[Cargo 初始化实现](https://github.com/rust-lang/cargo/blob/rust-1.90.0/src/cargo/ops/cargo_new.rs) · [Gleam 初始化实现](https://github.com/gleam-lang/gleam/blob/v1.19.2/compiler-cli/src/new.rs)
+
+实现先检查三个目标名，再排他创建入口和锁，防止同时初始化的两个进程互相覆盖。初始化与 `bit lock` 共用锁序列化及原子写入函数，锁就绪后才创建清单。遇到写入错误时清理本次创建的文件。验收在含中文和空格的目录内运行锁定离线检查、JIT 和原生程序，对比重建的锁字节，并覆盖已有文件、悬空符号链接和并发初始化。[工程 CLI 验收](../../test/project_cli.py)

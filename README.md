@@ -12,6 +12,9 @@ build/bit run examples/logq/main.goose -- --help
 build/bit build -o logq examples/logq/main.goose
 ```
 
+To start your own project with the source-built compiler, run `build/bit init hello`.
+It creates the manifest, entry point and lock for an offline build. [Project quick start](docs/packages.md)
+
 With a multi-configuration generator, use the executable in `build/Release/`.
 An unpacked toolchain has `bit` and the standard library in the same directory.
 Native builds use a system C compiler. Set `SUNBIT_HOME` to override the default
