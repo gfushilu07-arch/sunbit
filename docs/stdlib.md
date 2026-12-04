@@ -15,6 +15,7 @@
 - [os](#os)
 - [ffi](#ffi)
 - [binary](#binary)
+- [sha256](#sha256)
 - [base64](#base64)
 - [csv](#csv)
 - [json](#json)
@@ -26,9 +27,9 @@
 
 </details>
 
-The standard library has twenty modules under `stdlib/`: `std`,
+This reference covers `std`,
 `dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, `os`, `ffi`, `binary`,
-`base64`, `csv`, `json`, `regex`, `audio`, `gfx`, `physics`, `ui`, and `exception`.
+`sha256`, `base64`, `csv`, `json`, `regex`, `audio`, `gfx`, `physics`, `ui`, and `exception`.
 Import each module by name,
 for example `import std;`. The compiler locates the library in its source
 tree; use `--stdlib <dir>` or `GOOSE_STDLIB` to select another location.
@@ -108,7 +109,7 @@ The library uses these conventions:
   but its temporary array cannot hold copies of self-relative links (spec
   §3.9).
 * The `std`, `dictionary`, `slot_pool`, `slice_pool`, `vec`, `mat`, `quat`, `math`, and `os` names are global;
-  `ffi`, `binary`, `base64`, `csv`, `json`, `regex`, `audio`, `gfx`,
+  `ffi`, `binary`, `sha256`, `base64`, `csv`, `json`, `regex`, `audio`, `gfx`,
   `physics`, `ui` and `exception` use their own namespaces, and so do the
   helpers `std` and `json` read and write float text with, in `float_text`,
   and `std`'s ASCII character classes, in `ascii`.
@@ -1437,6 +1438,36 @@ binary::write_u16le(out, 3);
 binary::write_f32le(out, 1.5);
 let version, version_ok = binary::read_u16le(out, 4);
 assert(version_ok && version == 3);
+```
+
+## sha256
+
+Sunbit provides streaming SHA-256 through `import sha256;`. Pass each chunk in
+message order. An empty chunk leaves the state unchanged. The total input can
+contain up to 2^61 − 1 bytes. An update that would exceed this length aborts
+before modifying the state.
+
+```goose
+fn init() -> State
+fn update(s: State&, data: const u8[:])
+fn digest(s: State) -> u8[32]
+```
+
+`digest` returns a snapshot of the raw 32 bytes in standard digest order.
+Repeated calls give the same result until the next update. Assign `init()` to
+start a new message. Copy a state by value to continue a prefix independently.
+Only the unfinished portion of a 64-byte input block is buffered.
+
+```goose
+import sha256;
+fn main() {
+    var s = sha256::init();
+    sha256::update(s, "a");
+    let prefix = sha256::digest(s);
+    sha256::update(s, "bc");
+    let full = sha256::digest(s);
+    assert(prefix != full);
+}
 ```
 
 ## base64

@@ -190,3 +190,17 @@ python3 bench/project_compat.py --previous "$previous" --candidate "$candidate" 
 - 仓库根 [AGENTS.md](../../AGENTS.md) 保存长期规则。[sunbit-language-change](../../.agents/skills/sunbit-language-change/SKILL.md) 只在改语言行为或标准库契约时提供阶段定位与验证方法，可随仓库版本演进。其格式参考 [Agent Skills 规范](https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx)。
 - **GitHub MCP** 适合读取指定提交的源码、issue 和 PR；团队接入官方服务器时，可选择只读的 `repos`、`issues`、`pull_requests` 工具组。复核时保留 commit 链接和 issue 编号，未连接 MCP 的环境可以用 `gh api` 读取相同证据。[官方服务器与工具组选项](https://github.com/github/github-mcp-server/tree/1a3b6a7a9151343200f3566ac24ea5db29f7319e)
 - **Context7 MCP** 可用于查 CMake 等外部依赖的版本文档。其官方 `context7-mcp` 技能适合团队需要标准化文档查询时选用。Sunbit 自身语义仍以工作区规范和测试为依据。现有服务能支持这两类工作，首版的构建和 CI 直接使用本地命令。[官方技能](https://github.com/upstash/context7/tree/dd443f807fb8d4d54ed05ffde176b21c159530ae/skills/context7-mcp) · [查询接口](https://github.com/upstash/context7/blob/dd443f807fb8d4d54ed05ffde176b21c159530ae/docs/api-guide.mdx)
+
+## 发行归档的流式 SHA-256 · 2026-12-04
+
+`sumcheck` 将按块校验归档。三个平台的工具链均可直接编译普通 Sunbit 模块，因此把 `sha256` 随标准库发行。实现按 FIPS 180-4 使用 32 位无符号运算、大端字序和 64 字节块，复用已有的 `rotr` 与 `binary::u32be`。输入累计长度用 u64 字节数表示，转换成位数前检查标准上限。块内填充只发生在摘要副本上，调用方可继续追加。[FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) · [接口与示例](../stdlib.md#sha256)
+
+| 对照 | 接口、依赖与取舍 |
+| --- | --- |
+| Go 1.25.0 | `Write` 接受任意长度，`Sum` 在状态副本上完成填充。Sunbit 采用相同的快照语义，返回定长数组。[Go 实现](https://github.com/golang/go/blob/go1.25.0/src/crypto/internal/fips140/sha256/sha256.go) |
+| RustCrypto sha2 0.10.9 | 提供软件后端和按目标选择的加速后端，依赖 digest 等 crate。若作为 Sunbit 原生包引入，离线构建还须准备 Rust 工具链或为发行目标预编译依赖。[Cargo 依赖与特性](https://github.com/RustCrypto/hashes/blob/sha2-v0.10.9/sha2/Cargo.toml) |
+| OpenSSL EVP 3.x | 提供增量摘要和上下文复制。使用它需要目标机的 libcrypto 和对应的构建头文件，或在发行时提供库。开发机已有的 Homebrew OpenSSL 3.6.4 arm64 动态库占 4,872,736 字节，这是通用库的完整大小。[EVP 接口](https://docs.openssl.org/3.5/man3/EVP_DigestInit/) |
+
+在 macOS arm64 上，以 `bit build --offline -O2` 对照两个读取 `argv[0]` 的小程序，一个直接输出它，另一个输出其 SHA-256。Mach-O 的 `__text` 分别为 69,016 和 71,252 字节，增量 2,236 字节。`otool -L` 显示二者都只链接 libSystem。标准库随包新增一个源码文件，无需拉取包或编译原生桥接。测量反映这两个程序在本机上的代码段大小。
+
+macOS arm64 基线通过 6,335 项检查。使用发行脚本暂存的标准库，JIT 和原生在 `-O0`、`-O2` 下均通过离线验收。验证包含公开向量、填充临界长度、空更新、状态快照、复制后独立追加及 64 位长度边界。独立脚本生成 8 MiB + 37 字节二进制文件，用两种可重复的伪随机块长读取，每种都按原始 32 字节与 Python hashlib 比较。另以原生程序核对一百万个 `a` 的公开向量，并将 512 MiB 的零字节加一个 `x` 的结果与 hashlib 核对，覆盖位数进入第 33 位的情况。[RFC 6234 测试向量](https://www.rfc-editor.org/rfc/rfc6234#section-8.5) · [边界测试](../../test/stdlib/stdlib_sha256.goose) · [文件分块对照](../../test/sha256_stream.py)

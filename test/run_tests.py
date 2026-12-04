@@ -2995,6 +2995,16 @@ def main():
     if cc:
         r.show_task(native_cache)
 
+    def sha256_stream():
+        from sha256_stream import check_sha256_stream
+        try:
+            check_sha256_stream(exe, jit=jit)
+            r.ok("SHA-256: streamed binary digests agree with hashlib")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            r.fail("SHA-256 stream", str(e))
+    if cc and args.profile == "baseline":
+        r.show_task(sha256_stream)
+
     def runtime_io():
         from filecopy_cli import check_filecopy
         from filescan_cli import check_filescan
