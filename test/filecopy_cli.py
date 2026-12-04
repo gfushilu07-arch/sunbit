@@ -127,6 +127,7 @@ def check_filecopy(exe, base, cc, *, jit=True, extra=()):
             (root / "empty").write_bytes(b"")
             for source, mode, prefix, error in (("empty", "short", b"", errno.EIO),
                                                 ("input", "short", data, errno.EIO),
+                                                ("input", "read-error", data[:4096], -54),
                                                 ("input", "reject", data[:733], -55),
                                                 ("input", "unknown", data[:733], -55)):
                 r = injected(mode, [source, "output"], "+r +w -w -r", 1, close_error=True)

@@ -25,6 +25,12 @@ static void *open_loop(gs_io_completion cb) {
     return host->open_loop(cb);
 }
 
+static int read_at(void *loop, uint64_t d, uint64_t j, uint64_t s, int fd, int64_t offset,
+                   unsigned char *bytes, unsigned size, void **req) {
+    if (offset > 0 && !strcmp(mode, "read-error")) return -54;
+    return host->read_at(loop, d, j, s, fd, offset, bytes, size, req);
+}
+
 static int write_at(void *loop, uint64_t d, uint64_t j, uint64_t s, int fd, int64_t offset,
                     unsigned char *bytes, unsigned size, uint8_t *unknown, void **req) {
     if (!size || offset != first_offset || payload) abort();
@@ -76,6 +82,7 @@ uint64_t gs_test_file_backend(void) {
     host = (const gs_io_driver *)(uintptr_t)gs_uv_backend_token();
     driver = *host;
     driver.open_loop = open_loop;
+    driver.read_at = read_at;
     driver.write_at = write_at;
     driver.cancel = cancel_request;
     driver.poll = poll_loop;
