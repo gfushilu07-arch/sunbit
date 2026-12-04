@@ -17,4 +17,14 @@ async fn read() -> i64 {
     print(a + await change_pair());
     return ref(a[0], await change());
 }
-fn main() { print(task::run(read())); }
+struct Container { items: i64[2] }
+var box = Container { items: [11, 22] };
+var grid: i64[2][2] = [[13, 14], [17, 18]];
+fn row() -> i64 { print("row"); return 1; }
+async fn mutate() -> i64 { await task::checkpoint(); box.items[0] = 90; grid[1][0] = 91; return 0; }
+async fn paths() {
+    print(view(box.items, await mutate()));
+    grid[1][0] = 17;
+    print(view(grid[row()], await mutate()));
+}
+fn main() { print(task::run(read())); print(task::run(paths())); }

@@ -500,26 +500,6 @@ struct BCE {
         return ft && (isref(ft) || ft->kind == TY_GENERIC);
     }
 
-    // The declared type of the field a Dot reads, as its object's type
-    // instantiates it; null for anything but a field.
-    static TypeExpr *FieldTypeOf(Dot *d) {
-        auto t = d->obj->exprtype;
-        if (!t || d->fieldidx < 0) return nullptr;
-        if (t->kind == TY_REF) t = t->ref->sub;
-        TypeExpr *ft = nullptr;
-        if (t->kind == TY_STRUCT) {
-            auto inst = t->struc->inst;
-            ft = inst ? inst->ftypes[d->fieldidx] : t->struc->st->fields[d->fieldidx].type;
-        } else if (t->kind == TY_VARIANT) {
-            auto v = t->var->variant;
-            ft = v->fields[d->fieldidx].type;
-            if (auto inst = t->var->adt->enu->inst)
-                for (size_t vi = 0; vi < inst->en->variants.size(); vi++)
-                    if (&inst->en->variants[vi] == v) ft = inst->vftypes[vi][d->fieldidx];
-        }
-        return ft;
-    }
-
     // The static capacity of the limited array a variable or a field holds,
     // as declared: what a slice of it whole is never longer than, whatever
     // type the use converted it to. -1 for anything else.

@@ -592,7 +592,16 @@ struct CoroutineLowering {
         }
         auto id = Is<Ident>(n);
         if (hold != TypeCheck::HK_NONE && id && id->vdef && !id->vdef->isvar && tc.CoroutineStaticSlice(t, id->vdef->ref)) return;
-        bool arrayview = id && id->vdef && IsArrayKind(id->vdef->type, A_FIXED) && t->kind == TY_SLICE;
+        // A slice parameter may have adapted an entire fixed array in place.
+        // Recover its declared storage type before deciding to save the view.
+        TypeExpr *storage = nullptr;
+        if (t->kind == TY_SLICE && hold != TypeCheck::HK_NONE) {
+            if (id && id->vdef) storage = id->vdef->type;
+            else if (auto d = Is<Dot>(n)) storage = FieldTypeOf(d);
+            else if (auto ix = Is<Index>(n); ix && IsArrayKind(ix->obj->exprtype, A_FIXED))
+                storage = ix->obj->exprtype->arr->sub;
+        }
+        bool arrayview = storage && IsArrayKind(storage, A_FIXED);
         if (arrayview || hold == TypeCheck::HK_ELEMS || hold == TypeCheck::HK_RECEIVER) {
             Node *root = n;
             for (;;) {
