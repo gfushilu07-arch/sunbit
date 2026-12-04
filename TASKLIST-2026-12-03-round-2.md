@@ -1,0 +1,49 @@
+# Sunbit 第二轮开发任务清单
+
+2026-12-03 · 待评审 · 源码基线 `31aed199` · 14 项待办
+
+本轮建议先让用户从发行包取得已经写好的功能，再打通从空目录创建、测试和调试一个独立工程的流程。语言侧优先解决应用里已经出现的关闭错误、暂停表达式和帧存储问题。上一轮的工程清单、锁定、私有只读注册表、Writer 和协程文件复制已完成。[第一轮 21 项验收记录](TASKLIST-2026-12-03.md) · [基线 CI](https://github.com/gfushilu07-arch/sunbit/actions/runs/47112620132)
+
+### 一、先交付可用的候选工具链
+
+当前源码的 Windows、Linux、macOS 基线均已通过，最近一次四平台候选归档仍是较早的 `ea3d7041`。打包脚本复制了 `logq`、`packidx`、`filescan` 和 `tcp-loopback`；后加入的三个应用及私有索引示例工具尚未进入该脚本的归档清单。[打包入口](scripts/package_release.py) · [上一份候选归档](https://github.com/gfushilu07-arch/sunbit/actions/runs/47102950447)
+
+- [ ] **1. 让 `filecopy` 报告目标关闭错误。** 目前 `file::close` 返回宿主错误码，复制工具用 `defer` 关闭 Writer 时丢弃此值。先评审正常结束时如何取回关闭结果，以及写入和关闭都失败时如何保留首个错误。注入“全部写入成功、关闭失败”和“短写后失败、关闭也失败”两种情况，验证退出码、已确认字节数和每个句柄的关闭次数；已有目标仍保留原内容。[复制程序](examples/filecopy/main.goose) · [宿主关闭实现](src/runtime/runtime_os.h) · [现有故障注入](test/filecopy_cli.py)
+- [ ] **2. 补齐候选包的示例与注册表工具。** 将 `filecopy`、`packstat`、`packwhere` 的源码、清单、锁及所需的共享路径包随包交付。让独立工程生成脚本在解包目录也能找到索引检查器和工作流模板。移走源码检出后，按包内说明离线构建三个应用，并从新目录生成两个锁定同一版本的消费工程。[候选包内容清单](scripts/package_release.py) · [工程生成脚本](scripts/setup_pack_projects.py)
+- [ ] **3. 做一次覆盖 Writer 和格式 2 的四平台候选验收。** 依赖 1、2。在 Windows x64、Linux x64、macOS arm64、macOS x64 上从各自归档运行 `bit`。复制跨块文件、拒绝已存在目标，并实际运行两个 Git 索引工具。用本地私有索引锁定依赖，撤回后检查新锁失败、已有锁离线重建成功。记录同一提交的归档 SHA-256、目标架构和输出，并在 README 指向该候选版。[发行工作流](.github/workflows/release.yml) · [注册表验收](test/project_registry.py)
+
+### 二、让新工程可以创建、测试和调试
+
+基线的 `bit --help` 已列出 `check/build/run/lock/fetch/format/lsp`，尚无工程初始化、项目测试或依赖查询命令。LSP 已能按工程锁跳到缓存源码；VS Code 扩展也已能发现 `bit` 并监听清单和锁，但其任务参数仍会选用配置的入口文件或当前文件。[CLI 入口](src/main.cpp) · [LSP 工程测试](test/project_lsp.py) · [扩展的实参选择](vscode/src/config.js)
+
+- [ ] **4. 实现 `bit init`。** 在空目录生成最小可执行工程、入口和可提交的锁，复用现有写锁路径。验收新工程可立即 `bit check --locked --offline`、运行及原生构建；再次初始化、有同名入口、含空格或中文的目录均有确定结果，用户原文件逐字节保留。
+- [ ] **5. 实现面向应用作者的 `bit test`。** 先规定测试入口发现、断言失败位置和退出码，再接通已有编译器。首个用例是在工程外指定清单，对一个有已锁依赖的应用跑通过和失败的测试。覆盖零测试、编译失败、运行失败及 JIT／原生选择；测试独有依赖的锁定规则须在开放该能力前说明。可复用仓库测试驱动已有的结果比对经验。[编译器测试指南](docs/testing.md) · [现有工程 CLI 验收](test/project_cli.py)
+- [ ] **6. 实现只读的依赖查询。** 建议入口为 `bit deps` 和 `bit deps --why <包名>`。从现有锁展示直接与传递依赖、来源、版本和源码提交；注册表节点另列索引身份。用路径、Git、注册表混合工程验证同一包有两条依赖路径的情况。离线查询不修改锁或缓存，格式 1 的旧锁也可读。[锁图与边](src/project_lock.h)
+- [ ] **7. 让编辑器任务与命令行选择同一工程。** 打开依赖模块时，“检查、运行、构建、调试”应使用所属工作区的清单与锁；显式指定文件时仍可运行独立文件。用两个工作区分别打开同名模块，核对实际命令、断点对应源码与 CLI 诊断，再验证受限工作区的执行限制。[任务入口](vscode/src/extension.js) · [扩展测试](vscode/test)
+- [ ] **8. 交付可独立识别的 Sunbit 编辑器扩展。** 当前随包 VSIX 使用 Goose 名称、发布者和上游仓库地址。确定 Sunbit 扩展标识、设置迁移和两个扩展共存时的语言服务器选择；在干净 VS Code 配置中从本地 VSIX 安装，验证已有 `.goose` 工程的高亮、跳转、构建和调试。扩展市场发布单独决定。[扩展清单](vscode/package.json) · [归档中的 VSIX](scripts/package_release.py)
+
+### 三、推进语言、运行时和标准库
+
+- [ ] **9. 给文件操作增加可移植的错误分类。** 从“源文件不存在、目标已存在、权限不足、写入进度未知”这些实际分支起步。评审同步文件和 libuv 错误码的映射，保留原始错误码，单独保留写入进度。让 `filecopy` 用同一段 Sunbit 代码区分目标已存在与其他失败；用可控驱动和真实文件核对 Windows、POSIX 行为及旧调用兼容性。[文件接口](stdlib/file.goose) · [异步接口](stdlib/io.goose)
+- [ ] **10. 支持复合表达式中的 `await`。** 已用基线 `bit check` 对照：先写 `let n = await one();` 再返回 `1 + n` 可通过，直接写 `return 1 + await one();` 会报解析错误。先评审求值顺序和取消检查点，再接通解析、类型检查与状态机生成。用带副作用的实参、短路分支和提前取消验证每个操作只执行一次，比较 JIT、原生 `-O0/-O2` 的输出及清理顺序。[协程降低](src/coroutine.h) · [协程设计与现有限制](docs/design/sunbit-coroutines.md)
+- [ ] **11. 减少协程帧保存的短命数据。** 先测 `filecopy`、异步流及递归等待用例每个暂停点的帧大小，列出真正跨暂停使用的局部变量。选一例可重复的无用大槽位再优化。用同一工具链和输入比较优化前后的帧字节数，验证取消、递归恢复和 defer 中仍会读取的局部变量。把实测数据和适用边界写入基准记录。[帧分配](src/coroutine.h) · [协程基准](bench/coroutine_counter)
+
+### 四、用 Sunbit 自己校验发行归档
+
+建议把下一个完整应用定为 **`sumcheck`**。发行工作流已经生成 `SHA256SUMS`，用户目前按操作系统选择校验命令。这给流式摘要、结构化错误和跨平台 CLI 提供同一份真实输入。[现行下载校验说明](README.md) · [校验清单的生产方](.github/workflows/release.yml)
+
+- [ ] **12. 增加流式 SHA-256 接口。** 先比较现有可移植实现与原生依赖的体积、离线构建成本，再确定标准库或独立包的落点。支持分块输入和固定长度摘要，明确结束后能否复用状态。用公开向量、空输入、55／56／63／64／65 字节和大文件随机分块对照独立实现的原始 32 字节摘要。[Go 的已知结果与分块用例](https://github.com/golang/go/blob/go1.25.0/src/crypto/sha256/sha256_test.go)
+- [ ] **13. 用 Sunbit 编写 `sumcheck` 工程。** 依赖 12。读取发行流程实际生成的清单，按块计算归档摘要。固定文件名与清单的相对路径规则，覆盖正确归档、单字节被改、目标缺失、空文件、坏清单和含空格的文件名。以现有发行归档与系统校验工具交叉验证，核对退出码、失败文件名和大文件峰值内存。
+- [ ] **14. 用干净环境完成一次新项目验收。** 依赖 3、4、5、13。用包含新命令和摘要实现的提交重新生成四平台候选包，复用第 3 项的归档检查。从解包目录新建工程、运行项目测试、离线构建 `sumcheck`，再用移到独立目录的原生产物核对真实发行归档。记录可重复命令、最低工具链版本和旧工程迁移步骤，由一次仓库外使用验证新文档。[上一轮兼容基线](docs/sunbit-spec.md) · [现有应用跨版本对照](bench/project_compat.py)
+
+### 调研依据与取舍
+
+| 对照资料 | 对本轮的影响 |
+| --- | --- |
+| [Gleam 1.19.2 的工程生成器](https://github.com/gleam-lang/gleam/blob/v1.19.2/compiler-cli/src/new.rs) 与 [Cargo 随 Rust 1.90 的初始化实现](https://github.com/rust-lang/cargo/blob/rust-1.90.0/src/cargo/ops/cargo_new.rs) | Gleam 把模板和测试依赖放在 CLI 层，Cargo 对已有目录单独处理。Sunbit 复用现有清单和锁实现，首个工程可以在空缓存中离线运行。 |
+| [Go 1.25 的归档内容检查](https://github.com/golang/go/blob/go1.25.0/src/cmd/distpack/test.go) 与 [rustc 1.90 的协程变换](https://github.com/rust-lang/rust/blob/1.90.0/compiler/rustc_mir_transform/src/coroutine.rs) | 前者把源包和各平台二进制包分别检查，适合定位遗漏的示例。后者按暂停点分析活跃局部和槽位冲突，为 Sunbit 的帧测量与清理回归提供对照。 |
+| [Gamage 等对七种包管理器锁文件的实证研究](https://arxiv.org/abs/2505.04834v3) 与 [Nesbitt 的锁格式设计记录](https://nesbitt.io/2026/01/17/lockfile-format-design-and-tradeoffs.html) | 锁的可读性、维护和合并是实际成本。依赖查询优先解释现有锁中的选择，沿用格式 1、2 和当前缓存。 |
+
+**另行立项的条件。** 普通结构体持有 owner 已在上一轮评审，等出现需要把多个句柄整体移交的公开接口再重开。有跨组织发布需求时再评审公共注册表；有消费工程需要自动选择兼容更新时再评审版本范围。LLVM 后端、完整自举和 TinyCC 线程覆盖分别由实际目标平台、编译器维护成本和具体 JIT 负载驱动。[owner 评审](docs/design/sunbit-linear-resources-and-coroutines.md) · [产品范围](docs/design/sunbit-direction.md)
+
+评审通过后按编号推进。每完成一项，先审计实现和对应验收结果，单独提交，再开始下一项。
