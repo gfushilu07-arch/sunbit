@@ -59,6 +59,13 @@ def main():
                     "examples/packidx/packindex/packindex.goose", "examples/filescan/main.goose",
                     "examples/tcp-loopback/main.goose"):
             assert (staged / rel).read_bytes() == (ROOT / rel).read_bytes(), rel
+        for name in ("filecopy", "packstat", "packwhere"):
+            for filename in ("README.md", "main.goose", "bit.project", "bit.lock"):
+                rel = Path("examples", name, filename)
+                assert (staged / rel).read_bytes() == (ROOT / rel).read_bytes(), rel
+        for name in ("setup_pack_projects.py", "check_registry.py", "registry-review.yml"):
+            rel = Path("scripts", name)
+            assert (staged / rel).read_bytes() == (ROOT / rel).read_bytes(), rel
 
         # Use the installed layout and an existing directory at the final
         # destination to exercise a failed replacement on both Windows and POSIX.

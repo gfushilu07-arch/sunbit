@@ -18,7 +18,9 @@ directory:
                        link-cc.rsp naming them relative to themselves
   examples/logq/, logq[.exe]  the JSON Lines tool and its Sunbit sources
   examples/packidx/, packidx[.exe]  the Git index reader and its Sunbit package
-  examples/filescan/, examples/tcp-loopback/  source for the asynchronous I/O examples
+  examples/{filescan,tcp-loopback,filecopy}/  source for the asynchronous I/O examples
+  examples/packstat/, examples/packwhere/  projects using the sibling packidx/packindex library
+  scripts/             local project generator, private registry checker and workflow template
   docs/, samples/      as in this tree (less the samples' test harness)
   vscode/              the prebuilt VS Code extension
   man/bit.1, man/goose.1  the help for each entry point
@@ -239,9 +241,10 @@ def stage_release(build, config, exe, suffix, out):
     copy_tracked("docs", out)
     copy_tracked("samples", out, skip=SAMPLES_HARNESS)
     for rel in ("README.md", "LICENSE", "docs/sunbit-spec.md", "docs/design/sunbit-direction.md",
-                "vscode/goose-language.vsix", "vscode/README.md", "vscode/LICENSE"):
+                "vscode/goose-language.vsix", "vscode/README.md", "vscode/LICENSE",
+                "scripts/setup_pack_projects.py", "scripts/check_registry.py", "scripts/registry-review.yml"):
         copy_file(REPO_ROOT / rel, out / rel)
-    for name in (*EXAMPLE_PROGRAMS, "filescan", "tcp-loopback"):
+    for name in (*EXAMPLE_PROGRAMS, "filescan", "tcp-loopback", "filecopy", "packstat", "packwhere"):
         copy_tracked(f"examples/{name}", out)
     collect_licenses(REPO_ROOT / "third_party", out / "licenses")
 

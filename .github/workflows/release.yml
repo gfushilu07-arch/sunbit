@@ -172,6 +172,7 @@ jobs:
           python test/logq_cli.py --exe "$package/bit$suffix" --project "$package/examples/logq" \
             --native "$package/logq$suffix" --release-platform "${{ matrix.platform }}"
           python test/packidx_cli.py --release "$package" --release-platform "${{ matrix.platform }}"
+          python test/pack_consumers.py --release "$package"
           python test/sunbit_cli.py --bin-dir "$package" --unpacked
           cp "$package/logq$suffix" "dist/logq-${RELEASE_NAME#sunbit-}$suffix"
           sample_flags=(--cc "${GOOSE_CC:-native}" --require-all-modules)

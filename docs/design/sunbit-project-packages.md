@@ -112,3 +112,9 @@ Cargo 的索引将包版本与来源元数据分开，Go 的模块协议则要�
 索引仓库的维护者可用 `python3 tools/check_registry.py --base <历史提交> --head <待审提交>` 对照两棵 Git 树。检查器校验目录拼写、文件类型和 JSON 字段，逐一比较已发布版本的来源与提交，拒绝删除版本、重新指派版本、孤立的撤回记录和删除已发布的撤回记录。格式化发布记录只要身份相同仍可通过。示例索引包含 GitHub 拉取请求工作流，从基线提交取出检查器读取合并候选树。实际托管仓库由维护者将 `check-index` 加入受保护分支的必需检查。[检查器](../../scripts/check_registry.py) · [索引工作流](../../scripts/registry-review.yml)
 
 Cargo 的 yank 同样保护现有锁，Go 模块撤回则允许显式选取已撤回的版本。Sunbit v0 让新选择统一返回撤回诊断，恢复供应时由发布者提交新的版本记录。[Cargo yank](https://doc.rust-lang.org/cargo/commands/cargo-yank.html) · [Go retract](https://go.dev/ref/mod#go-mod-file-retract)
+
+## 从候选包重建示例工程 · 2026-12-04
+
+Go 1.25.0 的 distpack 检查归档里的必需路径，Cargo 随 Rust 1.90.0 交付的打包检查会解包并编译。Sunbit 的暂存回归逐字节核对示例源码、清单、锁和工具。归档验收用解压后的 `bit` 在空缓存中构建。两个索引工具共用归档内的 `examples/packidx/packindex`，保留原锁中的相对路径。[Go 的归档规则](https://github.com/golang/go/blob/go1.25.0/src/cmd/distpack/test.go) · [Cargo 的解包验证](https://github.com/rust-lang/cargo/blob/rust-1.90.0/src/cargo/ops/cargo_package/verify.rs)
+
+工程生成器、索引检查器与工作流模板一起放入 `scripts/`。验收从独立目录调用包内生成器，核对两个消费工程各自锁定的版本、源码提交与索引提交，再移走本地索引及库仓库，用各自缓存重建并按 Git 生成的索引核对输出。[包内用法](../../README.md#try-a-sunbit-candidate) · [打包内容测试](../../test/release_retries.py) · [离线重建测试](../../test/pack_consumers.py)

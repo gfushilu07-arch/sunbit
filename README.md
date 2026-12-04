@@ -77,6 +77,36 @@ program copies the file to standard output. The second prints
 the static I/O library and records its upstream version and source SHA-256 in
 `tcclib/async/backend.json`.
 
+Candidates containing `examples/filecopy` also ship the `packstat` and
+`packwhere` projects. From the unpacked directory, build all three offline
+with their included locks. Keep the relative path `../packidx/packindex`
+from each index tool to its shared library when moving the example tree.
+
+```sh
+for app in filecopy packstat packwhere; do
+  ./bit build --project "examples/$app/bit.project" --locked --offline -o "rebuilt-$app"
+done
+```
+
+```powershell
+foreach ($app in 'filecopy', 'packstat', 'packwhere') {
+    .\bit.exe build --project "examples/$app/bit.project" --locked --offline -o "rebuilt-$app.exe"
+}
+```
+
+With Python 3 and Git installed, generate two independent projects from the
+same unpacked directory. Choose a new output directory. On Windows use
+`python` and `.\bit.exe` in this command.
+
+```sh
+python3 scripts/setup_pack_projects.py --registry --exe ./bit --out ../pack-projects
+```
+
+Each project locks `packindex 1.0.0` from the generated local Git index.
+Their READMEs show how to build offline from their separate caches. Use the
+unpacked compiler's full path for `bit` if it is outside your PATH. The
+index contains its review workflow and `tools/check_registry.py`.
+
 If you use the separately downloaded `logq-…` on macOS or Linux, give it
 execute permission with `chmod +x` after extracting the Actions artifact.
 
