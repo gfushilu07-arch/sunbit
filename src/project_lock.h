@@ -14,6 +14,7 @@ struct LockedPackage {
     string registry, index_commit, version;
     set<LockRequirement> requires_packages;
     bool operator==(const LockedPackage &) const = default;
+    auto SourceIdentity() const { return tie(path, url, ref, commit, registry, index_commit, version); }
 };
 
 struct ProjectLock {
@@ -194,7 +195,7 @@ struct ProjectLock {
 };
 
 struct ProjectResolution {
-    enum Mode { WriteLock, UseLock };
+    enum Mode { WriteLock, UseLock, TestLock };
     const ProjectManifest &project;
     Mode mode;
     ProjectLock previous, current;
@@ -221,21 +222,36 @@ struct ProjectResolution {
     void Read() {
         auto contents = ReadFileSnapshot(lockfile);
         if (!contents) {
-            if (mode == UseLock) throw CompileError { cat("missing ", lockfile, ": run bit lock") };
+            if (mode != WriteLock) throw CompileError { cat("missing ", lockfile, ": run bit lock") };
             return;
         }
         try { previous = ProjectLock::Decode(*contents); }
         catch (CompileError &e) { throw CompileError { cat(lockfile, ": ", e.msg) }; }
         if (mode == WriteLock) original = std::move(contents);
-        if (mode == UseLock && (previous.name != current.name || previous.entry != current.entry))
+        if (mode != WriteLock && (previous.name != current.name || previous.entry != current.entry))
             Stale("project name or entry");
     }
 
     [[noreturn]] void Stale(const string &what) const {
+        if (mode == TestLock)
+            throw CompileError { cat("test dependency outside the application lock: ", what) };
         throw CompileError { cat(lockfile, " is stale (", what, "): run bit lock") };
     }
 
     void VerifyGraph() const {
+        if (mode == TestLock) {
+            auto contains = [](const auto &locked, const auto &used) {
+                return std::includes(locked.begin(), locked.end(), used.begin(), used.end());
+            };
+            for (auto &edge : current.roots)
+                if (!previous.roots.contains(edge)) Stale(cat("direct import ", edge.name));
+            for (auto &[name, used] : current.packages) {
+                auto old = previous.packages.find(name);
+                if (old == previous.packages.end() || old->second.SourceIdentity() != used.SourceIdentity() ||
+                    !contains(old->second.requires_packages, used.requires_packages)) Stale(name);
+            }
+            return;
+        }
         if (previous.roots != current.roots || previous.packages != current.packages)
             Stale("reachable packages or import requirements changed");
     }
@@ -270,7 +286,7 @@ struct ProjectResolution {
             node.commit = old->second.commit;
             return GitPackageSource(old->second.url, node.commit);
         }
-        if (mode == UseLock) Stale(name);
+        if (mode != WriteLock) Stale(name);
         if (!updates.empty() && !updates.count(name) && old != previous.packages.end())
             throw CompileError { cat("the source of ", name, " also changed: include --update ", name) };
         auto index = indexes.find(node.registry);
@@ -290,7 +306,7 @@ struct ProjectResolution {
         if (s.ispath) {
             if (IsAbsoluteSource(s.text)) throw CompileError { cat("absolute path for ", name, " cannot be locked") };
             node.path = Relative(s.dir);
-            if (mode == UseLock && (old == previous.packages.end() || old->second.path != node.path))
+            if (mode != WriteLock && (old == previous.packages.end() || old->second.path != node.path))
                 Stale(name);
             return PackageRoot(s, name);
         }
@@ -302,7 +318,7 @@ struct ProjectResolution {
             old->second.url == s.url && old->second.ref == s.ref)
             node.commit = old->second.commit;
         else {
-            if (mode == UseLock) Stale(name);
+            if (mode != WriteLock) Stale(name);
             if (!updates.empty() && !updates.count(name) && old != previous.packages.end())
                 throw CompileError { cat("the source of ", name, " also changed: include --update ", name) };
             node.commit = ResolveGitCommit(s);
@@ -342,7 +358,7 @@ struct ProjectResolution {
         if (!updates.count(name) && old != previous.packages.end() && old->second.commit == target->second.commit &&
             (parent.empty() ? previous.roots.count(edge) :
              consumer != previous.packages.end() && consumer->second.requires_packages.count(edge))) return;
-        if (mode == UseLock) Stale(cat("new ref ", request.ref, " for ", name));
+        if (mode != WriteLock) Stale(cat("new ref ", request.ref, " for ", name));
         if (ResolveGitCommit(request) != target->second.commit) {
             auto why = cat("conflicting commits for ", name, " at ", request.ref, " and ", target->second.ref);
             if (!updates.empty() && !updates.count(name)) Append(why, ": also check --update ", name);

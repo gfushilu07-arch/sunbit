@@ -57,6 +57,7 @@
 #include "project_git.h"
 #include "project_registry.h"
 #include "project_lock.h"
+#include "project_test.h"
 #include "native.h"
 #include "format.h"
 #include "lsp_rpc.h"
@@ -239,8 +240,9 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
     };
     // The program is package 0; a standard library directory becomes a
     // package the first time a module in it is reached.
-    auto rootdir = DirOf(rootpath);
-    ast.packages.push_back(Package { PathStem(rootpath), rootdir, false });
+    const auto &entry = project ? project->entry : rootpath;
+    auto rootdir = DirOf(entry);
+    ast.packages.push_back(Package { PathStem(entry), rootdir, false });
     LoadSidecar(ast.packages[0], true);
     auto stdlibpkg = [&](const string &dir) {
         for (size_t i = 0; i < ast.packages.size(); i++)
@@ -916,6 +918,19 @@ nothing.
 
 Options:
 )", projectoption, COMPILEOPTIONS);
+    if (sunbit_driver && topic == "test") return
+R"(usage: bit test [--project FILE] [--locked] [--offline] [--jit | --native]
+
+Check the application, then run each tests/*_test.goose entry in its own process.
+Tests run from the manifest directory. A failed entry does not stop the others.
+
+Options:
+  --project FILE        Read this manifest (default ./bit.project).
+  --locked              Require the application lock (the default).
+  --offline             Use only packages already available locally.
+  --jit                 Run with TinyCC (the default).
+  --native              Build and run with the system C compiler.
+)";
     if (sunbit_driver && topic == "init") return
 R"(usage: bit init [DIRECTORY]
 
@@ -1085,7 +1100,8 @@ static string DriverText(string text) {
     };
     substitute("@cmd@", DriverName());
     substitute("@projectcommands@", sunbit_driver ? "  init       Create an executable Sunbit project.\n"
-                                                 "  lock       Record exact project dependencies in bit.lock.\n" : "");
+                                                 "  lock       Record exact project dependencies in bit.lock.\n"
+                                                  "  test       Run the project tests.\n" : "");
     substitute("@home@", HomeVariable());
     substitute("@dir@", HomeDirectoryName());
     substitute("@language@", sunbit_driver ? "Sunbit" : "Goose");
@@ -1224,7 +1240,7 @@ CodeGen::StackConfig StackConfigOf(const vector<string> &cdefines) {
 // The commands, in the order the help lists them.
 static vector<string> DriverVerbs() {
     vector<string> verbs { "run", "build", "check", "fetch" };
-    if (sunbit_driver) verbs.insert(verbs.end(), { "init", "lock" });
+    if (sunbit_driver) verbs.insert(verbs.end(), { "init", "lock", "test" });
     verbs.insert(verbs.end(), { "format", "toolchain", "version", "lsp", "completion", "help" });
     return verbs;
 }
@@ -1612,6 +1628,21 @@ int Main(int argc, char **argv) {
             printf("goose %s (runtime %s)\n", CompilerVersion(), RuntimeVersion().c_str());
         return 0;
     }
+    if (verb == "test") {
+        // A bit symlink may resolve to goose; keep the name that selects the Sunbit driver.
+        auto driver = LowerNoExe(BaseName(exe)) == "bit" ? exe : FindOnPath(argv[0]);
+        if (driver.empty()) { fputs("bit test: cannot locate bit executable\n", stderr); return 1; }
+        return RunProjectTests(AbsolutePath(driver), vector<string>(argv + firstarg, argv + argc));
+    }
+    // Private worker invocation so that a JIT assertion or exit ends only one test.
+    string testentry;
+    if (sunbit_driver && argc >= 3 && (string_view(argv[1]) == "--sunbit-test-jit" ||
+                                       string_view(argv[1]) == "--sunbit-test-native")) {
+        testentry = argv[2];
+        if (!ProjectTestName(testentry)) { fputs("invalid test entry name\n", stderr); return 1; }
+        firstarg = 3;
+        verb = string_view(argv[1]) == "--sunbit-test-native" ? "build" : "run";
+    }
     if (verb == "init") return RunInit(argc - firstarg, argv + firstarg);
     if (verb == "lsp") return RunLsp(exe, vector<string>(argv + firstarg, argv + argc));
     if (verb == "format") return RunFormat(vector<string>(argv + firstarg, argv + argc));
@@ -1882,7 +1913,7 @@ int Main(int argc, char **argv) {
             } else PrintDiagnosticText(e.msg);
             return 1;
         }
-        files.push_back(project.entry);
+        files.push_back(testentry.empty() ? project.entry : cat(DirOf(project.path), "tests/", testentry));
     }
     if (files.empty()) {
         auto help = HelpText(verb);
@@ -1947,7 +1978,7 @@ int Main(int argc, char **argv) {
         }
         if (projectpath.empty()) ParseProgram(ast, filename, stdlibdirs, DirOf(exe));
         else {
-            ProjectResolution resolution(project, ProjectResolution::UseLock);
+            ProjectResolution resolution(project, testentry.empty() ? ProjectResolution::UseLock : ProjectResolution::TestLock);
             resolution.Read();
             ParseProgram(ast, filename, stdlibdirs, DirOf(exe), {}, &project, &resolution);
             if (!ast.errors.empty()) return 1;

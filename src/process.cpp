@@ -30,7 +30,7 @@
 
 namespace goose {
 
-ProcessResult RunProcess(const vector<string> &argv, const string &cwd, bool echo) {
+ProcessResult RunProcess(const vector<string> &argv, const string &cwd, bool echo, FILE *forward) {
     ProcessResult r;
     vector<const char *> args;
     for (auto &a : argv) args.push_back(a.c_str());
@@ -64,7 +64,10 @@ ProcessResult RunProcess(const vector<string> &argv, const string &cwd, bool ech
     for (;;) {
         auto n = subprocess_read_stdout(&p, buf, sizeof buf);
         if (!n) break;
-        r.output.append(buf, n);
+        if (forward) {
+            fwrite(buf, 1, n, forward);
+            fflush(forward);
+        } else r.output.append(buf, n);
         if (echo) fwrite(buf, 1, n, stderr);
         ProgressOutput(buf, n);
     }

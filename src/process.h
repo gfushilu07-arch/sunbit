@@ -20,7 +20,8 @@ struct ProcessResult {
 // closed immediately: no input is sent. With `echo` the
 // output is also written to stderr as it arrives, for -v; either way the
 // live line (progress.h) sees it.
-ProcessResult RunProcess(const vector<string> &argv, const string &cwd = "", bool echo = false);
+// A forward stream receives child output immediately instead of retaining it in memory.
+ProcessResult RunProcess(const vector<string> &argv, const string &cwd = "", bool echo = false, FILE *forward = nullptr);
 
 // The full path of the program `name` on PATH, or on `path` (a list in PATH's
 // form) where that is given, or "" when there is none. On Windows a name

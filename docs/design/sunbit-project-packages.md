@@ -141,3 +141,15 @@ Go 1.25.0 的 distpack 检查归档里的必需路径，Cargo 随 Rust 1.90.0 �
 Cargo 在 `rust-1.90.0` 的 `cargo init` 中会探测现有源文件来选择目标。Gleam 1.19.2 的 `new` 在写入前检查计划生成的文件名，允许目录中已有无关文件。Sunbit 采用后者的冲突约定。同名入口可能依赖包或特定目录布局，自动采纳它会让初始化承担依赖解析，超出这个无依赖模板的约定。[Cargo 初始化实现](https://github.com/rust-lang/cargo/blob/rust-1.90.0/src/cargo/ops/cargo_new.rs) · [Gleam 初始化实现](https://github.com/gleam-lang/gleam/blob/v1.19.2/compiler-cli/src/new.rs)
 
 实现先检查三个目标名，再排他创建入口和锁，防止同时初始化的两个进程互相覆盖。初始化与 `bit lock` 共用锁序列化及原子写入函数，锁就绪后才创建清单。遇到写入错误时清理本次创建的文件。验收在含中文和空格的目录内运行锁定离线检查、JIT 和原生程序，对比重建的锁字节，并覆盖已有文件、悬空符号链接和并发初始化。[工程 CLI 验收](../../test/project_cli.py)
+
+### 应用作者的工程测试
+
+`bit test [--project FILE] [--locked] [--offline] [--jit | --native]` 先检查应用及其现有锁，再按文件名顺序运行清单旁 `tests/` 直属的 `*_test.goose` 普通文件。每个文件是带 `fn main()` 的独立程序；子目录可放夹具，符号链接不参加自动发现。测试进程从清单目录启动，普通模块导入从应用入口目录解析，相对导入从测试文件所在目录解析。
+
+默认使用 JIT，线程等需要系统 C 编译器的测试可选原生模式。每个入口独立运行，单个程序的编译错误、断言或非零退出不会阻止其余入口。继续使用语言已有的 `assert` 和源位置。报告逐项结果和通过／失败计数，全部通过或零项时退出 0，参数、工程、发现、编译或运行失败退出 1。缺失锁或过期锁即使在零测试时也报错。
+
+测试可使用应用锁图的子集，包括已锁的直接依赖及其依赖边。测试专用包和新的依赖边尚未纳入锁格式，遇到时应在运行前报错。测试命令只读锁，结束时复核清单和锁的内容；输入发生变化时整轮退出 1。原工程及格式 1、2 的锁均可直接使用，在工程外用 `--project` 选择清单即可复验。
+
+Cargo 随 Rust 1.90 发布的集成测试按目录发现独立目标；Go 1.25 按后缀识别测试源码并隔离测试进程。Go 作者对分项失败的讨论强调，单个失败之后仍要看见其余用例的结果。Sunbit 结合固定目录和后缀，直接复用现有编译器、断言和系统进程，无需增加框架依赖。[Cargo 目标规则](https://github.com/rust-lang/cargo/blob/rust-1.90.0/src/doc/src/reference/cargo-targets.md#integration-tests) · [Go 1.25 测试驱动](https://github.com/golang/go/blob/go1.25.0/src/cmd/go/internal/test/test.go) · [Go 作者关于分项测试的说明](https://go.dev/blog/subtests)
+
+2025 年关于顺序依赖测试的实证研究通过重排测试暴露了共享状态的影响。Sunbit 的进程隔离覆盖内存和退出状态；各入口仍共享工程目录，写磁盘的测试须自行管理夹具。[论文原文](https://arxiv.org/abs/2501.12680)

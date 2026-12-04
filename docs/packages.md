@@ -37,6 +37,41 @@ preserves the existing contents. Sunbit treats backslashes as path separators on
 all platforms, so a Unix directory name containing a literal backslash cannot host
 a generated project.
 
+### Testing an application
+
+Put each test program directly under `tests/` beside the manifest. For example,
+save this as `tests/arithmetic_test.goose`:
+
+```goose
+fn main() {
+    assert(6 * 7 == 42);
+}
+```
+
+Run `bit test --locked --offline` from the project, or select its manifest
+with `bit test --project path/to/bit.project --offline`. The default backend
+is JIT. Use `--native` to compile and execute each test with the system C
+compiler, including tests that start threads.
+
+The runner checks the application first, then runs regular `*_test.goose`
+files in filename order. Each gets its own process and the manifest directory
+as its working directory. Plain imports can use modules next to the application
+entry and locked direct dependencies. Relative imports such as `import .helper;`
+look beside the test. Subdirectories can hold fixtures. Symlinked entries are
+skipped, and `tests/` itself must be a directory if present. A Unix test
+filename containing a literal backslash produces a discovery error.
+
+An assertion reports its Sunbit source file and line. Program output and
+diagnostics go to stderr. Per-entry results and the final counts go to stdout.
+A compile error or nonzero program exit fails that entry and the runner
+continues. The command exits 1 on failure and 0 when all tests pass. A valid
+project with no tests reports `0 passed, 0 failed`. Tests share the application
+lock; a test-only package or a new dependency edge is rejected. Adding tests
+requires no change to the lock. If the manifest or lock changes during a run,
+rerun the suite against the new inputs.
+
+### Selecting an application manifest
+
 In a Sunbit source checkout, `bit check`, `bit build` and `bit run` read
 `bit.project` in the current directory when invoked without a source
 file. Each accepts `--project path/to/bit.project` from another directory.
@@ -106,7 +141,7 @@ analysis when the client sends a watched-file notification. The editor reads
 Git dependencies from the local cache and reports missing packages at the import.
 
 Run `bit lock` once before using the project CLI, including for a project
-with only path dependencies. `bit fetch`, `bit check`, `bit build` and
+with only path dependencies. `bit fetch`, `bit check`, `bit test`, `bit build` and
 `bit run` read the lock. They report a missing or stale lock with the
 command to regenerate it. After `bit fetch`, `bit build --locked --offline`
 can use the pinned Git objects without querying tags or branches.

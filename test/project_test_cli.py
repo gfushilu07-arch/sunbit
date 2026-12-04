@@ -1,0 +1,112 @@
+"""Run application tests in locked projects with both compiler backends."""
+import argparse
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from packidx_cli import run
+
+
+def check(bit, work):
+    env = {**os.environ, "SUNBIT_HOME": str(work / "cache"), "GIT_ALLOW_PROTOCOL": "file"}
+    project = work / "示例 app"
+    run([bit, "init", project], cwd=work, env=env)
+    manifest = project / "bit.project"
+
+    def suite(*flags, code=0):
+        return run([bit, "test", "--locked", "--offline", "--project", manifest, *flags],
+                   cwd=work, env=env, code=code)
+
+    assert suite().stdout.splitlines() == [b"0 passed, 0 failed"]
+    (project / "bit.lock").unlink()
+    assert b"bit.lock" in suite(code=1).stderr
+
+    sources = project / "app"
+    sources.mkdir()
+    (project / "main.goose").unlink()
+    (sources / "main.goose").write_text("import logic;\nfn main() { print(logic::value()); }\n")
+    (sources / "logic.goose").write_text("namespace logic;\nimport dep;\nfn value() -> i64 { return dep::value(); }\n")
+    for name in ("dep", "extra", "leaf"):
+        lib = project / name
+        lib.mkdir()
+        (lib / (name + ".goose")).write_text(f"namespace {name};\nfn value() -> i64 {{ return 42; }}\n")
+    (project / "dep" / "dep.goose").write_text(
+        "namespace dep;\nimport leaf;\nfn value() -> i64 { return leaf::value(); }\n")
+    manifest.write_text('format = 1;\nname = "suite";\nentry = "app/main.goose";\n'
+                        'paths = [["dep", "dep"], ["extra", "extra"], ["leaf", "leaf"]];\n')
+    run([bit, "lock", "--offline"], cwd=project, env=env)
+    lock = project / "bit.lock"
+    original = lock.read_bytes()
+
+    tests = project / "tests"
+    tests.write_text("keep")
+    assert b"tests directory" in suite(code=1).stderr
+    assert tests.read_bytes() == b"keep"
+    tests.unlink()
+    tests.mkdir()
+    (tests / "nested").mkdir()
+    (tests / "nested" / "unselected_test.goose").write_text("invalid")
+    (tests / "helper.goose").write_text("namespace helper;\nfn expected() -> i64 { return 42; }\n")
+    (tests / "simple_test.goose").write_text("fn main() { assert(true); }\n")
+    (tests / "z_pass_test.goose").write_text(
+        'import logic;\nimport .helper;\nimport os;\nfn main() {\n'
+        '    assert(logic::value() == helper::expected());\n    assert(file_exists("bit.project"));\n}\n')
+    if os.name != "nt":
+        unusable = tests / r"bad\name_test.goose"
+        unusable.write_text("invalid")
+        denied = suite(code=1)
+        assert b"literal backslash" in denied.stderr and not denied.stdout
+        unusable.unlink()
+        (tests / "linked_test.goose").symlink_to(tests / "nested" / "unselected_test.goose")
+    for backend in ("--jit", "--native"):
+        ok = suite(backend)
+        assert ok.stdout.splitlines() == [b"ok tests/simple_test.goose", b"ok tests/z_pass_test.goose",
+                                          b"2 passed, 0 failed"], ok
+
+    threaded = tests / "worker_test.goose"
+    threaded.write_text("thread_fn worker() {}\nfn main() { thread_wait(thread_spawn(worker)); }\n")
+    assert b"JIT mode does not support threads" in suite("--jit", code=1).stderr
+    assert suite("--native").stdout.splitlines()[-1] == b"3 passed, 0 failed"
+    threaded.unlink()
+
+    # A concurrent lock publication can happen after preflight. Even a
+    # byte-compatible reformat is another snapshot of the project's inputs.
+    changer = tests / "zz_change_test.goose"
+    changer.write_text('import os;\nfn main() { assert(append_file("bit.lock", "\\n")); }\n')
+    changed = suite(code=1)
+    assert b"manifest or lock changed" in changed.stderr and b"passed," not in changed.stdout, changed
+    assert lock.read_bytes() == original + b"\n"
+    lock.write_bytes(original)
+    changer.unlink()
+
+    (tests / "a_assert_test.goose").write_text("import dep;\nfn main() {\n    assert(dep::value() == 0);\n}\n")
+    (tests / "b_compile_test.goose").write_text("fn main() {\n    missing_symbol();\n}\n")
+    (tests / "c_exit_test.goose").write_text("fn main() { exit(7); }\n")
+    (tests / "d_unlocked_test.goose").write_text("import extra;\nfn main() { print(extra::value()); }\n")
+    (tests / "e_transitive_test.goose").write_text("import leaf;\nfn main() { print(leaf::value()); }\n")
+    for flags in ([], ["--native"]):
+        failed = suite(*flags, code=1)
+        lines = failed.stdout.splitlines()
+        assert [line.split()[1] for line in lines[:-1]] == [
+            b"tests/a_assert_test.goose", b"tests/b_compile_test.goose", b"tests/c_exit_test.goose",
+            b"tests/d_unlocked_test.goose", b"tests/e_transitive_test.goose", b"tests/simple_test.goose", b"tests/z_pass_test.goose"], failed
+        assert b"(exit 7)" in lines[2] and lines[-1] == b"2 passed, 5 failed", failed
+        for expected in (b"a_assert_test.goose:3", b"b_compile_test.goose:2", b"missing_symbol",
+                         b"test dependency outside the application lock: extra", b"direct import leaf"):
+            assert expected in failed.stderr, (expected, failed)
+        assert lock.read_bytes() == original
+    assert b"conflicting" in suite("--native", "--jit", code=1).stderr
+    assert b"invalid" in suite("--unknown", code=1).stderr
+    (sources / "main.goose").write_text("fn main() {}\n")
+    stale = suite(code=1)
+    assert b"stale" in stale.stderr and b"passed" not in stale.stdout, stale
+    assert lock.read_bytes() == original
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--exe", type=Path, required=True)
+    args = parser.parse_args()
+    with TemporaryDirectory() as tmp:
+        check(args.exe.resolve(), Path(tmp).resolve())
+    print("Sunbit application test CLI checks passed")

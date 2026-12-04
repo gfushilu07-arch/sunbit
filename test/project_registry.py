@@ -174,6 +174,14 @@ def check(bit, work):
         run(projects / name, "build", "--locked", "--offline", "-o", work / (name + "-withdrawn"), offline=True)
     assert lock.read_bytes() == original
 
+    tests = root / "tests"
+    tests.mkdir()
+    (tests / "release_test.goose").write_text(
+        'import packindex;\nfn main() { let index, ok = packindex::open("", 20); assert(!ok); }\n')
+    result = run(root, "test", "--locked", "--offline", offline=True)
+    assert result.stdout.splitlines() == [b"ok tests/release_test.goose", b"1 passed, 0 failed"], result
+    assert lock.read_bytes() == original
+
     # LSP opens the exact source in the CLI's populated cache with both
     # upstream repositories unavailable and every Git transport disabled.
     from lsp_protocol import Client, uri_of

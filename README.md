@@ -13,7 +13,9 @@ build/bit build -o logq examples/logq/main.goose
 ```
 
 To start your own project with the source-built compiler, run `build/bit init hello`.
-It creates the manifest, entry point and lock for an offline build. [Project quick start](docs/packages.md)
+It creates the manifest, entry point and lock for an offline build. Add an entry under
+`hello/tests/` named `*_test.goose`, then run `bit test` from the project directory.
+[Project quick start and tests](docs/packages.md)
 
 With a multi-configuration generator, use the executable in `build/Release/`.
 An unpacked toolchain has `bit` and the standard library in the same directory.

@@ -105,6 +105,7 @@ jobs:
           compiler="build/${{ runner.os == 'Windows' && 'Debug/bit.exe' || 'bit' }}"
           python test/sunbit_cli.py --bin-dir "$(dirname "$compiler")"
           python test/project_cli.py --exe "$compiler"
+          python test/project_test_cli.py --exe "$compiler"
           python test/project_lsp.py --exe "$compiler"
           python test/project_lock.py --exe "$compiler"
           python test/project_registry.py --exe "$compiler"

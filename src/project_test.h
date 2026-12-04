@@ -1,0 +1,102 @@
+// Application integration tests use normal compiler workers and the application's lock.
+#pragma once
+
+namespace goose {
+
+inline bool ProjectTestName(string_view name) {
+    return name.ends_with("_test.goose") && name.find_first_of("/\\") == string_view::npos;
+}
+
+inline vector<string> ProjectTestsIn(const string &root) {
+    vector<string> names;
+    auto dir = filesystem::path(root) / "tests";
+    auto status = filesystem::symlink_status(dir);
+    if (!filesystem::exists(status)) return names;
+    if (!filesystem::is_directory(status))
+        throw CompileError { cat("expected a tests directory in ", root) };
+    for (const auto &item : filesystem::directory_iterator(dir)) {
+        if (!filesystem::is_regular_file(item.symlink_status())) continue;
+        auto name = item.path().filename().string();
+        if (!name.ends_with("_test.goose")) continue;
+        if (!ProjectTestName(name))
+            throw CompileError { cat("test entry contains a literal backslash: ", name) };
+        names.push_back(std::move(name));
+    }
+    sort(names.begin(), names.end());
+    return names;
+}
+
+inline int RunProjectTests(const string &exe, const vector<string> &args) {
+    string manifest, backend;
+    bool offline = false;
+    for (size_t i = 0; i < args.size(); ++i) {
+        const auto &arg = args[i];
+        if (arg == "--project" && manifest.empty() && i + 1 < args.size() &&
+            !args[i + 1].empty() && args[i + 1].front() != '-') manifest = args[++i];
+        else if (arg == "--offline") offline = true;
+        else if (arg == "--locked") continue;
+        else if ((arg == "--native" || arg == "--jit") && (backend.empty() || backend == arg)) backend = arg;
+        else {
+            fprintf(stderr, "bit test: invalid or conflicting argument %s (see bit help test)\n", arg.c_str());
+            return 1;
+        }
+    }
+    try {
+        manifest = ForwardSlashes(AbsolutePath(manifest.empty() ? "bit.project" : manifest));
+        const auto root = DirOf(manifest);
+        const auto lockfile = cat(root, "bit.lock");
+        const auto manifest_before = ReadFileSnapshot(manifest);
+        const auto lock_before = ReadFileSnapshot(lockfile);
+        // Child processes start in the project even when invoked from elsewhere.
+        const auto home = AbsolutePath(GooseHome());
+        SetEnvVar(HomeVariable(), home);
+        auto invoke = [&](const vector<string> &command) {
+            auto result = RunProcess(command, root, false, stderr);
+            if (!result.started) fprintf(stderr, "%s\n", result.output.c_str());
+            return result.code;
+        };
+        vector<string> options { "--project", manifest, "--locked" };
+        if (offline) options.push_back("--offline");
+        vector<string> check { exe, "check" };
+        check.insert(check.end(), options.begin(), options.end());
+        if (invoke(check) != 0) return 1;
+
+        auto entries = ProjectTestsIn(root);
+        size_t failed = 0;
+        for (const auto &name : entries) {
+            bool native = backend == "--native";
+            vector<string> command { exe, native ? "--sunbit-test-native" : "--sunbit-test-jit", name };
+            command.insert(command.end(), options.begin(), options.end());
+            string binary;
+            optional<FileLock> guard;
+            if (native) {
+                auto dir = ProgramBuildDir(cat(root, "tests/", name));
+                filesystem::create_directories(dir);
+                guard.emplace(cat(dir, "/test.lock"), "waiting for another native test");
+                binary = cat(dir, "/test-program");
+#ifdef _WIN32
+                binary += ".exe";
+#endif
+                command.insert(command.end(), { "-o", binary });
+            }
+            auto code = invoke(command);
+            if (native && code == 0) code = invoke({ binary });
+            if (code != 0) {
+                ++failed;
+                printf("FAIL tests/%s (exit %d)\n", name.c_str(), code);
+            } else printf("ok tests/%s\n", name.c_str());
+            fflush(stdout);
+        }
+        if (ReadFileSnapshot(manifest) != manifest_before || ReadFileSnapshot(lockfile) != lock_before)
+            throw CompileError { "manifest or lock changed during bit test: rerun the suite" };
+        printf("%zu passed, %zu failed\n", entries.size() - failed, failed);
+        return failed ? 1 : 0;
+    } catch (const CompileError &e) {
+        fprintf(stderr, "bit test: %s\n", e.msg.c_str());
+    } catch (const filesystem::filesystem_error &e) {
+        fprintf(stderr, "bit test: %s\n", e.what());
+    }
+    return 1;
+}
+
+}  // namespace goose
