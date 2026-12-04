@@ -62,7 +62,7 @@ def main():
                     "examples/packidx/packindex/packindex.goose", "examples/filescan/main.goose",
                     "examples/tcp-loopback/main.goose"):
             assert (staged / rel).read_bytes() == (ROOT / rel).read_bytes(), rel
-        for name in ("filecopy", "packstat", "packwhere"):
+        for name in ("filecopy", "packstat", "packwhere", "sumcheck"):
             for filename in ("README.md", "main.goose", "bit.project", "bit.lock"):
                 rel = Path("examples", name, filename)
                 assert (staged / rel).read_bytes() == (ROOT / rel).read_bytes(), rel

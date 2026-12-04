@@ -3005,6 +3005,16 @@ def main():
     if cc and args.profile == "baseline":
         r.show_task(sha256_stream)
 
+    def sumcheck_cli():
+        from sumcheck_cli import check_sumcheck
+        try:
+            check_sumcheck(exe.with_name("bit" + tc.EXE_SUFFIX), jit=jit)
+            r.ok("sumcheck: release manifests, file integrity and error statuses")
+        except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+            r.fail("sumcheck", str(e))
+    if cc and args.profile == "baseline":
+        r.show_task(sumcheck_cli)
+
     def runtime_io():
         from filecopy_cli import check_filecopy
         from filescan_cli import check_filescan

@@ -193,7 +193,7 @@ python3 bench/project_compat.py --previous "$previous" --candidate "$candidate" 
 
 ## 发行归档的流式 SHA-256 · 2026-12-04
 
-`sumcheck` 将按块校验归档。三个平台的工具链均可直接编译普通 Sunbit 模块，因此把 `sha256` 随标准库发行。实现按 FIPS 180-4 使用 32 位无符号运算、大端字序和 64 字节块，复用已有的 `rotr` 与 `binary::u32be`。输入累计长度用 u64 字节数表示，转换成位数前检查标准上限。块内填充只发生在摘要副本上，调用方可继续追加。[FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) · [接口与示例](../stdlib.md#sha256)
+`sumcheck` 按块校验归档。三个平台的工具链均可直接编译普通 Sunbit 模块，因此把 `sha256` 随标准库发行。实现按 FIPS 180-4 使用 32 位无符号运算、大端字序和 64 字节块，复用已有的 `rotr` 与 `binary::u32be`。输入累计长度用 u64 字节数表示，转换成位数前检查标准上限。块内填充只发生在摘要副本上，调用方可继续追加。[FIPS 180-4](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) · [接口与示例](../stdlib.md#sha256)
 
 | 对照 | 接口、依赖与取舍 |
 | --- | --- |
@@ -204,3 +204,18 @@ python3 bench/project_compat.py --previous "$previous" --candidate "$candidate" 
 在 macOS arm64 上，以 `bit build --offline -O2` 对照两个读取 `argv[0]` 的小程序，一个直接输出它，另一个输出其 SHA-256。Mach-O 的 `__text` 分别为 69,016 和 71,252 字节，增量 2,236 字节。`otool -L` 显示二者都只链接 libSystem。标准库随包新增一个源码文件，无需拉取包或编译原生桥接。测量反映这两个程序在本机上的代码段大小。
 
 macOS arm64 基线通过 6,335 项检查。使用发行脚本暂存的标准库，JIT 和原生在 `-O0`、`-O2` 下均通过离线验收。验证包含公开向量、填充临界长度、空更新、状态快照、复制后独立追加及 64 位长度边界。独立脚本生成 8 MiB + 37 字节二进制文件，用两种可重复的伪随机块长读取，每种都按原始 32 字节与 Python hashlib 比较。另以原生程序核对一百万个 `a` 的公开向量，并将 512 MiB 的零字节加一个 `x` 的结果与 hashlib 核对，覆盖位数进入第 33 位的情况。[RFC 6234 测试向量](https://www.rfc-editor.org/rfc/rfc6234#section-8.5) · [边界测试](../../test/stdlib/stdlib_sha256.goose) · [文件分块对照](../../test/sha256_stream.py)
+
+## 发行清单校验工具 sumcheck · 2026-12-04
+
+发行工作流在同一目录运行 `sha256sum *.zip *.tar.gz logq-* > SHA256SUMS`。GNU coreutils 9.7 的摘要解析器支持未标记记录、转义文件名和其他格式。Sunbit 选用工作流实际写出的未转义记录，保留模式位和文件名中的空格，用清单路径定位同目录文件。uutils 0.0.30 通过 clap 解析参数，并复用 uucore 的摘要和校验逻辑。Sunbit 的命令只接收一个可选的清单路径，依赖随工具链交付的 `os`、`file` 和 `sha256`。一个坏条目不会遮住后面文件的校验结果。完整格式、错误输出和退出码见工程说明。[发行工作流](../../.github/workflows/release.yml) · [GNU 源码](https://github.com/coreutils/coreutils/blob/v9.7/src/digest.c) · [uutils 源码](https://github.com/uutils/coreutils/blob/0.0.30/src/uu/hashsum/src/hashsum.rs) · [sumcheck 工程](../../examples/sumcheck/README.md)
+
+macOS arm64 使用 `snapshot-ea3d704` 候选的原始清单、四个工具链归档和四个独立的 `logq` 程序。原生和 JIT 在 `-O0`、`-O2` 均退出 0，逐行输出与系统 `shasum -a 256 -c SHA256SUMS` 完全一致。在单独目录使用同一清单，更改 macOS x64 程序的一个字节，同时移走 Windows 程序。两个工具都退出 1，报告相同的两个失败文件和六个成功文件。发行脚本暂存的工程也已用包内标准库和空缓存离线构建，并校验同一份清单。[原候选包和清单](https://github.com/gfushilu07-arch/sunbit/actions/runs/47102950447) · [合成输入回归](../../test/sumcheck_cli.py)
+
+使用同一个原生 `-O2` 程序分别校验 8 MiB、256 MiB 的全零文件，预期摘要由 Python hashlib 独立计算。在各自清单目录运行 `/usr/bin/time -l /absolute/path/to/sumcheck`，每种大小启动三个独立进程，取 maximum resident set size（字节）。
+
+| 归档大小 | 峰值 RSS 中位数 | 三次中的最高值 |
+| --- | ---: | ---: |
+| 8 MiB | 2,015,232 | 2,015,232 |
+| 256 MiB | 2,015,232 | 2,031,616 |
+
+这次测量包括整个工具进程。程序复用 64 KiB 归档缓冲区，另以 8 KiB 分块读清单；单条超长记录在固定上限处停止保存。

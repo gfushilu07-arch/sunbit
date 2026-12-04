@@ -1,0 +1,20 @@
+# sumcheck
+
+用 Sunbit 校验发行流程生成的 `SHA256SUMS`。把清单及其中列出的文件放在同一目录。在本工程目录中用包含 `sha256` 标准库的工具链离线构建。
+
+```sh
+bit build --locked --offline -O2 -o sumcheck
+./sumcheck "/path/to/release files/SHA256SUMS"
+```
+
+Windows 上使用 `bit.exe` 和 `sumcheck.exe`。可以把编译好的程序移到其他目录，或用 `bit run --locked --offline -- MANIFEST` 直接运行。省略参数时读取当前目录的 `SHA256SUMS`。显式给出清单路径时，其中的文件名一律相对**清单所在目录**解析。参数中的 `/` 和 `\` 都表示目录分隔符，有盘符时请用完整路径，如 `D:\downloads\SHA256SUMS`。
+
+每行依次为 64 个十六进制字符、一个空格、一个模式字符和完整文件名。模式字符可以是空格或 `*`，两种模式都按原始字节读取归档。文件名保留空格，须为同目录下的单个名称。`.`、`..`、冒号、目录分隔符和 ASCII 控制字符会触发格式错误。支持 LF、CRLF 及末行省略换行；清单至少包含一条记录，每条最多 8192 字节（另计换行符）。空白行也会报告行号。这个格式对应发行任务在一个目录生成的未转义清单。[清单生成步骤](https://github.com/gfushilu07-arch/sunbit/blob/ea3d70419686a5196815f6f009327c108162391d/.github/workflows/release.yml)
+
+| 退出码 | 含义 |
+| --- | --- |
+| 0 | 每个文件的 SHA-256 都匹配，逐行输出 `文件名: OK`。 |
+| 1 | 文件打不开、读取或关闭失败或摘要不匹配。对应文件输出 `文件名: FAILED`，I/O 错误还会写入 stderr。 |
+| 2 | 参数、清单格式、清单 I/O 出错，或刷新标准输出时收到写入错误。格式错误在 stderr 给出清单路径和行号；若文件校验也失败，最终退出码为 2。 |
+
+工具按清单顺序检查所有可解析的记录。每次最多读 64 KiB 归档数据，清单每次读 8 KiB，遇到超长行后会跳到下一行继续。可在仓库根目录运行 `python3 test/sumcheck_cli.py --exe /path/to/bit` 复验。对照系统工具时，先在清单目录执行 `shasum -a 256 -c SHA256SUMS`（macOS）或 `sha256sum -c SHA256SUMS`（Linux）。

@@ -24,7 +24,8 @@ Native builds use a system C compiler. Set `SUNBIT_HOME` to override the default
 cache in `~/.sunbit`. The `goose` compatibility command uses `GOOSE_HOME`.
 The [logq guide](examples/logq/README.md) includes file and pipeline examples.
 [packidx](examples/packidx/README.md) uses a Sunbit source package to look up
-object offsets in Git pack indexes.
+object offsets in Git pack indexes. The [sumcheck project](examples/sumcheck/README.md)
+verifies all assets listed in a release’s `SHA256SUMS` from any working directory.
 
 ### Try a Sunbit candidate
 
