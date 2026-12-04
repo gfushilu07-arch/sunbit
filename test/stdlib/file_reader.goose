@@ -40,7 +40,9 @@ fn main() {
             match file::open_reader(path) {
                 Opened r => {
                     if i == 0 { defer file::close(take r); continue; }
-                    print(file::close(take r));
+                    var status: i64 = -1;
+                    { defer status = file::close(take r); }
+                    print(status);
                     break;
                 },
                 OpenError code => { print(code); break; },

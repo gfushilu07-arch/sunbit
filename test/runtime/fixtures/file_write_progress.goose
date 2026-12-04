@@ -2,8 +2,10 @@ import file;
 import io;
 import task;
 
+var close_status: i64 = 0;
+
 async fn write_one(writer: own file::Writer) {
-    defer file::close(take writer);
+    defer close_status = file::close(take writer);
     match await io::write_at(writer, 0, "abcd") {
         Written result => { print("written ", result.count); },
         WriteError error => { print("failure ", error.code, " ", error.progress); },
@@ -31,5 +33,8 @@ async fn attempt(early: bool) -> i64 {
 
 fn main() {
     print(task::run(attempt(false)));
+    print(close_status);
+    close_status = 0;
     print(task::run(attempt(true)));
+    print(close_status);
 }

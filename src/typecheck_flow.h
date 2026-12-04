@@ -2389,8 +2389,15 @@ inline void TypeCheck::CheckDefer(Defer *d) {
     for (auto g : ast.globals)
         for (auto v : g->defs)
             if (v->isvar) v->narrowed = nullptr;
-    auto call = d->body->stmts.size() == 1 && !d->body->tail ? Is<Call>(d->body->stmts.front())
-              : d->body->stmts.empty() ? Is<Call>(d->body->tail) : nullptr;
+    Node *action = d->body->tail;
+    if (!d->body->stmts.empty())
+        action = d->body->stmts.size() == 1 && !action ? d->body->stmts.front() : nullptr;
+    // A direct store can retain the close result. An indexed or otherwise
+    // computed destination could fail or run user code before the close.
+    if (auto a = Is<Assign>(action); a && a->op == T_ASSIGN &&
+        (Is<Ident>(a->lval) || DriverSlot(a->lval)))
+        action = a->rhs;
+    auto call = Is<Call>(action);
     auto take = call && call->args.size() == 1 ? Is<Take>(call->args.front()) : nullptr;
     Saved<Take *> candidate(deferredtake, take);
     PushScope(SK_DEFER, d);

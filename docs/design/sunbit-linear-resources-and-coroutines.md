@@ -55,7 +55,7 @@ fn consume_reader(r: own Reader) {
 | 接收、转移 | 成功创建或接收入参后，该绑定持有一份义务。`take r` 只能出现在接收 owner 的调用、初始化、消耗式匹配或返回位置；移出后原绑定不可读。被调用函数负责所有返回路径。禁止隐式移动、覆盖仍持有的绑定、丢弃带 owner 的结果。 |
 | 借用 | `read_into` 可在本次调用内操作句柄，不得关闭、保存其地址、返回依赖该借用的值或调用可捕获它的回调。普通函数只开放有此契约的短借用。受信异步 I/O 持有独立的宿主使用记录，等待其归还后方可清理；同次调用的其他实参不得消费或再次可变借用同一个 owner。 |
 | 显式关闭 | `close(take r)` 消费一次，返回关闭状态码。即使底层报告失败，调用者的 owner 也已交还，不得再关闭同一逻辑句柄；各平台适配器负责资源收尾和错误映射。需报告失败时检查显式关闭的结果。 |
-| 延迟关闭 | 只特别识别 `defer close(take r);`。登记时将状态记为“已预约关闭”，实参和关闭动作在该块退出时执行；其间可以短借用，禁止再移动、重绑、重复登记或显式关闭。恢复现行后进先出顺序；该写法丢弃关闭状态。其他延迟体不得捕获 owner。 |
+| 延迟关闭 | 用 `defer close(take r);` 登记关闭。有返回值的标准关闭操作也可写成 `defer status = close(take r);`，将结果保存到可赋值的变量。登记后可以短借用，禁止再移动、重绑、重复登记或显式关闭。离开块时按后进先出顺序执行。其他延迟体不得捕获 owner。 |
 | 分支与循环 | 跟踪“空、持有、已预约（含清理所在块）”。先处理离开块的清理，再合并可达前驱；同一绑定在所有前驱上状态与预约位置必须一致。对循环头、回边、break 和 continue 分别检查。走不到后继的分支单独检查它自己的出口。 |
 | 返回与异常路径 | 普通返回、隐式函数末尾、词法回调返回以及穿过该作用域的 `return … from` 均须满足消费或清理义务。对可能触发非局部返回的调用也检查该出口，不等到下一行才检查；无法判定的逃逸调用在 owner 活跃时拒绝。进程强制终止、`exit` 或运行时致命错误不承诺执行清理。 |
 
@@ -165,3 +165,11 @@ while done < part.len {
 用真实文件和注入短写的驱动验证，正常复制和写入失败都产生 `+r +w -w -r`，已有目标产生 `+r -r`。在已提交的写入完成前取消子任务，调用方先取得该次写入的进度，再在下一个检查点结束，Writer 只关闭一次。现有作用域能表达上述生命周期。用户可继续用普通结构体传递复制进度、缓冲区等数据；直接将句柄放进字段、或经泛型把 Writer 放进字段均在类型检查时报错。[关闭顺序与短写验收](../../test/filecopy_cli.py) · [直接字段](../../test/errors_tc/file_owner_fields.goose) · [泛型字段](../../test/errors_tc/file_owner_generic_field.goose)
 
 Swift 5.9 的 SE-0390 将不可复制字段的约束传给外层类型。Swift 6.0 的 SE-0429 另行规定了字段移出和部分消费。Rust 的移动分析按存储位置记录哪些路径仍已初始化。这些实现说明，若今后出现需要把多个句柄整体交付的公开 API，届时应同时评审外层类型能否复制、字段部分移出后的可用操作，以及初始化中途失败和跨暂停取消时的逐字段清理顺序。两份 Swift 提案均已实施。[Swift SE-0390](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0390-noncopyable-structs-and-enums.md) · [Swift SE-0429](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0429-partial-consumption.md) · [rustc 移动与初始化](https://github.com/rust-lang/rustc-dev-guide/blob/main/src/borrow-check/moves-and-initialization.md)
+
+### filecopy 的目标关闭错误 · 2026-12-04
+
+GNU coreutils 9.7 的复制实现把目标关闭失败计入命令失败。Go 1.25.0 的 `os.WriteFile` 在写入后检查关闭结果，写入与关闭同时失败时返回写入错误。Sunbit 采用同样的首错优先级，继续用已有的 `file::close` 和宿主错误码。[coreutils 9.7 copy_reg](https://github.com/coreutils/coreutils/blob/v9.7/src/copy.c) · [Go 1.25.0 WriteFile](https://github.com/golang/go/blob/go1.25.0/src/os/file.go)
+
+`filecopy` 在 Writer 所在的块登记 `defer close_status = file::close(take writer);`。读到 EOF 时先离开循环和 Writer 的块，再读外层变量。读写失败时，返回值在清理前已经确定。类型检查只把直接调用标准关闭操作或把该结果直接赋给变量视为登记。这样，关闭前无需先求值数组下标等可能失败的表达式。已有程序可继续丢弃关闭结果，采用新写法的源码须使用支持它的编译器。[语言规则](../sunbit-spec.md) · [复制程序](../../examples/filecopy/main.goose)
+
+故障注入在真实关闭目标后模拟宿主返回 `EIO`。用空文件和多块文件验证单独关闭失败，再在短写 733 字节后分别注入进度已知和进度未知的写入错误，同时令关闭失败。核对命令退出码、stderr、文件内容及读写句柄各一次的关闭记录。[回归用例](../../test/filecopy_cli.py)

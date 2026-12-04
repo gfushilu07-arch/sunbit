@@ -1,5 +1,6 @@
 /* Count only FILEs adopted from asynchronous opens. Trace records survive a
    failing application's exit and distinguish the read and write endpoints. */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #ifdef _WIN32
@@ -28,6 +29,11 @@ static int trace_close(FILE *file) {
     for (int i = 0; i < 2; ++i) if (file_handles[i] == file) {
         file_event('-', i);
         file_handles[i] = NULL;
+        if (i == 1 && getenv("SUNBIT_TEST_WRITER_CLOSE_ERROR")) {
+            if (fclose(file) != 0) abort();
+            errno = EIO;
+            return EOF;
+        }
     }
     return fclose(file);
 }

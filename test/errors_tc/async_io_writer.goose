@@ -42,6 +42,26 @@ fn send_writer() {
 }
 
 fn consume(writer: own file::Writer) -> i64 { return file::close(take writer); }
+
+fn deferred_wrapper(writer: own file::Writer) {
+    var status: i64 = 0;
+    // error: deferred ownership transfer requires the standard resource close operation
+    defer status = consume(take writer);
+}
+
+fn deferred_index(writer: own file::Writer, index: i64) {
+    var codes: i64[2] = [0, 0];
+    // error: a deferred resource move must directly close the resource
+    defer codes[index] = file::close(take writer);
+}
+
+fn duplicate_close(writer: own file::Writer) {
+    var status: i64 = 0;
+    defer status = file::close(take writer);
+    // error: writer is reserved for closing
+    file::close(take writer);
+}
+
 async fn overlap(writer: own file::Writer) {
     // error: cannot move a writer while the same call borrows it
     let result = await io::write_at(writer, consume(take writer), "x");

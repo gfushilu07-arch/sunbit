@@ -1,5 +1,6 @@
 """Verify exclusive file copying and drive the generated application through short writes."""
 import argparse
+import errno
 import os
 from pathlib import Path
 import subprocess
@@ -91,9 +92,13 @@ def check_filecopy(exe, base, cc, *, jit=True, extra=()):
             if not ok:
                 raise RuntimeError(log)
 
-        def injected(mode, args, events, code=0, stdout=b"", contains=b""):
+        def injected(mode, args, events, code=0, stdout=b"", contains=b"", *, close_error=False):
             trace.unlink(missing_ok=True)
             env = dict(os.environ, SUNBIT_FILE_WRITE_TEST=mode)
+            if close_error:
+                env["SUNBIT_TEST_WRITER_CLOSE_ERROR"] = "1"
+            else:
+                env.pop("SUNBIT_TEST_WRITER_CLOSE_ERROR", None)
             r = run([app, *args], root, env)
             expect(r, code, stdout, contains)
             if trace.read_text().splitlines() != events.split():
@@ -119,15 +124,30 @@ def check_filecopy(exe, base, cc, *, jit=True, extra=()):
                         or (b"next 3363 bytes have unknown progress" in r.stderr) != (mode == "unknown")):
                     raise RuntimeError(f"{mode}: incorrect destination or uncertain range: {r.stderr!r}")
                 out.unlink()
-            injected("short", ["input", "input"], "+r -r", 1, contains=b"cannot create")
+            (root / "empty").write_bytes(b"")
+            for source, mode, prefix, error in (("empty", "short", b"", errno.EIO),
+                                                ("input", "short", data, errno.EIO),
+                                                ("input", "reject", data[:733], -55),
+                                                ("input", "unknown", data[:733], -55)):
+                r = injected(mode, [source, "output"], "+r +w -w -r", 1, close_error=True)
+                lines = [b"filecopy: cannot close output"] if mode == "short" else []
+                lines.append(f"filecopy: error {error}, confirmed {len(prefix)} bytes".encode())
+                if mode == "unknown":
+                    lines.append(b"filecopy: next 3363 bytes have unknown progress")
+                if r.stderr.splitlines() != lines or out.read_bytes() != prefix:
+                    raise RuntimeError(f"{source}/{mode}: incorrect close result: {r.stderr!r}")
+                out.unlink()
+            injected("short", ["input", "input"], "+r -r", 1, contains=b"cannot create", close_error=True)
+            if (root / "input").read_bytes() != data:
+                raise RuntimeError("refused target changed")
             instrument(FIXTURES / "file_write_bounds.goose")
             injected("bounds", [], "+w -w", stdout=b"true Known { 0 }\n" * 4 + b"Completed { 0 }\n")
             (root / "bounds").unlink()
             instrument(FIXTURES / "file_write_progress.goose")
             for mode, line in (("cancel-short", "written 2"), ("cancel-unknown", "failure -55 Progress.Unknown"),
                                ("cancel-zero", "failure -55 Known { 0 }")):
-                output = f"{line}\nCancelled {{ 1 }}\n{line}\nCompleted {{ 7 }}\n".encode()
-                injected(mode, [], "+w -w +w -w", stdout=output)
+                output = f"{line}\nCancelled {{ 1 }}\n{errno.EIO}\n{line}\nCompleted {{ 7 }}\n{errno.EIO}\n".encode()
+                injected(mode, [], "+w -w +w -w", stdout=output, close_error=True)
                 for name in ("early", "cancel"):
                     path = root / name
                     expected = b"ab" if mode == "cancel-short" else b""
@@ -144,4 +164,4 @@ if __name__ == "__main__":
     sys.path.insert(0, str(REPO / "scripts"))
     import toolchain
     check_filecopy(args.exe, None, toolchain.test_cc(os.environ.get("GOOSE_CC")), jit=not args.no_jit)
-    print("filecopy: exclusive creation, binary copies, short writes, cancellation progress and closes verified")
+    print("filecopy: exclusive creation, binary copies, short writes, cancellation and close errors verified")

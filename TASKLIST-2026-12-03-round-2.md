@@ -1,6 +1,6 @@
 # Sunbit 第二轮开发任务清单
 
-2026-12-03 · 待评审 · 源码基线 `31aed199` · 14 项待办
+2026-12-04 更新 · 规划基线 `31aed199` · 已完成 1 项，待办 13 项
 
 本轮建议先让用户从发行包取得已经写好的功能，再打通从空目录创建、测试和调试一个独立工程的流程。语言侧优先解决应用里已经出现的关闭错误、暂停表达式和帧存储问题。上一轮的工程清单、锁定、私有只读注册表、Writer 和协程文件复制已完成。[第一轮 21 项验收记录](TASKLIST-2026-12-03.md) · [基线 CI](https://github.com/gfushilu07-arch/sunbit/actions/runs/47112620132)
 
@@ -8,7 +8,7 @@
 
 当前源码的 Windows、Linux、macOS 基线均已通过，最近一次四平台候选归档仍是较早的 `ea3d7041`。打包脚本复制了 `logq`、`packidx`、`filescan` 和 `tcp-loopback`；后加入的三个应用及私有索引示例工具尚未进入该脚本的归档清单。[打包入口](scripts/package_release.py) · [上一份候选归档](https://github.com/gfushilu07-arch/sunbit/actions/runs/47102950447)
 
-- [ ] **1. 让 `filecopy` 报告目标关闭错误。** 目前 `file::close` 返回宿主错误码，复制工具用 `defer` 关闭 Writer 时丢弃此值。先评审正常结束时如何取回关闭结果，以及写入和关闭都失败时如何保留首个错误。注入“全部写入成功、关闭失败”和“短写后失败、关闭也失败”两种情况，验证退出码、已确认字节数和每个句柄的关闭次数；已有目标仍保留原内容。[复制程序](examples/filecopy/main.goose) · [宿主关闭实现](src/runtime/runtime_os.h) · [现有故障注入](test/filecopy_cli.py)
+- [x] **1. 让 `filecopy` 报告目标关闭错误。** 读到 EOF 后先关闭目标，再决定退出状态。注入关闭失败后，空文件和多块文件均退出 1，并报告已确认字节数。短写 733 字节后写入和关闭同时失败时保留写入错误。已核对进度未知、取消、已有目标原字节以及每个已取得句柄的关闭次数。[实现与用法](examples/filecopy/README.md) · [设计依据](docs/design/sunbit-linear-resources-and-coroutines.md#filecopy-的目标关闭错误--2026-12-04) · [验收用例](test/filecopy_cli.py)
 - [ ] **2. 补齐候选包的示例与注册表工具。** 将 `filecopy`、`packstat`、`packwhere` 的源码、清单、锁及所需的共享路径包随包交付。让独立工程生成脚本在解包目录也能找到索引检查器和工作流模板。移走源码检出后，按包内说明离线构建三个应用，并从新目录生成两个锁定同一版本的消费工程。[候选包内容清单](scripts/package_release.py) · [工程生成脚本](scripts/setup_pack_projects.py)
 - [ ] **3. 做一次覆盖 Writer 和格式 2 的四平台候选验收。** 依赖 1、2。在 Windows x64、Linux x64、macOS arm64、macOS x64 上从各自归档运行 `bit`。复制跨块文件、拒绝已存在目标，并实际运行两个 Git 索引工具。用本地私有索引锁定依赖，撤回后检查新锁失败、已有锁离线重建成功。记录同一提交的归档 SHA-256、目标架构和输出，并在 README 指向该候选版。[发行工作流](.github/workflows/release.yml) · [注册表验收](test/project_registry.py)
 

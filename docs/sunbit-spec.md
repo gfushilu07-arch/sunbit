@@ -54,7 +54,7 @@ Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调
 
 在异步函数内，`await io::open_reader(path)` 返回与同步文件模块相同的拥有型打开结果，可直接匹配或绑定后用 `match take` 消费。调用方可直接 `await io::read_at(r, offset, max)`，按给定偏移读取已登记清理的 Reader。有效长度为 1 到 4096，默认 4096；返回 Data、Eof 或 ReadError。Data 中只有前 len 个字节是本次读取的内容。等待完成后，Reader 的顺序读取位置保持原值。取消须等宿主交还请求再执行资源清理。[定位读及其宿主契约](design/sunbit-coroutines.md#c4-已接通的文件定位读取)
 
-`await io::create_new(path)` 排他创建目标。成功时从 `Created writer` 领取 `own file::Writer`，失败时从 `CreateError code` 取得宿主错误码。已存在的目标保留原内容。Writer 在暂停前须登记 `defer file::close(take writer);`。直接等待 `io::write_at(writer, offset, bytes)` 会借用 Writer 并保存调用时的字节。偏移非负，载荷为 1 至 4096 字节，尾偏移须能用 i64 表示。一次 `Written` 返回正数，调用方按实际字节数推进。`WriteError` 区分已知零进度和进度未知。取消若与已提交的写竞争，调用方先收到写结果，再在下一个检查点响应取消。升级时须一起更新编译器、标准库和原生 I/O 驱动。[可运行的复制工具](../examples/filecopy/README.md) · [进度与清理回归](../test/filecopy_cli.py)
+`await io::create_new(path)` 排他创建目标。成功时从 `Created writer` 领取 `own file::Writer`，失败时从 `CreateError code` 取得宿主错误码。已存在的目标保留原内容。Writer 在暂停前须登记关闭。可写 `defer file::close(take writer);`，也可用 `defer status = file::close(take writer);` 将关闭结果存入可赋值的变量。退出登记所在的块后，外层可读取该值，0 表示成功。两种写法都只消费句柄一次。直接等待 `io::write_at(writer, offset, bytes)` 会借用 Writer 并保存调用时的字节。偏移非负，载荷为 1 至 4096 字节，尾偏移须能用 i64 表示。一次 `Written` 返回正数，调用方按实际字节数推进。`WriteError` 区分已知零进度和进度未知。取消若与已提交的写竞争，调用方先收到写结果，再在下一个检查点响应取消。升级时须一起更新编译器、标准库和原生 I/O 驱动。[可运行的复制工具](../examples/filecopy/README.md) · [进度与清理回归](../test/filecopy_cli.py)
 
 可用 `net::listen`、`accept` 和 `connect` 在所属执行器中领取 `own net::Listener` 或 `own net::Socket`。在等待前登记 `defer net::close(take peer);`，读、写与半关闭直接 await。写的成功结果带有实际字节数，已提交的写遇到取消时先交付进度，随后在下个检查点传播取消。[TCP 接口及验收](design/sunbit-coroutines.md#c4-的-tcp-接口)
 

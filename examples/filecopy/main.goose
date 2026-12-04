@@ -11,6 +11,7 @@ var confirmed: i64 = 0;
 var unconfirmed: i64 = 0;
 
 async fn copy() -> i64 {
+    var close_status: i64 = 0;
     match await io::open_reader(source) {
         OpenError code => { write_stderr(str("filecopy: cannot open ", source, "\n")); return code; },
         Opened reader => {
@@ -18,10 +19,10 @@ async fn copy() -> i64 {
             match await io::create_new(target) {
                 CreateError code => { write_stderr(str("filecopy: cannot create ", target, "\n")); return code; },
                 Created writer => {
-                    defer file::close(take writer);
+                    defer close_status = file::close(take writer);
                     loop {
                         match await io::read_at(reader, confirmed) {
-                            Eof => { return 0; },
+                            Eof => { break; },
                             ReadError error => { return error.code; },
                             Data part => {
                                 var done: i64 = 0;
@@ -44,6 +45,8 @@ async fn copy() -> i64 {
             }
         },
     }
+    if close_status != 0 { write_stderr(str("filecopy: cannot close ", target, "\n")); }
+    return close_status;
 }
 fn main() {
     let argv = args();
