@@ -42,6 +42,10 @@ bit build --locked --offline -o app
 
 提交 `bit.project`、`bit.lock` 和本仓库内的路径包。在新的检出目录运行 `bit fetch --locked`，即可使用同一份锁离线构建。要更新某个 Git 标签，运行 `bit lock --update 包名`，评审锁的差异并重跑应用。仍需支持旧工具链时，保留入口中的来源声明，继续用 `bit build main.goose`。遇到缺失的提交，从仍保有它的仓库或缓存恢复；路径包则恢复对应版本的源码。[工程命令与缓存](packages.md) · [两版对照和性能数据](design/sunbit-direction.md#m4--工程模式预览的前后版本对照)
 
+### 新工程测试与发行摘要工具的最低已验收版本
+
+`bit init`、`bit test`、标准库 `sha256` 和随包 `sumcheck` 工程的组合，已在四平台候选 `snapshot-b1050d5` 上验收。完整提交为 `b1050d57fad7fcc3684ba2b958baf9405b8bee1f`。原工程模式的兼容基线仍为 `snapshot-ea3d704`。使用新候选时保留已有清单与锁，将解包目录加入 PATH，在工程内依次执行 `bit check --locked --offline`、`bit test --locked --offline` 和原生构建。全新机器上的 Git 或注册表依赖先用 `bit fetch --locked` 填充缓存。旧版随包的 `logq` 已按原锁重建，相同输入仍输出 `1`。[下载候选](https://github.com/gfushilu07-arch/sunbit/actions/runs/47327425917) · [逐步操作](packages.md#use-an-unpacked-candidate-for-a-new-project) · [平台记录](design/sunbit-project-packages.md#新工程的解包验收--2026-12-04)
+
 ## 上游基线以外的工作区语义
 
 Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调用时按源顺序求值实参并构造冷帧，首次 `coro::resume(frame)` 才执行函数体。一次恢复交付一个 `coro::Step<Y, R>`，其分支为 `Yield { value: Y }` 和 `Done { value: R }`。没有完成值的结果为 `coro::Iteration<Y>`，其中 `Done` 没有载荷。声明 `receives X` 的协程用 `coro::start(frame)` 启动，之后用 `coro::resume(frame, x)` 把值送回暂停处。非法启动、重入和完成后恢复在驱动调用行报错。

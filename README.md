@@ -31,8 +31,8 @@ covers creating a project, running its tests and building the verifier offline.
 
 ### Try a Sunbit candidate
 
-Sign in to GitHub and open the [verified four-platform candidate `snapshot-f88c51a`](https://github.com/gfushilu07-arch/sunbit/actions/runs/47275957196).
-The acceptance record lists each archive’s SHA-256 and the observed results. [Acceptance record](docs/design/sunbit-project-packages.md#四平台候选验收--2026-12-04)
+Sign in to GitHub and open the [verified four-platform candidate `snapshot-b1050d5`](https://github.com/gfushilu07-arch/sunbit/actions/runs/47327425917).
+The acceptance record lists each archive’s SHA-256 and the observed results. [Acceptance record](docs/design/sunbit-project-packages.md#新工程的解包验收--2026-12-04)
 From that run's **Artifacts**, download the toolchain for your operating system
 and CPU and the separate `SHA256SUMS` artifact. Extract both downloads. Compare
 the **inner** toolchain archive's digest with its entry in `SHA256SUMS` using

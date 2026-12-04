@@ -1,12 +1,12 @@
 # Sunbit 第二轮开发任务清单
 
-2026-12-04 更新 · 规划基线 `31aed199` · 已完成 13 项，待办 1 项
+2026-12-04 更新 · 规划基线 `31aed199` · 已完成 14 项，待办 0 项
 
 本轮建议先让用户从发行包取得已经写好的功能，再打通从空目录创建、测试和调试一个独立工程的流程。语言侧优先解决应用里已经出现的关闭错误、暂停表达式和帧存储问题。上一轮的工程清单、锁定、私有只读注册表、Writer 和协程文件复制已完成。[第一轮 21 项验收记录](TASKLIST-2026-12-03.md) · [基线 CI](https://github.com/gfushilu07-arch/sunbit/actions/runs/47112620132)
 
 ### 一、先交付可用的候选工具链
 
-规划基线已通过 Windows、Linux、macOS 测试。最新四平台候选归档对应 `f88c51ae`，已覆盖 Writer、格式 2 的锁和私有注册表示例。[打包入口](scripts/package_release.py) · [上一份候选归档](https://github.com/gfushilu07-arch/sunbit/actions/runs/47102950447)
+四平台候选 `snapshot-b1050d5` 已完成归档检查和仓库外新工程验收。第 3 项记录早期 Writer 和私有注册表基线，第 14 项记录本轮最终候选。[打包入口](scripts/package_release.py) · [本轮候选归档](https://github.com/gfushilu07-arch/sunbit/actions/runs/47327425917)
 
 - [x] **1. 让 `filecopy` 报告目标关闭错误。** 读到 EOF 后先关闭目标，再决定退出状态。注入关闭失败后，空文件和多块文件均退出 1，并报告已确认字节数。短写 733 字节后写入和关闭同时失败时保留写入错误。已核对进度未知、取消、已有目标原字节以及每个已取得句柄的关闭次数。[实现与用法](examples/filecopy/README.md) · [设计依据](docs/design/sunbit-linear-resources-and-coroutines.md#filecopy-的目标关闭错误--2026-12-04) · [验收用例](test/filecopy_cli.py)
 - [x] **2. 补齐候选包的示例与注册表工具。** 发行包携带 `filecopy`、`packstat`、`packwhere` 的源码、清单、锁、共享路径包，以及配套的工程生成器、索引检查器和工作流模板。本地解包后在隔离源码和网络的环境中离线构建三个应用。生成的两个独立工程均锁定 `packindex 1.0.0` 的同一源码与索引提交，移走本地索引和库仓库后仍各自重建成功。[包内操作说明](README.md#try-a-sunbit-candidate) · [暂存检查](test/release_retries.py) · [解包验收](test/pack_consumers.py)
@@ -14,7 +14,7 @@
 
 ### 二、让新工程可以创建、测试和调试
 
-当前源码提供 `bit init`、`bit test` 和 `bit deps`。VS Code 的检查、运行、构建和原生调试按工作区选择清单与锁。独立扩展已随本地 VSIX 交付；下一项是文件操作的可移植错误分类。[CLI 入口](src/main.cpp) · [LSP 工程测试](test/project_lsp.py) · [扩展的实参选择](vscode/src/config.js)
+当前源码提供 `bit init`、`bit test` 和 `bit deps`。VS Code 的检查、运行、构建和原生调试按工作区选择清单与锁。独立扩展和文件操作的可移植错误分类已随本轮候选交付。[CLI 入口](src/main.cpp) · [LSP 工程测试](test/project_lsp.py) · [扩展的实参选择](vscode/src/config.js)
 
 - [x] **4. 实现 `bit init`。** 在空目录生成最小可执行工程、入口和可提交的锁，复用现有写锁路径。验收新工程可立即 `bit check --locked --offline`、运行及原生构建；再次初始化、有同名入口、含空格或中文的目录均有确定结果，用户原文件逐字节保留。[实现约定](docs/design/sunbit-project-packages.md#从空目录建立可执行工程) · [工程验收](test/project_cli.py)
 - [x] **5. 实现面向应用作者的 `bit test`。** 发现清单旁的 `tests/*_test.goose`，逐个在独立进程运行并汇总。已从工程外用 JIT 和原生后端验证断言行号、编译错误、非零退出后继续运行、零测试及锁文件变更。测试依赖须在应用锁图内，格式 2 的旧锁在注册表撤回后仍可离线执行。[测试入口与锁约定](docs/design/sunbit-project-packages.md#应用作者的工程测试) · [双后端工程验收](test/project_test_cli.py)
@@ -30,11 +30,11 @@
 
 ### 四、用 Sunbit 自己校验发行归档
 
-建议把下一个完整应用定为 **`sumcheck`**。发行工作流已经生成 `SHA256SUMS`，用户目前按操作系统选择校验命令。这给流式摘要、结构化错误和跨平台 CLI 提供同一份真实输入。[现行下载校验说明](README.md) · [校验清单的生产方](.github/workflows/release.yml)
+**`sumcheck`** 已随候选包交付源码、工程清单和锁文件。发行工作流生成的 `SHA256SUMS` 同时用于独立系统工具对照和四平台离线重建验收。[现行下载校验说明](README.md) · [校验清单的生产方](.github/workflows/release.yml)
 
 - [x] **12. 增加流式 SHA-256 接口。** 标准库提供 `sha256::init/update/digest`，摘要为可重复读取的 32 字节快照。已用公开向量、填充边界、两种随机分块的大文件和超过 512 MiB 的输入对照独立实现。[接口](docs/stdlib.md#sha256) · [选型与体积实测](docs/design/sunbit-direction.md#发行归档的流式-sha-256--2026-12-04) · [文件验收](test/sha256_stream.py)
 - [x] **13. 用 Sunbit 编写 `sumcheck` 工程。** 已用 `snapshot-ea3d704` 的原始清单校验四个工具链归档和四个独立程序，输出与系统 `shasum` 逐字节一致。文件相对清单定位，按 64 KiB 读取。验收覆盖空文件、含空格的名称、单字节篡改、目标缺失、坏清单、退出码和大文件峰值内存。[工程用法](examples/sumcheck/README.md) · [CLI 验收](test/sumcheck_cli.py) · [数据与复测](docs/design/sunbit-direction.md#发行清单校验工具-sumcheck--2026-12-04)
-- [ ] **14. 用干净环境完成一次新项目验收。** 依赖 3、4、5、13。用包含新命令和摘要实现的提交重新生成四平台候选包，复用第 3 项的归档检查。从解包目录新建工程、运行项目测试、离线构建 `sumcheck`，再用移到独立目录的原生产物核对真实发行归档。记录可重复命令、最低工具链版本和旧工程迁移步骤，由一次仓库外使用验证新文档。[上一轮兼容基线](docs/sunbit-spec.md) · [现有应用跨版本对照](bench/project_compat.py)
+- [x] **14. 用干净环境完成一次新项目验收。** Windows x64、Linux x64 和两种 macOS 架构均从 `snapshot-b1050d5` 的下载归档建项，分别用 JIT 和原生运行包内文档的测试。四台主机都离线重建了 `sumcheck`，移走工具链后校验同批八个文件。仓库外另复测了旧 `logq` 与原锁的迁移。[候选运行](https://github.com/gfushilu07-arch/sunbit/actions/runs/47327425917) · [版本与升级](docs/sunbit-spec.md#新工程测试与发行摘要工具的最低已验收版本) · [归档摘要与复验命令](docs/design/sunbit-project-packages.md#新工程的解包验收--2026-12-04)
 
 ### 调研依据与取舍
 

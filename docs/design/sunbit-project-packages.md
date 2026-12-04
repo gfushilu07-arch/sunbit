@@ -181,3 +181,16 @@ Deno 根据工作区配置选择语言服务器，rust-analyzer 在扩展宿主�
 ## 新工程的解包验收 · 2026-12-04
 
 候选包先沿用现有矩阵构建与解包测试，待八个文件和总清单上传后，各平台再从新的 runner 下载同一份产物。参考 Go 1.25.0 的 distpack 按目标枚举归档成员的做法，验收先按版本和目标核对清单的八个文件及其独立摘要，再解包本机工具链。GitHub download-artifact v4 能将各任务上传的文件汇入同目录，适合用原始清单核对四种目标。新任务只检出验收脚本。工程、工具链和空缓存位于临时目录；脚本核对已解包的编译器与独立程序的目标架构。运行最终程序前移走工具链，清空工具链搜索路径。[Go 归档检查](https://github.com/golang/go/blob/go1.25.0/src/cmd/distpack/test.go) · [download-artifact v4](https://github.com/actions/download-artifact/tree/v4) · [验收脚本](../../test/release_project.py)
+
+候选 `snapshot-b1050d5` 的四次独立验收均已通过。每台主机独立复算了清单中八个文件的 SHA-256，解包后用 `bit init hello` 建项，包内算术测试在 JIT 和原生后端各输出 `1 passed, 0 failed`。锁定、离线重建的 `sumcheck` 单独运行，四个工具链归档和四个 `logq` 文件逐一输出 `OK`。下表的 C 编译器版本取自各平台工具链的构建日志。[候选运行与下载](https://github.com/gfushilu07-arch/sunbit/actions/runs/47327425917)
+
+| 目标与验收日志 | 构建候选所用 C 编译器 | 内层工具链归档 SHA-256 |
+| --- | --- | --- |
+| [windows-x64](https://github.com/gfushilu07-arch/sunbit/actions/runs/47327425917/job/145028393988) | MSVC 19.44.35230.0 | `ce9670731a6104432d0095b1870c5e61008d0ff8d991ff51e6e4326899919dcc` |
+| [linux-x64](https://github.com/gfushilu07-arch/sunbit/actions/runs/47327425917/job/145028394134) | GNU 11.4.0 | `77f0ce555074d4532eb05c7cbdb4c2c05ef08aadbad316c5c049c515153a60d0` |
+| [macos-arm64](https://github.com/gfushilu07-arch/sunbit/actions/runs/47327425917/job/145028394078) | AppleClang 17.0.0.17000013 | `8555a0d71eea7224d036c7831c70532f0468d9ed0ef97e0fac85c97438bea951` |
+| [macos-x64](https://github.com/gfushilu07-arch/sunbit/actions/runs/47327425917/job/145028394137) | AppleClang 17.0.0.17000013 | `cccb5e9a09e3e035a579a563f97000f2686d9379f711c174f417d2d9fd0eb0c2` |
+
+Codex 在仓库外另行解包下载的 macOS arm64 归档，使用空缓存按包内说明完成建项、两个后端的测试与校验工具构建。用同一编译器升级 `snapshot-ea3d704` 随包的 `logq`，保留格式 1 清单和锁，两条日志中一条 error 时输出 `1`，锁文件的原始字节保持一致。移走新工具链和缓存后，独立的 `sumcheck` 与系统 `shasum -a 256 -c SHA256SUMS` 对八个下载文件的输出完全一致。已从四个归档复查对应 `bit` 的处理器架构。
+
+复验时将五个 Actions artifact 的外层下载分别解到同一目录，保留内层归档。使用 Python 3.12 或更高版本从仓库运行 `python3 test/release_project.py --assets <产物目录> --platform <表中目标> --version snapshot-b1050d5`。无需仓库的读者可按包内步骤手动复验。[包内指南](../packages.md#use-an-unpacked-candidate-for-a-new-project)
