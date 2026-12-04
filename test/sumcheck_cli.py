@@ -77,6 +77,10 @@ def check_sumcheck(exe, project=PROJECT, *, jit=True):
             (assets / " leading space").write_bytes(b"")
             sums.write_bytes(record(b"", b" leading space"))
             expect([manifest], 0, b" leading space: OK\n")
+            for ordinary in (".archive", "com10.txt", "console.bin", "auxiliary", "com0"):
+                (assets / ordinary).write_bytes(b"")
+                sums.write_bytes(record(b"", ordinary.encode()))
+                expect([manifest], 0, ordinary.encode() + b": OK\n")
             # A valid record spans the 8192-byte manifest read boundary.
             sums.write_bytes((empty + b"\n") * 120)
             expect([manifest], 0, b"empty: OK\n" * 120)
@@ -91,6 +95,11 @@ def check_sumcheck(exe, project=PROJECT, *, jit=True):
                    empty[:66], record(b"", b"empty\0tail"), record(b"", b"../empty"),
                    record(b"", b"C:\\empty"), record(b"", b"/empty"),
                    record(b"", b"a" * (8193 - 66)) + b"\r", record(b"", b"z" * 70000)]
+            # These spellings could select a device or another file on Windows.
+            bad.extend(record(b"", name) for name in (
+                b"empty.", b"empty ", b"nUl", b"CON .txt", b"lpt9.tar", b"AUX", b"PrN",
+                b"conin$", b"ConOut$", "COM¹.zip".encode(), "LPT²".encode(), "COM³".encode(),
+                b"x?", b"x*", b"x<", b'x"', b"x>", b"x|"))
             sums.write_bytes(valid + b"\n" + b"\n".join(bad) + b"\n" + empty + b"\n")
             diagnostics = b"".join(f"sumcheck: {manifest}:{n}: invalid checksum record\n".encode()
                                    for n in range(2, len(bad) + 2))

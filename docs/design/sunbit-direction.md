@@ -219,3 +219,5 @@ macOS arm64 使用 `snapshot-ea3d704` 候选的原始清单、四个工具链归
 | 256 MiB | 2,015,232 | 2,031,616 |
 
 这次测量包括整个工具进程。程序复用 64 KiB 归档缓冲区，另以 8 KiB 分块读清单；单条超长记录在固定上限处停止保存。
+
+跨平台文件名复核发现，旧解析器接受尾部点或空格以及 Windows 设备名，同一拼写可能打开另一个文件或设备。发行清单现在统一拒绝这些名称和 Windows 禁用字符，保留前导空格、中文和点开头的普通文件。设备名判断覆盖大小写、扩展名和上标数字；Go 1.25.0 的路径实现还查询 Windows 版本相关行为，Sunbit 选择在各平台执行同一套清单规则。既有候选清单均使用普通文件名。解析器按块查找换行并追加切片，跨块 CRLF 和超长行继续沿用 8192 字节上限。[Windows 文件命名规则](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file) · [Go 1.25.0 路径实现](https://github.com/golang/go/blob/go1.25.0/src/internal/filepathlite/path_windows.go)

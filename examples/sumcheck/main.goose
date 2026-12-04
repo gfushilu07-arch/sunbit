@@ -5,13 +5,32 @@ import sha256;
 
 let usage = "usage: sumcheck [MANIFEST]\n";
 const record_limit = 8192;
+let newline = byte_set("\n");
 
+fn reserved_device(name: const u8[:]) -> bool {
+    var end = 0;
+    while end < name.len && name[end] != '.' { end += 1; }
+    while end > 0 && name[end - 1] == ' ' { end -= 1; }
+    if end < 3 || end > 7 { return false; }
+    var stem: u8[7] = [0; 7];
+    stem[..end].move_from(name[..end]);
+    to_lower(stem[..end]);
+    let base = stem[..end];
+    if base == "nul" || base == "prn" || base == "con" || base == "aux" ||
+       base == "conin$" || base == "conout$" { return true; }
+    if base[..3] != "com" && base[..3] != "lpt" { return false; }
+    let digit = base[3..];
+    return (digit.len == 1 && digit[0] >= '1' && digit[0] <= '9') ||
+           digit == "¹" || digit == "²" || digit == "³";
+}
+
+let forbidden = byte_set("<>:\"/\\|?*");
 fn valid_name(name: const u8[:]) -> bool {
-    if name.len == 0 || name == "." || name == ".." { return false; }
-    for c in name {
-        if c < 32 || c == 127 || c == '/' || c == '\\' || c == ':' { return false; }
-    }
-    return true;
+    if name.len == 0 { return false; }
+    let last = name[name.len - 1];
+    if last == '.' || last == ' ' || find_any(name, forbidden) >= 0 { return false; }
+    for c in name { if c < 32 || c == 127 { return false; } }
+    return !reserved_device(name);
 }
 
 fn decode_record(line: const u8[:], expected: u8[32]&) -> bool {
@@ -72,17 +91,20 @@ fn check_manifest(reader: own file::Reader, manifest: const u8[:], directory: co
             else if number == 1 { write_stderr(str("sumcheck: ", manifest, ": empty manifest\n")); status = 2; }
             break;
         }
-        for c in bytes {
-            if c == '\n' {
-                var end = line.len;
-                if end > 0 && line[end - 1] == '\r' { end -= 1; }
-                status = max(status, check_line(line[..end], manifest, directory, number));
-                line.resize(0, 0);
-                number += 1;
-            } else if line.len < record_limit + 2 {
-                // Keep one byte for CR and one to distinguish an overlong record.
-                line.push(c);
-            }
+        var at = 0;
+        while at < n {
+            let lf = find_any(bytes[at..], newline);
+            let count = if lf < 0 { n - at } else { lf };
+            // Keep room for CRLF and one byte to distinguish an overlong record.
+            let keep = min(count, record_limit + 2 - line.len);
+            line.append(bytes[at..at + keep]);
+            if lf < 0 { break; }
+            var end = line.len;
+            if end > 0 && line[end - 1] == '\r' { end -= 1; }
+            status = max(status, check_line(line[..end], manifest, directory, number));
+            line.resize(0, 0);
+            number += 1;
+            at += lf + 1;
         }
     }
     let closed = file::close(take reader);
