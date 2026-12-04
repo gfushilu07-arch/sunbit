@@ -226,7 +226,7 @@ inline void DumpOperand(string &s, const Node *n, int ind, bool postfix = false)
     n = Written(n);
     auto parens = EndsInBlock(n) || Is<StructLit>(n) ||
                   Is<Return>(n) || Is<Break>(n) || Is<Continue>(n) ||
-                  (postfix && (Is<Unary>(n) || Is<IntLit>(n) || Is<FltLit>(n)));
+                  (postfix && (Is<Unary>(n) || Is<Yield>(n) || Is<IntLit>(n) || Is<FltLit>(n)));
     if (parens) s += "(";
     n->Dump(s, ind);
     if (parens) s += ")";

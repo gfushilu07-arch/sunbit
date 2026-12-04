@@ -337,3 +337,40 @@ fn f() {
           (binary_expression
             (identifier)
             (identifier)))))))
+
+========================================
+Await binds inside arithmetic before its enclosing call
+========================================
+
+async fn example() -> i64 {
+  return combine(1 + await one() * 2, (await pair()).value);
+}
+
+---
+
+(source_file
+  (async_declaration
+    (identifier)
+    (parameters)
+    (primitive_type)
+    (block
+      (expression_statement
+        (return_expression
+          (call_expression
+            (identifier)
+            (argument_list
+              (binary_expression
+                (int_literal)
+                (binary_expression
+                  (await_expression
+                    (call_expression
+                      (identifier)
+                      (argument_list)))
+                  (int_literal)))
+              (field_expression
+                (parenthesized_expression
+                  (await_expression
+                    (call_expression
+                      (identifier)
+                      (argument_list))))
+                (identifier)))))))))

@@ -18,12 +18,15 @@ struct CoroutineLowering {
     TypeExpr *input;
     unordered_map<VarDef *, string_view> fields;
     unordered_map<VarDef *, TypeExpr *> coldslots;
+    unordered_map<const Node *, string_view> operands;
     vector<Block *> states;
     set<int> continuations;
     map<int, vector<Defer *>> suspendedcleanups;
     // Defers already registered on the source path being lowered, outer first.
     vector<Defer *> cleanups;
-    size_t loopbase = 0;
+    size_t loopbase = 0, breakbase = 0;
+    string_view breakfield;
+    int valuebreak = -1, valuecontinue = -1;
 
     CoroutineLowering(TypeCheck &tc, FnSpec *source, TypeCheck::CoroutinePlan &plan)
         : tc(tc), ast(tc.ast), source(source), plan(plan), line(source->sf->line),
@@ -160,7 +163,7 @@ struct CoroutineLowering {
     }
 
     bool ContainsTransfer(Node *n, bool include_admission = false) {
-        if (!n || Is<FnDecl>(n) || Is<FunVal>(n)) return false;
+        if (!n || Is<FnDecl>(n) || Is<FunVal>(n) || operands.count(n)) return false;
         if (auto c = Is<Call>(n); c && c->spec) {
             auto sf = c->spec->sf;
             if (tc.TaskFailure(sf) || (include_admission && tc.TaskAdmission(sf)))
@@ -448,13 +451,14 @@ struct CoroutineLowering {
     int Finish(Line l, Node *value) {
         if (auto y = Is<Yield>(value); AwaitsChild(y)) {
             auto slot = Scratch(y->exprtype, l);
-            return AwaitChild(y, FieldAt(l, slot), Deliver(l, 1, FieldAt(l, slot), CoroutineDone));
+            return PrepareValue(y->value, [&] { return AwaitChild(y, FieldAt(l, slot), Deliver(l, 1, FieldAt(l, slot), CoroutineDone)); });
         }
-        return Deliver(l, 1, value, CoroutineDone);
+        return PrepareValue(value, [&] { return Deliver(l, 1, value, CoroutineDone); });
     }
 
-    int LowerBlock(Block *b, int next, int onbreak, int oncontinue, bool functionbody = false) {
-        if (!functionbody && !ContainsTransfer(b, true)) {
+    int LowerBlock(Block *b, int next, int onbreak, int oncontinue, bool functionbody = false, string_view result = {}) {
+        TypeCheck::Saved<int> breaks(valuebreak, onbreak), continues(valuecontinue, oncontinue);
+        if (!functionbody && result.empty() && !ContainsTransfer(b, true)) {
             int k = State(b->line);
             states[k]->stmts.push_back(Copy(b));
             states[k]->stmts.push_back(Transition(b->line, next));
@@ -468,7 +472,7 @@ struct CoroutineLowering {
             next = Finish(b->tail->line, b->tail);
         } else {
             next = Leave(b->line, base, next);
-            if (b->tail) next = Lower(b->tail, next, onbreak, oncontinue);
+            if (b->tail) next = result.empty() ? Lower(b->tail, next, onbreak, oncontinue) : StoreValue(b->tail, result, next);
         }
         // Reverse construction gives each exit exactly the registrations that
         // execution has passed. Entering a loop iteration starts a new block.
@@ -479,9 +483,23 @@ struct CoroutineLowering {
         return next;
     }
 
-    int LowerLoopBody(Block *b, int repeat, int done) {
-        TypeCheck::Saved<size_t> entering(loopbase, cleanups.size());
+    int LowerLoopBody(Block *b, int repeat, int done, string_view result = {}) {
+        TypeCheck::Saved<size_t> entering(loopbase, cleanups.size()), breaking(breakbase, cleanups.size());
+        TypeCheck::Saved<string_view> target(breakfield, result);
         return LowerBlock(b, repeat, done, repeat);
+    }
+
+    int LowerLoop(LoopExpr *loop, int next, string_view result = {}) {
+        int head = State(loop->line);
+        auto entry = LowerLoopBody(loop->body, head, next, result);
+        states[head]->stmts.push_back(Transition(loop->line, entry));
+        return head;
+    }
+
+    int LowerEarly(EarlyBlock *block, int next, int oncontinue, string_view result = {}) {
+        TypeCheck::Saved<size_t> breaking(breakbase, cleanups.size());
+        TypeCheck::Saved<string_view> target(breakfield, result);
+        return LowerBlock(block->body, next, next, oncontinue, false, result);
     }
 
     Node *Branch(Line l, Node *test, int yes, int no) {
@@ -496,6 +514,214 @@ struct CoroutineLowering {
         auto name = ast.Intern(cat("#scratch", layout->fields.size()));
         AddField(name, t, l);
         return name;
+    }
+
+    bool HasAwait(Node *n) {
+        if (!n || operands.count(n) || Is<FnDecl>(n) || Is<FunVal>(n)) return false;
+        if (auto y = Is<Yield>(n); y && y->awaits) return true;
+        bool found = false;
+        n->Children([&](Node *child) { if (!found) found = HasAwait(child); });
+        return found;
+    }
+
+    struct SavedOperand {
+        Node *value;
+        string_view field;  // Empty for a bounds check on a captured location.
+    };
+
+    void SaveOperand(Node *value, vector<SavedOperand> &saved, TypeExpr *as = nullptr) {
+        auto field = Scratch(as ? as : value->exprtype, value->line);
+        operands.emplace(value, field);
+        saved.push_back({value, field});
+    }
+
+    // A suspended task can reconstruct a fixed location from its original
+    // variable and checked indices. Never substitute a copy of its contents.
+    void SavePlace(Node *place, vector<SavedOperand> &saved) {
+        if (auto id = Is<Ident>(place); id && id->vdef && id->vdef->type->kind != TY_REF) return;
+        if (auto d = Is<Dot>(place); d && d->IsField() && d->obj->exprtype && d->obj->exprtype->kind != TY_REF) {
+            SavePlace(d->obj, saved);
+            return;
+        }
+        if (auto ix = Is<Index>(place); ix && ix->obj->exprtype && IsArrayKind(ix->obj->exprtype, A_FIXED)) {
+            SavePlace(ix->obj, saved);
+            SaveOperand(ix->idx, saved);
+            saved.push_back({ix, {}});
+            return;
+        }
+        tc.Error(place, "a location held across await must belong to fixed storage");
+    }
+
+    int EvaluateSaved(const vector<SavedOperand> &saved, int next) {
+        for (auto it = saved.rbegin(); it != saved.rend(); ++it) {
+            auto [v, field] = *it;
+            if (field.empty()) {
+                int check = State(v->line);
+                states[check]->stmts.push_back(Copy(v));
+                states[check]->stmts.push_back(Transition(v->line, next));
+                next = check;
+            } else {
+                operands.erase(v);
+                next = StoreValue(v, field, next);
+            }
+        }
+        return next;
+    }
+
+    void SavePrefix(Node *parent, Node *n, TypeCheck::HoldKind hold, size_t index, vector<SavedOperand> &saved) {
+        if (auto call = Is<Call>(parent); call && hold == TypeCheck::HK_NONE) {
+            auto rendered = index - (call->builtin == B_FORMAT ? 1 : 0);
+            if (rendered < call->fmtcontexts.size() && !call->fmtcontexts[rendered]->fmtspecs.empty())
+                tc.Error(n, "render this argument before awaiting a later argument");
+        }
+        if (Is<IntLit>(n) || Is<FltLit>(n) || Is<BoolLit>(n) || Is<StrLit>(n) ||
+            Is<NullLit>(n) || Is<FunVal>(n) || Is<ConstQuery>(n)) return;
+        auto t = n->exprtype;
+        if (!t) tc.Error(n, "this operand cannot be held across await");
+        if (hold == TypeCheck::HK_NONE && t->kind == TY_REF) {
+            // Rendering reads through a plain reference before the next
+            // argument runs. Save that pointee, not an alias to its later value.
+            if (!IsPlainRef(t) || tc.ClassOf(t->ref->sub) != SC_FIXED || !tc.IsFlat(t->ref->sub))
+                tc.Error(n, "render this argument before awaiting a later argument");
+            SaveOperand(n, saved, t->ref->sub);
+            return;
+        }
+        if (auto u = Is<Unary>(n); u && u->op == T_BITAND && hold != TypeCheck::HK_NONE) {
+            SavePlace(u->child, saved);
+            return;
+        }
+        auto id = Is<Ident>(n);
+        if (hold != TypeCheck::HK_NONE && id && id->vdef && !id->vdef->isvar && tc.CoroutineStaticSlice(t, id->vdef->ref)) return;
+        bool arrayview = id && id->vdef && IsArrayKind(id->vdef->type, A_FIXED) && t->kind == TY_SLICE;
+        if (arrayview || hold == TypeCheck::HK_ELEMS || hold == TypeCheck::HK_RECEIVER) {
+            Node *root = n;
+            for (;;) {
+                if (auto d = Is<Dot>(root); d && d->IsField()) root = d->obj;
+                else if (auto ix = Is<Index>(root)) root = ix->obj;
+                else break;
+            }
+            if (Is<Ident>(root) && Is<Ident>(root)->vdef) {
+                if (!arrayview && !IsArrayKind(t, A_FIXED))
+                    tc.Error(n, "this view or location cannot be held across await");
+                SavePlace(n, saved);
+                return;
+            }
+        }
+        if (IsResource(t) || tc.HoldsRelRef(t))
+            tc.Error(n, "an owning or self-referential operand cannot be held across await");
+        SaveOperand(n, saved);
+    }
+
+    // Build the consumer with already-evaluated operands substituted by frame
+    // slots. Build their producers backwards so execution remains left to right.
+    int EagerOperands(Node *n, const function<int()> &use) {
+        vector<pair<Node *, TypeCheck::HoldKind>> args;
+        tc.ForOperands(n, [&](Node *v, TypeCheck::HoldKind hold) { args.emplace_back(v, hold); });
+        if (auto range = Is<RangeExpr>(n)) args = {{range->lo, TypeCheck::HK_VALUE}, {range->hi, TypeCheck::HK_VALUE}};
+        while (!args.empty() && !HasAwait(args.back().first)) args.pop_back();
+        if (args.empty()) tc.Error(n, "this expression does not support a nested await");
+        auto last = args.back().first;
+        args.pop_back();
+        vector<SavedOperand> saved;
+        for (size_t i = 0; i < args.size(); ++i) SavePrefix(n, args[i].first, args[i].second, i, saved);
+        return EvaluateSaved(saved, PrepareValue(last, use));
+    }
+
+    int TestValue(Node *cond, int yes, int no) {
+        return PrepareValue(cond, [&] {
+            int k = State(cond->line);
+            states[k]->stmts.push_back(Branch(cond->line, Copy(cond), yes, no));
+            return k;
+        });
+    }
+
+    int StoreValue(Node *value, string_view field, int next) {
+        auto l = value->line;
+        if (Is<Return>(value) || Is<Continue>(value) || Is<Break>(value))
+            return Lower(value, next, valuebreak, valuecontinue);
+        if (auto loop = Is<LoopExpr>(value); loop && ContainsTransfer(loop, true))
+            return LowerLoop(loop, next, field);
+        if (auto early = Is<EarlyBlock>(value); early && ContainsTransfer(early, true))
+            return LowerEarly(early, next, valuecontinue, field);
+        if (auto b = Is<Block>(value); b && ContainsTransfer(b, true))
+            return LowerBlock(b, next, valuebreak, valuecontinue, false, field);
+        if (auto branch = Is<IfExpr>(value); branch && ContainsTransfer(branch, true)) {
+            auto yes = StoreValue(branch->thenb, field, next);
+            auto no = branch->elseb ? StoreValue(branch->elseb, field, next) : next;
+            return TestValue(branch->cond, yes, no);
+        }
+        if (auto m = Is<MatchExpr>(value); m && ContainsTransfer(m, true))
+            return LowerMatch(m, next, valuebreak, valuecontinue, field);
+        if (auto y = Is<Yield>(value); AwaitsChild(y))
+            return PrepareValue(y->value, [&] { return AwaitChild(y, FieldAt(l, field), next); });
+        return PrepareValue(value, [&] {
+            int k = State(l);
+            bool admission = ContainsTransfer(value, true);
+            auto b = states[k];
+            if (admission) MarkTaskSite(b, l);
+            b->stmts.push_back(Write(l, FieldAt(l, field), Copy(value)));
+            b->stmts.push_back(admission ? AfterAdmission(l, next) : Transition(l, next));
+            return k;
+        });
+    }
+
+    int PrepareValue(Node *n, const function<int()> &use) {
+        if (!HasAwait(n)) return use();
+        auto y = Is<Yield>(n);
+        auto binary = Is<Binary>(n);
+        bool lazy = binary && (binary->op == T_ANDAND || binary->op == T_OROR);
+        if (!y && !lazy && !Is<IfExpr>(n) && !Is<Block>(n) && !Is<MatchExpr>(n) && !Is<LoopExpr>(n) && !Is<EarlyBlock>(n))
+            return EagerOperands(n, use);
+        if (y && (!AwaitsChild(y) || !y->exprtype || y->exprtype->kind == TY_VOID))
+            tc.Error(y, "an await used as an operand must produce a value");
+        if (IsResource(n->exprtype)) tc.Error(n, "consume an owning await result directly before combining values");
+        auto field = Scratch(n->exprtype, n->line);
+        operands.emplace(n, field);
+        int next = use();
+        operands.erase(n);
+        if (lazy) {
+            auto truth = [&](bool v) {
+                int k = State(n->line);
+                states[k]->stmts.push_back(Write(n->line, FieldAt(n->line, field), ast.New<BoolLit>(n->line, v)));
+                states[k]->stmts.push_back(Transition(n->line, next));
+                return k;
+            };
+            int yes = truth(true), no = truth(false);
+            int right = TestValue(binary->right, yes, no);
+            return binary->op == T_OROR ? TestValue(binary->left, yes, right) : TestValue(binary->left, right, no);
+        }
+        return StoreValue(n, field, next);
+    }
+
+    int AwaitAssignment(Assign *a, int next) {
+        auto l = a->line;
+        vector<SavedOperand> saved;
+        SavePlace(a->lval, saved);
+        if (!a->lval->exprtype || tc.ClassOf(a->lval->exprtype) != SC_FIXED || a->lval->exprtype->kind == TY_REF)
+            tc.Error(a->lval, "assign a fixed value when the right-hand side suspends");
+        auto assign = [&] {
+            if (a->op == T_ASSIGN || a->op == T_DOTASSIGN) {
+                if (auto wait = Is<Yield>(a->rhs); AwaitsChild(wait))
+                    return PrepareValue(wait->value, [&] { return AwaitChild(wait, Copy(a->lval), next); });
+                return PrepareValue(a->rhs, [&] {
+                    int k = State(l);
+                    states[k]->stmts.push_back(Copy(a));
+                    states[k]->stmts.push_back(Transition(l, next));
+                    return k;
+                });
+            }
+
+            auto field = Scratch(a->lval->exprtype, l);
+            int apply = PrepareValue(a->rhs, [&] {
+                int k = State(l);
+                states[k]->stmts.push_back(ast.New<Assign>(l, a->op, FieldAt(l, field), Copy(a->rhs)));
+                states[k]->stmts.push_back(Write(l, Copy(a->lval), FieldAt(l, field)));
+                states[k]->stmts.push_back(Transition(l, next));
+                return k;
+            });
+            return StoreValue(a->lval, field, apply);
+        };
+        return EvaluateSaved(saved, assign());
     }
 
     int LowerFor(ForLoop *loop, int next) {
@@ -546,7 +772,12 @@ struct CoroutineLowering {
         return init;
     }
 
-    int LowerMatch(MatchExpr *m, int next, int onbreak, int oncontinue) {
+    int LowerMatch(MatchExpr *m, int next, int onbreak, int oncontinue, string_view result = {}) {
+        auto wait = Is<Yield>(m->scrutinee);
+        if (AwaitsChild(wait) && HasAwait(wait->value))
+            return PrepareValue(wait->value, [&] { return LowerMatch(m, next, onbreak, oncontinue, result); });
+        if (!AwaitsChild(wait) && HasAwait(m->scrutinee))
+            return PrepareValue(m->scrutinee, [&] { return LowerMatch(m, next, onbreak, oncontinue, result); });
         int k = State(m->line);
         auto awaiting = Is<Yield>(m->scrutinee);
         int entry = k;
@@ -562,7 +793,7 @@ struct CoroutineLowering {
             auto original = arm;
             original.body = nullptr;
             auto a = CloneArm(ast, original);
-            int entry = Lower(arm.body, next, onbreak, oncontinue);
+            int entry = result.empty() ? Lower(arm.body, next, onbreak, oncontinue) : StoreValue(arm.body, result, next);
             auto b = ast.New<Block>(arm.body->line);
             if (arm.binder) {
                 if (arm.pat.byref) tc.Error(arm.body, "a borrowed match payload cannot cross yield");
@@ -587,13 +818,23 @@ struct CoroutineLowering {
         failure->inits.push_back({"code", code});
         return Deliver(l, 0, failure, CoroutineDone);
     }
+    Node *AfterAdmission(Line l, int next) {
+        // A rejected spawn has disposed its cold arguments. Leave before the
+        // next operand or statement can run.
+        auto failed = ast.New<Call>(l, Id(l, "task::failure_pending"));
+        auto code = ast.New<Call>(l, Id(l, "task::failure_code"));
+        failed->scopeop = code->scopeop = true;
+        return Branch(l, failed, FailTask(l, code), next);
+    }
     int Lower(Node *n, int next, int onbreak, int oncontinue) {
         auto l = n->line;
         if (auto c = Is<Call>(n); c && c->spec && tc.TaskFailure(c->spec->sf)) {
             auto observed = ast.New<Call>(l, Id(l, "task::observe_error"));
             observed->scopeop = true;
-            observed->args.push_back(Copy(c->args.front()));
-            return FailTask(l, observed);
+            return PrepareValue(c->args.front(), [&] {
+                observed->args.push_back(Copy(c->args.front()));
+                return FailTask(l, observed);
+            });
         }
         if (IsSynchRegion(n)) {
             int k = State(l);
@@ -601,36 +842,37 @@ struct CoroutineLowering {
             states[k]->stmts.push_back(Transition(l, next));
             return k;
         }
-        if (auto loop = Is<ForLoop>(n)) return LowerFor(loop, next);
+        if (auto loop = Is<ForLoop>(n)) return PrepareValue(loop->iter, [&] { return LowerFor(loop, next); });
         if (auto m = Is<MatchExpr>(n)) return LowerMatch(m, next, onbreak, oncontinue);
         if (auto b = Is<Block>(n)) return LowerBlock(b, next, onbreak, oncontinue);
         if (auto r = Is<Return>(n)) {
             if (!r->from.empty()) tc.Error(r, "return from cannot cross a coroutine boundary");
             return Finish(l, r->vals.empty() ? nullptr : r->vals.front());
         }
-        if (auto y = Is<Yield>(n)) return Suspend(y, next);
+        if (auto y = Is<Yield>(n)) {
+            if (!y->awaits && AwaitsChild(Is<Yield>(y->value)))
+                return PrepareValue(Is<Yield>(y->value)->value, [&] { return Suspend(y, next); });
+            return PrepareValue(y->value, [&] { return Suspend(y, next); });
+        }
         if (auto w = Is<While>(n)) {
             int k = State(l);
             int body = LowerLoopBody(w->body, k, next);
-            states[k]->stmts.push_back(Branch(l, Copy(w->cond), body, next));
+            auto test = TestValue(w->cond, body, next);
+            states[k]->stmts.push_back(Transition(l, test));
             return k;
         }
-        if (auto loop = Is<LoopExpr>(n)) {
-            int head = State(l);
-            auto entry = LowerLoopBody(loop->body, head, next);
-            states[head]->stmts.push_back(Transition(l, entry));
-            return head;
-        }
+        if (auto loop = Is<LoopExpr>(n)) return LowerLoop(loop, next);
+        if (auto early = Is<EarlyBlock>(n)) return LowerEarly(early, next, oncontinue);
         if (auto branch = Is<IfExpr>(n)) {
             int a = LowerBlock(branch->thenb, next, onbreak, oncontinue);
             int b = branch->elseb ? Lower(branch->elseb, next, onbreak, oncontinue) : next;
-            int k = State(l);
-            states[k]->stmts.push_back(Branch(l, Copy(branch->cond), a, b));
-            return k;
+            return TestValue(branch->cond, a, b);
         }
         if (auto br = Is<Break>(n)) {
-            if (onbreak < 0 || br->val) tc.Error(br, "expected a coroutine loop for this break");
-            return Leave(l, loopbase, onbreak);
+            if (onbreak < 0) tc.Error(br, "expected an enclosing loop or block for this break");
+            int exit = Leave(l, breakbase, onbreak);
+            if (!br->val) return exit;
+            return breakfield.empty() ? Lower(br->val, exit, onbreak, oncontinue) : StoreValue(br->val, breakfield, exit);
         }
         if (Is<Continue>(n)) {
             if (oncontinue < 0) tc.Error(n, "expected a coroutine loop for this continue");
@@ -642,10 +884,23 @@ struct CoroutineLowering {
             // Separate initializers bind from left to right. A later one
             // may use an earlier binding or suspend before producing its value.
             for (size_t i = vd->inits.size(); i-- > 0;) {
-                auto store = Write(l, FieldAt(l, fields.at(vd->defs[i])), PackCold(l, vd->defs[i], vd->inits[i]));
-                next = Lower(store, next, onbreak, oncontinue);
+                auto field = fields.at(vd->defs[i]);
+                auto rhs = PackCold(l, vd->defs[i], vd->inits[i]);
+                if (HasAwait(rhs)) next = StoreValue(rhs, field, next);
+                else next = Lower(Write(l, FieldAt(l, field), rhs), next, onbreak, oncontinue);
             }
             return next;
+        }
+        // Direct awaits retain the ownership-aware destination path below.
+        auto assign = Is<Assign>(n);
+        Node *init = vd && vd->inits.size() == 1 ? vd->inits.front() : assign ? assign->rhs : nullptr;
+        if (assign && HasAwait(assign->rhs)) return AwaitAssignment(assign, next);
+        if (auto wait = Is<Yield>(init); AwaitsChild(wait)) {
+            if (HasAwait(wait->value))
+                return PrepareValue(wait->value, [&] { return Lower(n, next, onbreak, oncontinue); });
+        } else if (HasAwait(n)) {
+            auto use = [&] { return Lower(n, next, onbreak, oncontinue); };
+            return vd || assign ? EagerOperands(n, use) : PrepareValue(n, use);
         }
         int k = State(l);
         auto b = states[k];
@@ -673,7 +928,7 @@ struct CoroutineLowering {
             target = Copy(a->lval);
             auto id = Is<Ident>(a->lval);
             rhs = PackCold(l, id ? id->vdef : nullptr, a->rhs);
-        } else if (Is<Defer>(n) || Is<EarlyBlock>(n)) {
+        } else if (Is<Defer>(n)) {
             tc.Error(n, "this control construct has no coroutine lowering yet");
         } else {
             b->stmts.push_back(Copy(n));
@@ -683,12 +938,7 @@ struct CoroutineLowering {
         if (y && !input) tc.Error(y, "a yield used as a value requires a receives type");
         if (rhs) b->stmts.push_back(Write(l, target, y ? Id(l, "#input") : Copy(rhs)));
         if (!y && admission) {
-            // A rejected spawn has already disposed its cold arguments.
-            // Leave before executing the next statement or using its ticket.
-            auto failed = ast.New<Call>(l, Id(l, "task::failure_pending"));
-            auto code = ast.New<Call>(l, Id(l, "task::failure_code"));
-            failed->scopeop = code->scopeop = true;
-            b->stmts.push_back(Branch(l, failed, FailTask(l, code), next));
+            b->stmts.push_back(AfterAdmission(l, next));
             return k;
         }
         b->stmts.push_back(Transition(l, next));
@@ -847,7 +1097,7 @@ struct CoroutineLowering {
             fields.emplace(source->params[i], layout->fields[1 + i].name);
         for (auto n : source->body->stmts) Collect(n);
         Collect(source->body->tail);
-        Ast::CoroutineClone clone { fields, coldslots, [&](TypeExpr *t) {
+        Ast::CoroutineClone clone { operands, fields, coldslots, [&](TypeExpr *t) {
             tc.WithBindings(source->bindings, [&] { t = tc.Subst(t); });
             return t;
         } };

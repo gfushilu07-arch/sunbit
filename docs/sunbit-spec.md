@@ -50,6 +50,8 @@ Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调
 
 驱动者可借用原帧，普通赋值不可复制它。新构造的帧可以替换冷态、暂停或完成的纯值帧，替换正在运行的帧会在赋值行报错。编译器为 C 宿主隐藏帧布局。普通函数体中的 `yield` 仍可用作标识符。工作区原型的表达式限制以及各后续阶段的语义与验收范围见[协程方案](design/sunbit-coroutines.md)。[交错恢复](../test/codegen/coroutine_resume.goose) · [冷全局初始化](../test/codegen/coroutine_cold_global.goose) · [重入诊断](../test/runtime/coroutine_reentrant.goose)
 
+异步函数中的 `await` 可用于普通值表达式，包括调用实参、运算、字段和数组构造、下标、赋值、返回值及条件。调用和下标先结合，二元运算随后结合。要读取子任务返回的结构体字段，写 `(await fetch()).value`。多个等待按源顺序执行。`&&`、`||`、`if` 和 `match` 只求值所选路径。固定数组作为值实参时保存先前的内容，作为视图时仍观察同一块存储。复合赋值在右侧暂停前确定目标并读取旧值。跨暂停的中间值受与局部变量相同的帧存储约束。仍需兼容早期编译器时，可把等待拆成显式局部绑定，并保留原来的分支和求值顺序。[协程设计](design/sunbit-coroutines.md#表达式中的-await--2026-12-04) · [可运行的顺序和取消用例](../test/codegen/async_expression_order.goose)
+
 工作区的同步文件接口可用 `import file;` 导入。`file::open_reader(path)` 返回 `file::OpenResult`，用 `match take result` 消费命名结果。成功分支绑定一个 `own file::Reader`，失败分支绑定宿主错误码。把 Reader 传给消费形参或从函数返回时写 `take r`。调用 `file::read_into(r, bytes, max)` 可以短借用它。每条可达出口都须移交 Reader 或执行一次关闭，`defer file::close(take r);` 可以在当前作用域登记关闭。手动协程也可接收或取得 Reader。如果仍持有它，须在暂停前登记关闭。[文件接口](../stdlib/file.goose) · [带非局部返回和循环的可执行示例](../test/stdlib/file_reader.goose) · [资源检查与限制](design/sunbit-linear-resources-and-coroutines.md#r1-同步文件原型)
 
 在异步函数内，`await io::open_reader(path)` 返回与同步文件模块相同的拥有型打开结果，可直接匹配或绑定后用 `match take` 消费。调用方可直接 `await io::read_at(r, offset, max)`，按给定偏移读取已登记清理的 Reader。有效长度为 1 到 4096，默认 4096；返回 Data、Eof 或 ReadError。Data 中只有前 len 个字节是本次读取的内容。等待完成后，Reader 的顺序读取位置保持原值。取消须等宿主交还请求再执行资源清理。[定位读及其宿主契约](design/sunbit-coroutines.md#c4-已接通的文件定位读取)

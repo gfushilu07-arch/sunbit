@@ -37,6 +37,11 @@ struct ExpansionClone {
 // constructors below, so cloning an already-checked tree yields a clean one.
 
 inline Node *Node::Clone(Ast &ast) const {
+    if (ast.coroclone && !ast.coroclone->operands.empty()) {
+        auto it = ast.coroclone->operands.find(this);
+        if (it != ast.coroclone->operands.end())
+            return ast.New<Dot>(line, ast.New<Ident>(line, "#frame"), it->second);
+    }
     auto ctx = ast.expansionclone;
     if (ctx) {
         if (++*ctx->size > ExpansionClone::MAXNODES)

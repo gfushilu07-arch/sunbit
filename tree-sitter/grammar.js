@@ -577,11 +577,11 @@ module.exports = grammar({
     ),
 
     yield_expression: $ => prec.right(seq(alias($._yield, 'yield'), field('value', $._expression))),
-    await_expression: $ => prec.right(seq(alias($._await, 'await'), field('value', $._expression))),
+    await_expression: $ => prec.right(PREC.UNARY, seq(alias($._await, 'await'),
+      field('value', choice($._value_expression, $._block_ended_expression)))),
 
     _jump_expression: $ => choice(
       $.yield_expression,
-      $.await_expression,
       $.return_expression,
       $.break_expression,
       $.continue_expression,
@@ -591,6 +591,7 @@ module.exports = grammar({
     _value_expression: $ => choice(
       $.binary_expression,
       $.unary_expression,
+      $.await_expression,
       $.take_expression,
       $._postfix_expression,
     ),

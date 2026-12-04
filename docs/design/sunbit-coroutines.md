@@ -466,3 +466,15 @@ futures-rs 0.3.31 在 `futures-core/src/stream.rs` 区分等待、交付和结�
 异步流实现沿用 task 的有类型帧驱动器。生成器把每次交付的 Y 写入独立于帧的存储，再交还一个执行器事件；同一流可复用这块存储。运行时区分等待消费者请求与等待另一个操作，只有下一次请求才能驱动已交付一项的生产者。完成后领取 R 会释放结果存储，关闭句柄或组出口归还槽。取消已生效的生产者进入清理，再通知等待者。同步清理覆盖当前文件 Reader，在途操作系统请求的回调仍由 C4 验证。[流接口](../../stdlib/stream.goose) · [任务执行器](../../src/runtime/runtime_tasks.h) · [C 后端降级](../../src/coroutine.h)
 
 2026-12-03，异步流提交 `9fd0fb42` 在 macOS arm64 的完整基线通过 6,130 项检查。四个流用例在 JIT 与原生的 -O0、-O2 分别通过，原生产物另经 ASan 与 UBSan 运行。Reader 用例观测到 7 次成功打开与 7 次关闭。用一个子任务槽实测连续三次交付含 600 个 i64 的值；显式关闭一个流后，同组另一个流仍完成读取。
+
+### 表达式中的 await · 2026-12-04
+
+`await` 在异步函数中是前缀运算符。调用、取字段和下标先结合，再等待结果，二元运算随后执行。例如 `await left() + await right()` 先完成左侧等待，再创建右侧任务。对等待结果取字段可以写 `(await item()).value`。命名冷帧仍用 `await take op` 消费。手动生成器的 `yield` 沿用原来的优先级。
+
+CPython 3.13 的语法将等待放在调用和算术之间。Rust 1.88 的 MIR 构造把子表达式分别降低为操作数和控制流，条件分支只执行选中的路径。Sunbit 复用现有类型检查和协程驱动，在暂停点前保存已经求值的值，用原来的状态机处理等待、取消与清理。普通函数中的同名标识符继续按原语法解析。[CPython 3.13 语法](https://github.com/python/cpython/blob/v3.13.0/Grammar/python.gram) · [PEP 492 的优先级示例](https://peps.python.org/pep-0492/#updated-operator-precedence-table) · [Rust 1.88 的表达式降低](https://github.com/rust-lang/rust/blob/1.88.0/compiler/rustc_mir_build/src/builder/expr/into.rs)
+
+验收观察实参副作用、跨暂停的值、短路右侧、条件分支和取消时的 defer 顺序，并对照 JIT 和原生的两个优化级别。跨暂停仍适用帧存储和所有权约束。
+
+按值传递的操作数在后续操作数暂停前求值。例如 `a + await change_pair()` 使用等待前的定长数组 `a` 做逐元素加法。向切片形参传入同一数组时，形参可以读到等待期间写入的新内容。固定数组上的位置保留已检查的下标，等待结束后仍指向原元素。编译器拒绝在帧中保存来自可增长数组的临时切片、尚待移交的所有者，以及必须在暂停前执行自定义格式化的早期实参。可把相关操作放在等待前的单独语句中。[按值运算、按视图传参与固定位置用例](../../test/codegen/async_expression_locations.goose)
+
+macOS arm64 基线通过 6,318 项检查。三个表达式正例及一个越界退出用例均在 JIT 和原生的 `-O0`、`-O2` 核对。越界用例只打印下标求值标记，随后报告原始下标和数组长度。Tree-sitter 的 36 个语法用例通过，仓库内 3,250 个源文件通过解析。[越界用例](../../test/runtime/async_expression_bounds.goose) · [语法用例](../../tree-sitter/test/corpus/expressions.txt)

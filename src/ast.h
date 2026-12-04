@@ -2779,6 +2779,7 @@ struct Ast {
     vector<EnumInst *> enuminsts;
     // During coroutine lowering a cloned identifier can instead name a frame field.
     struct CoroutineClone {
+        const unordered_map<const Node *, string_view> &operands;
         const unordered_map<VarDef *, string_view> &fields;
         const unordered_map<VarDef *, TypeExpr *> &coldslots;
         function<TypeExpr *(TypeExpr *)> subst;

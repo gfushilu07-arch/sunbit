@@ -1338,12 +1338,11 @@ struct Parser {
 
     Node *ParseExpr() {
         auto line = CurLine();
-        if (curfn && curfn->yieldtype && lex.tok == T_IDENT && (lex.attr == (curfn->isasync ? "await" : "yield") ||
-            (curfn->streamitem && lex.attr == "yield"))) {
-            bool awaits = lex.attr == "await";
+        if (curfn && curfn->yieldtype && (!curfn->isasync || curfn->streamitem) &&
+            lex.tok == T_IDENT && lex.attr == "yield") {
             lex.Next();
             auto sub = Sub(no_struct_lit);
-            return Finish(New<Yield>(line, ParseExpr(), awaits));
+            return Finish(New<Yield>(line, ParseExpr()));
         }
         switch (lex.tok) {
             case T_IF: {
@@ -1638,6 +1637,15 @@ struct Parser {
     }
 
     Node *ParseUnary() {
+        if (curfn && curfn->isasync && lex.tok == T_IDENT && lex.attr == "await") {
+            auto at = CurLine();
+            lex.Next();
+            auto sub = Sub(no_struct_lit);
+            // Block-valued operands were accepted by the original statement form.
+            bool block = lex.tok == T_IF || lex.tok == T_MATCH || lex.tok == T_BLOCK || lex.tok == T_LCURLY ||
+                         lex.tok == T_LOOP || lex.tok == T_FOR || lex.tok == T_WHILE;
+            return Finish(New<Yield>(at, block ? ParseExpr() : ParseUnary(), true));
+        }
         if (lex.tok == T_IDENT && lex.attr == "take" && lex.PeekTok() == T_IDENT) {
             auto at = CurLine();
             auto save = lex;
