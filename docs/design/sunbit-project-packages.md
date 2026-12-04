@@ -153,3 +153,11 @@ Cargo 在 `rust-1.90.0` 的 `cargo init` 中会探测现有源文件来选择目
 Cargo 随 Rust 1.90 发布的集成测试按目录发现独立目标；Go 1.25 按后缀识别测试源码并隔离测试进程。Go 作者对分项失败的讨论强调，单个失败之后仍要看见其余用例的结果。Sunbit 结合固定目录和后缀，直接复用现有编译器、断言和系统进程，无需增加框架依赖。[Cargo 目标规则](https://github.com/rust-lang/cargo/blob/rust-1.90.0/src/doc/src/reference/cargo-targets.md#integration-tests) · [Go 1.25 测试驱动](https://github.com/golang/go/blob/go1.25.0/src/cmd/go/internal/test/test.go) · [Go 作者关于分项测试的说明](https://go.dev/blog/subtests)
 
 2025 年关于顺序依赖测试的实证研究通过重排测试暴露了共享状态的影响。Sunbit 的进程隔离覆盖内存和退出状态；各入口仍共享工程目录，写磁盘的测试须自行管理夹具。[论文原文](https://arxiv.org/abs/2501.12680)
+
+### 查询锁定依赖及其来源
+
+`bit deps [--project FILE] [--why PACKAGE] [--locked] [--offline]` 读取清单和同目录的一份 `bit.lock` 快照。沿用格式 1、2 的解码和图校验，并核对项目名称与入口。命令展示上次成功锁定的结果，所以即使入口源码、工作树、Git 仓库和缓存都已移走，仍可查询。检查当前源码与锁是否一致用 `bit check --locked`。
+
+默认按包名列出每个选定的包一次。凡是出现在锁的根依赖中的都标为直接依赖，其余为传递依赖。路径包报告相对路径，Git 包报告仓库、请求的 ref 和已解析源码提交；注册表包另列版本、索引地址与索引提交。`--why` 先给出目标包的同一条记录，再由目标沿反向边查找所有上游，按父包和子包名输出这部分图。项目根与同名包有不同标记。不同请求 ref 或路径形成的边保留各自限定；共享子图和环中的每条锁边只输出一次。空图查询成功，未知包、缺锁、坏锁及工程身份不符均退出 1。
+
+Go 1.25 的 `go mod why` 选择一条最短导入链。Cargo 随 Rust 1.90 发布的 `cargo tree --invert` 展开反向依赖，并对重复子树做标记。Sunbit 需要同时解释菱形的两支，采用反向可达子图，不逐条展开可能成倍增长的完整路径。直接复用锁中已解析的版本、源码与索引身份，避免为了回答查询而重新解析依赖。这也保留了锁作为可独立审阅快照的用途。[Go 1.25 实现](https://github.com/golang/go/blob/go1.25.0/src/cmd/go/internal/modcmd/why.go) · [Cargo 1.90 用法](https://github.com/rust-lang/cargo/blob/rust-1.90.0/src/doc/man/cargo-tree.md) · [七种包管理器锁文件的实证研究](https://arxiv.org/abs/2505.04834) · [锁文件格式的设计取舍](https://nesbitt.io/2026/01/17/lockfile-format-design-and-tradeoffs.html)

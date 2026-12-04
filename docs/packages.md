@@ -152,6 +152,36 @@ source files differ or extra files are present. An online `bit fetch` can
 publish a clean checkout alongside the old one. The editor only reads the
 cache and refreshes the project after a saved lock change.
 
+### Inspecting locked dependencies
+
+Run `bit deps` in a project to list the packages selected in its lock. Each
+row identifies a direct or transitive dependency. Path packages show their
+relative directory. Git packages show the requested ref and full source
+commit. Registry packages show the version, source URL and commit, plus the
+index URL and its separate commit.
+
+To explain one package, pass its import name:
+
+```sh
+bit deps --project examples/packidx/bit.project --why packindex
+```
+
+```text
+project "packidx"
+direct "packindex" path "packindex"
+project -> "packindex"
+```
+
+When two packages both require the target, the report includes both branches.
+Each edge appears once, including any path or Git ref that qualified the import.
+The command reads the selected manifest and adjacent `bit.lock` (format 1 or 2).
+A copy of just these two files suffices. An empty cache works, and the command
+never fetches packages. `--offline` and `--locked` make these defaults explicit.
+The query reports the recorded selections even if a dependency declaration has
+since changed. Use `bit check --locked` to verify the source tree against them.
+A valid empty graph lists no dependencies. An unknown package, invalid lock or
+mismatch with the manifest's project name or entry exits with status 1.
+
 ## 1. Running and building
 
 `goose foo.goose` (or `goose run foo.goose`) compiles the program into the

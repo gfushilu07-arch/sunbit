@@ -57,6 +57,7 @@
 #include "project_git.h"
 #include "project_registry.h"
 #include "project_lock.h"
+#include "project_deps.h"
 #include "project_test.h"
 #include "native.h"
 #include "format.h"
@@ -935,6 +936,18 @@ nothing.
 
 Options:
 )", projectoption, COMPILEOPTIONS);
+    if (sunbit_driver && topic == "deps") return
+R"(usage: bit deps [--project FILE] [--why PACKAGE] [--locked] [--offline]
+
+List the direct and transitive packages recorded in bit.lock and their sources.
+This command only reads the manifest and lock. It works with an empty cache.
+
+Options:
+  --project FILE        Read this manifest (default ./bit.project).
+  --why PACKAGE         Show all dependency edges leading to this locked package.
+  --locked              Use the existing lock (always in effect).
+  --offline             Read local metadata only (always in effect).
+)";
     if (sunbit_driver && topic == "test") return
 R"(usage: bit test [--project FILE] [--locked] [--offline] [--jit | --native]
 
@@ -1118,7 +1131,8 @@ static string DriverText(string text) {
     substitute("@cmd@", DriverName());
     substitute("@projectcommands@", sunbit_driver ? "  init       Create an executable Sunbit project.\n"
                                                  "  lock       Record exact project dependencies in bit.lock.\n"
-                                                  "  test       Run the project tests.\n" : "");
+                                                  "  test       Run the project tests.\n"
+                                                  "  deps       Inspect the locked dependency graph.\n" : "");
     substitute("@home@", HomeVariable());
     substitute("@dir@", HomeDirectoryName());
     substitute("@language@", sunbit_driver ? "Sunbit" : "Goose");
@@ -1257,7 +1271,7 @@ CodeGen::StackConfig StackConfigOf(const vector<string> &cdefines) {
 // The commands, in the order the help lists them.
 static vector<string> DriverVerbs() {
     vector<string> verbs { "run", "build", "check", "fetch" };
-    if (sunbit_driver) verbs.insert(verbs.end(), { "init", "lock", "test" });
+    if (sunbit_driver) verbs.insert(verbs.end(), { "init", "lock", "test", "deps" });
     verbs.insert(verbs.end(), { "format", "toolchain", "version", "lsp", "completion", "help" });
     return verbs;
 }
@@ -1645,6 +1659,7 @@ int Main(int argc, char **argv) {
             printf("goose %s (runtime %s)\n", CompilerVersion(), RuntimeVersion().c_str());
         return 0;
     }
+    if (verb == "deps") return RunProjectDeps(vector<string>(argv + firstarg, argv + argc));
     if (verb == "test") {
         // A bit symlink may resolve to goose; keep the name that selects the Sunbit driver.
         auto driver = LowerNoExe(BaseName(exe)) == "bit" ? exe : FindOnPath(argv[0]);

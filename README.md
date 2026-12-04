@@ -8,6 +8,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release --target bit
 build/bit version
 build/bit check examples/logq/main.goose
+build/bit deps --project examples/packidx/bit.project --why packindex
 build/bit run examples/logq/main.goose -- --help
 build/bit build -o logq examples/logq/main.goose
 ```

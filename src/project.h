@@ -55,7 +55,10 @@ inline bool RegistryUrl(const string &url) {
     return protocol == "file" || protocol == "https" || protocol == "http" || protocol == "ssh" || protocol == "git";
 }
 
-inline ProjectManifest ReadProject(const string &path, const SourceProvider &sources = {}) {
+enum class ProjectFiles { RequireEntry, ManifestOnly };
+
+inline ProjectManifest ReadProject(const string &path, const SourceProvider &sources = {},
+                                   ProjectFiles files = ProjectFiles::RequireEntry) {
     ProjectManifest project;
     project.path = ForwardSlashes(AbsolutePath(path));
     if (auto overlay = sources ? sources(project.path) : nullptr) {
@@ -109,7 +112,8 @@ inline ProjectManifest ReadProject(const string &path, const SourceProvider &sou
     auto &entry = required("entry");
     project.entry = (dir / relative(entry, "entry")).lexically_normal().generic_string();
     std::error_code ec;
-    if (!(sources && sources(project.entry)) && !filesystem::is_regular_file(project.entry, ec))
+    if (files == ProjectFiles::RequireEntry && !(sources && sources(project.entry)) &&
+        !filesystem::is_regular_file(project.entry, ec))
         throw problem(entry, cat("entry is not a source file: ", project.entry));
     for (auto &key : file.order) {
         if (key != "paths" && key != "git" && key != "releases") continue;
