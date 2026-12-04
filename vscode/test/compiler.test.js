@@ -32,8 +32,8 @@ test('a missing lock reports the CLI failure while explicit files keep their own
     const folder = { uri: { fsPath: dir } };
     const uri = { scheme: 'file', fsPath: path.join(dir, 'solo.goose') };
     const values = { compilerPath: compiler, entryFile: 'solo.goose' };
-    const vscode = { window: {}, workspace: { textDocuments: [], workspaceFolders: [folder], getWorkspaceFolder: () => folder,
-        getConfiguration: () => ({ get: (key, fallback) => values[key] ?? fallback }) } };
+    const vscode = { window: {}, workspace: { isTrusted: true, textDocuments: [], workspaceFolders: [folder], getWorkspaceFolder: () => folder,
+        getConfiguration: () => ({ inspect: key => ({ workspaceValue: values[key] }), get: (key, fallback) => values[key] ?? fallback }) } };
     fs.writeFileSync(uri.fsPath, 'fn main() {}\n');
     const manifest = path.join(dir, 'bit.project');
     fs.writeFileSync(manifest, 'format = 1; name = "test"; entry = "solo.goose";\n');

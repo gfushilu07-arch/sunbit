@@ -15,7 +15,7 @@ const grammarPromise = (async () => {
         onigLib: Promise.resolve({ createOnigScanner: patterns => new oniguruma.OnigScanner(patterns), createOnigString: value => new oniguruma.OnigString(value) }),
         loadGrammar: async () => textmate.parseRawGrammar(fs.readFileSync(grammarPath, 'utf8'), grammarPath)
     });
-    return registry.loadGrammar('source.goose');
+    return registry.loadGrammar('source.sunbit');
 })();
 
 async function tokenize(source) {
@@ -64,7 +64,7 @@ test('every compiler keyword is recognized without treating from as reserved', a
         assert.ok(line[0].scopes.length > 1, word);
     }
     const [line] = await tokenize('from');
-    assert.deepEqual(line[0].scopes, ['source.goose']);
+    assert.deepEqual(line[0].scopes, ['source.sunbit']);
 });
 
 test('async and coro highlight as declaration modifiers and remain valid names', async () => {
@@ -125,15 +125,15 @@ test('Goose fenced code blocks in Markdown are highlighted and other fences are 
     const read = file => textmate.parseRawGrammar(fs.readFileSync(file, 'utf8'), file);
     const registry = new textmate.Registry({
         onigLib,
-        getInjections: scope => scope === 'text.html.markdown' ? ['markdown.goose.codeblock'] : undefined,
+        getInjections: scope => scope === 'text.html.markdown' ? ['markdown.sunbit.codeblock'] : undefined,
         loadGrammar: async scope => ({
-            'source.goose': () => read(grammarPath),
-            'markdown.goose.codeblock': () => read(injectionPath),
+            'source.sunbit': () => read(grammarPath),
+            'markdown.sunbit.codeblock': () => read(injectionPath),
             'text.html.markdown': () => ({ scopeName: 'text.html.markdown', patterns: [] })
         })[scope]?.()
     });
     const markdown = await registry.loadGrammar('text.html.markdown');
-    const source = ['Text with fn main.', '```goose', 'fn main() {', '    let x = 1;', '}', '```', '', '```c', 'fn main() {}', '```', '', '~~~ goose', 'fn tilde() {}', '~~~', 'fn after() {}'];
+    const source = ['Text with fn main.', '```goose', 'fn main() {', '    let x = 1;', '}', '```', '', '```c', 'fn main() {}', '```', '', '~~~ sunbit', 'fn tilde() {}', '~~~', 'fn after() {}'];
     let state = textmate.INITIAL;
     const lines = source.map(line => {
         const result = markdown.tokenizeLine(line, state);
@@ -144,9 +144,9 @@ test('Goose fenced code blocks in Markdown are highlighted and other fences are 
     assert.ok(has(lines[3], 'let', 'storage.type'));
     assert.ok(lines[2].every(token => token.scopes.includes('meta.embedded.block.goose')));
     assert.ok(has(lines[1], 'goose', 'fenced_code.block.language'));
-    assert.ok(!lines[0].some(token => token.scopes.includes('source.goose')));
-    assert.ok(!lines[8].some(token => token.scopes.includes('source.goose')));
+    assert.ok(!lines[0].some(token => token.scopes.includes('source.sunbit')));
+    assert.ok(!lines[8].some(token => token.scopes.includes('source.sunbit')));
     assert.ok(has(lines[12], 'tilde', 'entity.name.function'));
-    assert.ok(!lines[14].some(token => token.scopes.includes('source.goose')));
+    assert.ok(!lines[14].some(token => token.scopes.includes('source.sunbit')));
 
 });

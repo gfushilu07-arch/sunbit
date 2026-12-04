@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const path = require('node:path');
+const { configuration } = require('../src/config');
 const { probe, serverSetup, createClient } = require('../src/client');
 
 test('probe reads the protocol version a server prints, and nothing from a compiler without the verb', async () => {
@@ -18,14 +19,37 @@ test('probe reads the protocol version a server prints, and nothing from a compi
     assert.equal(await probe('none', 'work', spawn), undefined);
 });
 
+test('setting migration preserves explicit false, empty values and restricted workspace boundaries', () => {
+    const values = {
+        sunbit: { compilerPath: { globalValue: '/user/bit', workspaceValue: '/project/bit' },
+            useLanguageServer: { workspaceValue: false }, runArguments: { workspaceValue: [] },
+            entryFile: { workspaceValue: '' } },
+        goose: { compilerPath: { workspaceValue: '/old/bit' }, useLanguageServer: { workspaceValue: true },
+            runArguments: { workspaceValue: ['old'] }, entryFile: { workspaceValue: 'old.goose' },
+            stdlibPath: { workspaceValue: 'old/lib' } }
+    };
+    const workspace = { isTrusted: true, getConfiguration: name => ({
+        inspect: key => values[name][key],
+        get: (key, fallback) => values[name][key]?.workspaceValue ?? fallback
+    }) };
+    const config = configuration({ workspace });
+    assert.equal(config.get('useLanguageServer', true), false);
+    assert.equal(config.get('entryFile'), '');
+    assert.deepEqual(config.get('runArguments'), []);
+    assert.equal(config.get('stdlibPath'), 'old/lib');
+    workspace.isTrusted = false;
+    assert.equal(config.get('compilerPath'), '/user/bit');
+    assert.equal(config.get('stdlibPath', ''), '');
+});
+
 function fakeVscode({ folders, documents = [], active, values = new Map() }) {
     return {
         workspace: {
-            workspaceFolders: folders,
+            isTrusted: true, workspaceFolders: folders,
             textDocuments: documents,
             getConfiguration(_section, uri) {
                 const own = values.get(uri) || {};
-                return { get: (key, dflt) => key in own ? own[key] : dflt };
+                return { inspect: key => ({ workspaceFolderValue: own[key] }), get: (key, dflt) => key in own ? own[key] : dflt };
             }
         },
         window: { activeTextEditor: active ? { document: active } : undefined }
@@ -68,7 +92,7 @@ test('createClient starts goose lsp on stdio with the entry files and the comman
     const watcher = { kind: 'watcher' };
     const setup = { compiler: 'C:/t/goose.exe', args: ['lsp'], cwd: 'C:/w', entryFiles: ['C:/w/main.goose'], stdlib: '' };
     createClient({ LanguageClient, TransportKind: { stdio: 'stdio' } }, setup, output, watcher);
-    assert.equal(seen.id, 'goose');
+    assert.equal(seen.id, 'sunbit');
     assert.deepEqual(seen.server, { command: 'C:/t/goose.exe', args: ['lsp'], transport: 'stdio', options: { cwd: 'C:/w' } });
     assert.deepEqual(seen.client.documentSelector, [{ language: 'goose', scheme: 'file' }]);
     assert.deepEqual(seen.client.initializationOptions, { entryFiles: ['C:/w/main.goose'], stdlib: '', commands: ['goose.run', 'goose.showInstantiations'] });

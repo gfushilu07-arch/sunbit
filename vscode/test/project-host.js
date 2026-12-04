@@ -41,14 +41,21 @@ async function run() {
             await fs.writeFile(path.join(cwd, 'bit'), '#!/bin/sh\ntouch compiler-was-started\nexit 1\n', { mode: 0o755 });
         }
     }
-    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(sources[0]));
-    await vscode.extensions.getExtension('aardappel.goose-language').activate();
+    const opened = await vscode.workspace.openTextDocument(sources[0]);
+    assert.equal(opened.languageId, 'goose');
+    await vscode.window.showTextDocument(opened);
+    const extension = vscode.extensions.getExtension('sunbit.sunbit-language');
+    assert.ok(extension);
+    if (process.env.SUNBIT_TEST_EXTENSIONS_DIR) {
+        assert.equal(await fs.realpath(path.dirname(extension.extensionPath)), await fs.realpath(process.env.SUNBIT_TEST_EXTENSIONS_DIR));
+    }
+    const api = await extension.activate();
     if (!trusted) {
         let started = false;
         const listeners = [vscode.tasks.onDidStartTask(() => { started = true; }),
             vscode.debug.onDidStartDebugSession(() => { started = true; })];
         try {
-            for (const action of ['check', 'run', 'build', 'debug']) await vscode.commands.executeCommand('goose.' + action);
+            for (const action of ['check', 'run', 'build', 'debug']) await vscode.commands.executeCommand('sunbit.' + action);
             // VS Code itself prompts for trust on fetchTasks() in Restricted
             // Mode. Exercise the extension commands directly and observe them.
             await new Promise(resolve => setTimeout(resolve, 500)); // Includes the fallback check's debounce.
@@ -61,11 +68,60 @@ async function run() {
         return;
     }
 
+    const coexist = process.env.SUNBIT_TEST_COEXIST === '1';
+    const legacy = vscode.extensions.getExtension('aardappel.goose-language');
+    assert.equal(Boolean(legacy), coexist);
+    const config = vscode.workspace.getConfiguration('sunbit', folders[0].uri);
+    await config.update('useLanguageServer', true, vscode.ConfigurationTarget.Workspace);
+    const owner = coexist ? await legacy.activate() : api;
+    await until(() => owner.server().status === 'running', 'selected language server');
+    if (coexist) assert.equal(api.server().status, 'off');
+    const app = vscode.Uri.joinPath(folders[0].uri, 'app.goose');
+    const main = await vscode.workspace.openTextDocument(app);
+    await vscode.window.showTextDocument(main);
+    const call = main.positionAt(main.getText().indexOf('answer') + 1);
+    await until(async () => {
+        const definitions = await vscode.commands.executeCommand('vscode.executeDefinitionProvider', app, call);
+        return definitions?.some(location => (location.uri || location.targetUri)?.fsPath === sources[0].fsPath);
+    }, 'definition in the locked package');
+    await until(async () => (await vscode.commands.executeCommand('vscode.provideDocumentSemanticTokens', app))?.data.length,
+        'semantic highlighting in an existing .goose file');
+    const lenses = await vscode.commands.executeCommand('vscode.executeCodeLensProvider', app);
+    assert.ok(lenses.some(lens => lens.command?.command === (coexist ? 'goose.run' : 'sunbit.run')));
+    if (coexist) {
+        const tasks = await vscode.tasks.fetchTasks({ type: 'sunbit' });
+        const task = tasks.find(item => item.definition.action === 'run' && item.scope?.uri.fsPath === folders[0].uri.fsPath);
+        const { stdout } = await exec(task.execution.process, task.execution.args, { cwd: task.execution.options.cwd });
+        assert.equal(stdout.trim(), '41');
+        assert.equal(api.server().status, 'off');
+        console.log('Installed Goose owns the server and code lenses; explicit Sunbit tasks use the locked project');
+        return;
+    }
+    await config.update('useLanguageServer', undefined, vscode.ConfigurationTarget.Workspace);
+    await until(() => api.server().status === 'off', 'legacy setting restored after removing the new override');
+
+    const second = folders[1];
+    const settingsDir = path.join(second.uri.fsPath, '.vscode');
+    await fs.mkdir(settingsDir);
+    const settingsFile = path.join(settingsDir, 'settings.json');
+    await fs.writeFile(settingsFile, JSON.stringify({ 'goose.runArguments': ['from old folder'] }));
+    const folderConfig = vscode.workspace.getConfiguration('sunbit', second.uri);
+    async function folderRunArgs() {
+        const tasks = await vscode.tasks.fetchTasks({ type: 'sunbit' });
+        return tasks.find(task => task.scope?.uri?.fsPath === second.uri.fsPath && task.definition.action === 'run')?.execution.args || [];
+    }
+    await until(async () => (await folderRunArgs()).includes('from old folder'), 'old folder setting');
+    await folderConfig.update('runArguments', [], vscode.ConfigurationTarget.WorkspaceFolder);
+    assert.ok(!(await folderRunArgs()).includes('from old folder'), 'explicit empty array overrides the old key');
+    assert.deepEqual(JSON.parse(await fs.readFile(settingsFile, 'utf8'))['goose.runArguments'], ['from old folder']);
+    await fs.unlink(settingsFile);
+    await until(() => !vscode.workspace.getConfiguration('goose', second.uri).get('runArguments'), 'folder settings removed');
+
     for (const [index, folder] of folders.entries()) {
         const cwd = folder.uri.fsPath;
         const helper = sources[index];
         await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(helper));
-        const allTasks = await vscode.tasks.fetchTasks({ type: 'goose' });
+        const allTasks = await vscode.tasks.fetchTasks({ type: 'sunbit' });
         for (const action of ['check', 'run', 'build']) {
             const task = allTasks.find(task => task.scope?.uri?.fsPath === cwd && task.definition.action === action);
             assert.ok(task, action + ' in ' + cwd);
@@ -85,7 +141,7 @@ async function run() {
             if (event.execution.task.definition.action === 'run') finished = event;
         });
         try {
-            await vscode.commands.executeCommand('goose.run', solo.toString());
+            await vscode.commands.executeCommand('sunbit.run', solo.toString());
             await until(() => finished, 'standalone run');
             assert.equal(finished.exitCode, 0);
             assert.deepEqual(finished.execution.task.execution.args, ['--jit', solo.fsPath]);
@@ -103,10 +159,10 @@ async function run() {
         });
         const end = vscode.debug.onDidTerminateDebugSession(session => { ended = session; });
         try {
-            if (index === 0) await vscode.commands.executeCommand('goose.debug');
+            if (index === 0) await vscode.commands.executeCommand('sunbit.debug');
             else {
                 await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(sources[0]));
-                await vscode.debug.startDebugging(folder, { type: 'goose', request: 'launch', mode: 'native', name: 'Scoped native launch' });
+                await vscode.debug.startDebugging(folder, { type: 'sunbit', request: 'launch', mode: 'native', name: 'Scoped native launch' });
                 await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(helper));
             }
             await until(() => stopped, 'LLDB breakpoint');
@@ -125,7 +181,7 @@ async function run() {
         const edit = new vscode.WorkspaceEdit();
         edit.replace(helper, new vscode.Range(2, 0, 2, doc.lineAt(2).text.length), '    return unknown_value;');
         assert.ok(await vscode.workspace.applyEdit(edit));
-        await vscode.commands.executeCommand('goose.check');
+        await vscode.commands.executeCommand('sunbit.check');
         const diagnostics = await until(() => vscode.languages.getDiagnostics(helper).find(d => d.severity === vscode.DiagnosticSeverity.Error), 'project diagnostic');
         const failed = await exec(bit, ['check', '--locked', '--diagnostics', 'json'], { cwd }).catch(error => error);
         assert.equal(failed.code, 1);
@@ -148,7 +204,7 @@ async function run() {
     const listener = vscode.debug.onDidTerminateDebugSession(session => { terminated = session; });
     try {
         await vscode.debug.startDebugging(folders[0], {
-            type: 'goose', request: 'launch', mode: 'native', name: 'Run standalone without debugging', program: external.uri.fsPath
+            type: 'sunbit', request: 'launch', mode: 'native', name: 'Run standalone without debugging', program: external.uri.fsPath
         }, { noDebug: true });
         await until(() => launch && terminated, 'standalone native run');
         assert.equal(launch.noDebug, true);

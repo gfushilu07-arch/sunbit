@@ -54,7 +54,7 @@ SOURCES = sorted(os.path.relpath(p, ROOT).replace(os.sep, "/")
 SOURCES.append("LICENSE")
 COPIES = sorted(os.path.relpath(p, ROOT).replace(os.sep, "/")
                 for p in glob.glob(os.path.join(ROOT, "docs", "logo", "*.png")))
-COPIES.append("vscode/goose-language.vsix")
+COPIES.append("vscode/sunbit-language.vsix")
 # The raw results the benchmark reports link to.
 COPIES += sorted(os.path.relpath(p, ROOT).replace(os.sep, "/")
                  for p in glob.glob(os.path.join(ROOT, "bench", "*.json")))

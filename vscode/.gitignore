@@ -1,5 +1,5 @@
 node_modules/
 dist/
 *.vsix
-!goose-language.vsix
+!sunbit-language.vsix
 .vscode-test/

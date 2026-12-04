@@ -1,6 +1,6 @@
 # Sunbit 第二轮开发任务清单
 
-2026-12-04 更新 · 规划基线 `31aed199` · 已完成 7 项，待办 7 项
+2026-12-04 更新 · 规划基线 `31aed199` · 已完成 8 项，待办 6 项
 
 本轮建议先让用户从发行包取得已经写好的功能，再打通从空目录创建、测试和调试一个独立工程的流程。语言侧优先解决应用里已经出现的关闭错误、暂停表达式和帧存储问题。上一轮的工程清单、锁定、私有只读注册表、Writer 和协程文件复制已完成。[第一轮 21 项验收记录](TASKLIST-2026-12-03.md) · [基线 CI](https://github.com/gfushilu07-arch/sunbit/actions/runs/47112620132)
 
@@ -14,13 +14,13 @@
 
 ### 二、让新工程可以创建、测试和调试
 
-当前源码提供 `bit init`、`bit test` 和 `bit deps`。VS Code 的检查、运行、构建和原生调试按工作区选择清单与锁。下一项是扩展标识和现有用户设置的迁移。[CLI 入口](src/main.cpp) · [LSP 工程测试](test/project_lsp.py) · [扩展的实参选择](vscode/src/config.js)
+当前源码提供 `bit init`、`bit test` 和 `bit deps`。VS Code 的检查、运行、构建和原生调试按工作区选择清单与锁。独立扩展已随本地 VSIX 交付；下一项是文件操作的可移植错误分类。[CLI 入口](src/main.cpp) · [LSP 工程测试](test/project_lsp.py) · [扩展的实参选择](vscode/src/config.js)
 
 - [x] **4. 实现 `bit init`。** 在空目录生成最小可执行工程、入口和可提交的锁，复用现有写锁路径。验收新工程可立即 `bit check --locked --offline`、运行及原生构建；再次初始化、有同名入口、含空格或中文的目录均有确定结果，用户原文件逐字节保留。[实现约定](docs/design/sunbit-project-packages.md#从空目录建立可执行工程) · [工程验收](test/project_cli.py)
 - [x] **5. 实现面向应用作者的 `bit test`。** 发现清单旁的 `tests/*_test.goose`，逐个在独立进程运行并汇总。已从工程外用 JIT 和原生后端验证断言行号、编译错误、非零退出后继续运行、零测试及锁文件变更。测试依赖须在应用锁图内，格式 2 的旧锁在注册表撤回后仍可离线执行。[测试入口与锁约定](docs/design/sunbit-project-packages.md#应用作者的工程测试) · [双后端工程验收](test/project_test_cli.py)
 - [x] **6. 实现只读的依赖查询。** `bit deps` 列出锁中的直接与传递依赖、来源、版本及提交，注册表节点标明索引地址和提交。`--why <包名>` 展示通向目标的所有相关边，保留不同的请求 ref。已用实际锁定的路径、Git、注册表混合工程核对菱形依赖的两支，并用随包格式 1 旧锁、无源码和无缓存环境验证只读查询。[查询约定](docs/design/sunbit-project-packages.md#查询锁定依赖及其来源) · [验收用例](test/project_deps_cli.py)
 - [x] **7. 让编辑器任务与命令行选择同一工程。** 两个工作区打开同名的 `local/dep.goose`，JIT 和原生产物分别输出 41、42。真实 VS Code 和 LLDB 在各自源码的第 3 行停住；错误路径、行号和消息与 CLI 相同。显式文件使用单文件参数，受限模式阻止执行。[实现](vscode/src/config.js) · [双工作区验收](vscode/test/project-host.js) · [复现步骤](vscode/README.md#verification)
-- [ ] **8. 交付可独立识别的 Sunbit 编辑器扩展。** 当前随包 VSIX 使用 Goose 名称、发布者和上游仓库地址。确定 Sunbit 扩展标识、设置迁移和两个扩展共存时的语言服务器选择；在干净 VS Code 配置中从本地 VSIX 安装，验证已有 `.goose` 工程的高亮、跳转、构建和调试。扩展市场发布单独决定。[扩展清单](vscode/package.json) · [归档中的 VSIX](scripts/package_release.py)
+- [x] **8. 交付可独立识别的 Sunbit 编辑器扩展。** 在干净 VS Code 配置中安装 `sunbit.sunbit-language`，用旧 `.goose` 工程验证语义高亮、跳转、构建与原生断点。旧配置可逐键迁移至 `sunbit.*`。两个扩展都启用时由 Goose 提供后台服务，工作区禁用 Goose 后由 Sunbit 接管。[迁移和安装说明](vscode/README.md#migrate-from-the-goose-extension) · [本地扩展包](vscode/sunbit-language.vsix) · [验收入口](vscode/test/run_project_host.py)
 
 ### 三、推进语言、运行时和标准库
 

@@ -53,6 +53,9 @@ def main():
         env = {**os.environ, "GIT_INDEX_FILE": str(root / "empty-index")}
         subprocess.run([sys.executable, PACKAGER, "--stage-windows", "--build", build, "--out", staged],
                        env=env, check=True)
+        vsix = Path("vscode", "sunbit-language.vsix")
+        assert (staged / vsix).read_bytes() == (ROOT / vsix).read_bytes()
+        assert list((staged / "vscode").glob("*.vsix")) == [staged / vsix]
         for rel in ("stdlib/os.goose", "examples/logq/query.goose", "examples/logq/input.goose",
                     "examples/logq/bit.project", "examples/logq/bit.lock",
                     "examples/packidx/bit.project", "examples/packidx/bit.lock",

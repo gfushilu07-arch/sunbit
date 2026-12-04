@@ -2,7 +2,7 @@
 
 const path = require('node:path');
 const { execFile } = require('node:child_process');
-const { compilerPath, absolute, projectManifest } = require('./config');
+const { compilerPath, absolute, configuration, projectManifest } = require('./config');
 
 // Whether a compiler serves an editor: `goose lsp --probe` prints the
 // protocol version it serves and exits with 0, where one without the verb
@@ -28,11 +28,11 @@ function serverSetup(vscode) {
     const active = vscode.window.activeTextEditor?.document;
     const doc = active && isGoose(active) ? active : vscode.workspace.textDocuments.find(isGoose);
     const cwd = first ? first.uri.fsPath : doc ? path.dirname(doc.uri.fsPath) : process.cwd();
-    const config = vscode.workspace.getConfiguration('goose', first?.uri || doc?.uri);
+    const config = configuration(vscode, first?.uri || doc?.uri);
     const stdlib = config.get('stdlibPath', '') ? absolute(config.get('stdlibPath'), cwd, '') : '';
     const compiler = compilerPath(config.get('compilerPath', ''), cwd);
     const entryFiles = folders.flatMap(folder => {
-        const entry = vscode.workspace.getConfiguration('goose', folder.uri).get('entryFile', '');
+        const entry = configuration(vscode, folder.uri).get('entryFile', '');
         return entry && !projectManifest(folder, compiler) ? [absolute(entry, folder.uri.fsPath, '')] : [];
     });
     return {
@@ -52,14 +52,28 @@ const CLIENT_COMMANDS = ['goose.run', 'goose.showInstantiations'];
 // telling the server of files changed on disk through the watcher.
 function createClient(languageclient, setup, output, watcher) {
     const { LanguageClient, TransportKind } = languageclient;
-    return new LanguageClient('goose', 'Goose Language Server',
+    return new LanguageClient('sunbit', 'Sunbit Language Server',
         { command: setup.compiler, args: setup.args, transport: TransportKind.stdio, options: { cwd: setup.cwd } },
         {
             documentSelector: [{ language: 'goose', scheme: 'file' }],
             initializationOptions: { entryFiles: setup.entryFiles, stdlib: setup.stdlib, commands: CLIENT_COMMANDS },
             synchronize: { fileEvents: watcher },
             outputChannel: output,
-            diagnosticCollectionName: 'goose-server'
+            diagnosticCollectionName: 'sunbit-server',
+            middleware: {
+                async provideCodeLenses(document, token, next) {
+                    const lenses = await next(document, token);
+                    for (const lens of lenses || []) {
+                        if (CLIENT_COMMANDS.includes(lens.command?.command))
+                            lens.command.command = lens.command.command.replace(/^goose\./, 'sunbit.');
+                    }
+                    return lenses;
+                },
+                handleDiagnostics(uri, diagnostics, next) {
+                    for (const item of diagnostics) if (item.source === 'goose') item.source = 'Sunbit';
+                    next(uri, diagnostics);
+                }
+            }
         });
 }
 

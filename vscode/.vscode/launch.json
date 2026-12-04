@@ -2,7 +2,7 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Run Goose Extension",
+      "name": "Run Sunbit Extension",
       "type": "extensionHost",
       "request": "launch",
       "args": [
@@ -12,7 +12,7 @@
       "preLaunchTask": "bundle"
     },
     {
-      "name": "Test Goose Extension",
+      "name": "Test Sunbit Extension",
       "type": "extensionHost",
       "request": "launch",
       "args": [

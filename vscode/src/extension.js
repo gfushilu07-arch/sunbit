@@ -5,28 +5,37 @@ const path = require('node:path');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const execFile = require('node:util').promisify(require('node:child_process').execFile);
-const { settings, argumentsFor, stdlibDirectories, absolute } = require('./config');
+const { configuration, settings, argumentsFor, stdlibDirectories, absolute } = require('./config');
 const { parseDiagnostics, parseJsonDiagnostics, failureMessage, runCompiler, CheckQueue } = require('./diagnostics');
 const { declarations, imports, importCandidates } = require('./language');
 const { probe, serverSetup, createClient } = require('./client');
 
-const isGoose = doc => doc.languageId === 'goose' && doc.uri.scheme === 'file';
-const isProjectInput = doc => isGoose(doc) || (doc.uri.scheme === 'file' && ['bit.project', 'bit.lock'].includes(path.basename(doc.uri.fsPath)));
+const isSunbit = doc => doc.languageId === 'goose' && doc.uri.scheme === 'file';
+const isProjectInput = doc => isSunbit(doc) || (doc.uri.scheme === 'file' && ['bit.project', 'bit.lock'].includes(path.basename(doc.uri.fsPath)));
 
 // What deactivation stops: the language server of the window, if one runs.
 let stopOnDeactivate = async () => {};
 
 async function activate(context) {
-    const diagnostics = vscode.languages.createDiagnosticCollection('goose');
-    const output = vscode.window.createOutputChannel('Goose');
+    const diagnostics = vscode.languages.createDiagnosticCollection('sunbit');
+    const output = vscode.window.createOutputChannel('Sunbit');
+    const ownsLanguage = () => !vscode.extensions.getExtension('aardappel.goose-language');
+    let languageOwner = ownsLanguage();
+    async function updateContexts() {
+        const config = configuration(vscode, vscode.window.activeTextEditor?.document.uri);
+        await Promise.all([
+            vscode.commands.executeCommand('setContext', 'sunbit.languageOwner', languageOwner),
+            vscode.commands.executeCommand('setContext', 'sunbit.runKeys', languageOwner && config.get('useRunKeybindings', true))
+        ]);
+    }
     let disposed = false;
     let publication = 0;
     let reportedFailure = '';
 
     // The extension runs in one of two modes. With a compiler that serves an
-    // editor (`goose lsp`), the language server analyzes the programs as they
+    // editor (`bit lsp`), the language server analyzes the programs as they
     // are edited and answers the editor's queries; otherwise, and in an
-    // untrusted workspace, the saved files are checked with `goose check`
+    // untrusted workspace, the saved files are checked with `bit check`
     // (the check-on-save mode: the queue, the outline and the import links
     // below). `server` is the language server's state: off, starting or
     // running, with the setup it was started for.
@@ -41,54 +50,54 @@ async function activate(context) {
     // the server: the errors it reports, over every file. Without: the last
     // check, marked stale once sources change, with a spinner while a new
     // check runs. Another entry's results never stand in for it.
-    const checkStatus = vscode.window.createStatusBarItem('goose.check', vscode.StatusBarAlignment.Left, 4);
-    checkStatus.name = 'Goose: Check';
+    const checkStatus = vscode.window.createStatusBarItem('sunbit.check', vscode.StatusBarAlignment.Left, 4);
+    checkStatus.name = 'Sunbit: Check';
     function updateCheckStatus() {
         const doc = vscode.window.activeTextEditor?.document;
-        if (!vscode.workspace.isTrusted || doc?.languageId !== 'goose') { checkStatus.hide(); return; }
-        checkStatus.command = 'goose.showOutput';
+        if (!languageOwner || !vscode.workspace.isTrusted || doc?.languageId !== 'goose') { checkStatus.hide(); return; }
+        checkStatus.command = 'sunbit.showOutput';
         checkStatus.backgroundColor = undefined;
         if (server.status !== 'off') {
             if (server.status === 'starting') {
-                checkStatus.text = '$(sync~spin) Goose: Starting';
-                checkStatus.tooltip = 'Starting the Goose language server.';
+                checkStatus.text = '$(sync~spin) Sunbit: Starting';
+                checkStatus.tooltip = 'Starting the Sunbit language server.';
             } else {
                 let errors = 0;
                 for (const [, items] of vscode.languages.getDiagnostics()) {
-                    errors += items.filter(item => item.source === 'goose' && item.severity === vscode.DiagnosticSeverity.Error).length;
+                    errors += items.filter(item => item.source === 'Sunbit' && item.severity === vscode.DiagnosticSeverity.Error).length;
                 }
                 if (errors) {
-                    checkStatus.text = `$(error) Goose: ${errors} error${errors === 1 ? '' : 's'}`;
-                    checkStatus.tooltip = 'The Goose language server reports errors. Click to open Problems.';
+                    checkStatus.text = `$(error) Sunbit: ${errors} error${errors === 1 ? '' : 's'}`;
+                    checkStatus.tooltip = 'The Sunbit language server reports errors. Click to open Problems.';
                     checkStatus.command = 'workbench.actions.view.problems';
                 } else {
-                    checkStatus.text = '$(check) Goose';
-                    checkStatus.tooltip = 'The Goose language server reports no errors. Click to open the Goose output.';
+                    checkStatus.text = '$(check) Sunbit';
+                    checkStatus.tooltip = 'The Sunbit language server reports no errors. Click to open the Sunbit output.';
                 }
             }
             checkStatus.show();
             return;
         }
-        const config = isGoose(doc) ? settings(vscode, doc.uri) : undefined;
+        const config = isSunbit(doc) ? settings(vscode, doc.uri) : undefined;
         const running = config && queue.jobs.has(config.file);
         const last = config && checked.get(config.file);
         if (running) {
-            checkStatus.text = '$(sync~spin) Goose: Checking';
+            checkStatus.text = '$(sync~spin) Sunbit: Checking';
             checkStatus.tooltip = last && !last.stale ? 'Checking again.' : 'Checking the saved files.';
         } else if (!last) {
-            checkStatus.text = '$(circle-outline) Goose';
-            checkStatus.tooltip = config?.checkOnSave ? 'Not checked yet. Save to check.' : 'Not checked yet. Run Goose: Check Program to check.';
+            checkStatus.text = '$(circle-outline) Sunbit';
+            checkStatus.tooltip = config?.checkOnSave ? 'Not checked yet. Save to check.' : 'Not checked yet. Run Sunbit: Check Program to check.';
         } else if (last.problem) {
-            checkStatus.text = `$(warning) Goose: ${last.problem.title}`;
-            checkStatus.tooltip = `${last.problem.message.split('\n').slice(0, 6).join('\n')}\n\nClick to open the Goose output.`;
+            checkStatus.text = `$(warning) Sunbit: ${last.problem.title}`;
+            checkStatus.tooltip = `${last.problem.message.split('\n').slice(0, 6).join('\n')}\n\nClick to open the Sunbit output.`;
             checkStatus.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
         } else if (last.errors > 0) {
-            checkStatus.text = `$(error) Goose: ${last.errors} error${last.errors === 1 ? '' : 's'}`;
-            checkStatus.tooltip = 'The last Goose check found errors. Click to open Problems.';
+            checkStatus.text = `$(error) Sunbit: ${last.errors} error${last.errors === 1 ? '' : 's'}`;
+            checkStatus.tooltip = 'The last Sunbit check found errors. Click to open Problems.';
             checkStatus.command = 'workbench.actions.view.problems';
         } else {
-            checkStatus.text = '$(check) Goose';
-            checkStatus.tooltip = 'The last Goose check found no errors. Click to open the Goose output.';
+            checkStatus.text = '$(check) Sunbit';
+            checkStatus.tooltip = 'The last Sunbit check found no errors. Click to open the Sunbit output.';
         }
         if (last?.stale && !running) {
             checkStatus.text += ' (stale)';
@@ -127,11 +136,11 @@ async function activate(context) {
             output.appendLine(error.message);
             const missing = error.code === 'ENOENT';
             const message = missing
-                ? `Goose compiler not found: ${config.compiler}. Set goose.compilerPath to the executable.`
-                : error.killed ? `Goose check exceeded ${config.timeout} ms or was terminated.`
+                ? `Sunbit compiler not found: ${config.compiler}. Set sunbit.compilerPath to the executable.`
+                : error.killed ? `Sunbit check exceeded ${config.timeout} ms or was terminated.`
                 : failureMessage(text) || error.message;
             problem = { message, title: missing ? 'Compiler Not Found' : error.killed ? 'Check Timed Out' : 'Check Failed' };
-            parsed.push({ file: config.file, line: 0, column: 0, empty: true, severity: 'warning', message: `Goose check failed: ${message}`, related: [] });
+            parsed.push({ file: config.file, line: 0, column: 0, empty: true, severity: 'warning', message: `Sunbit check failed: ${message}`, related: [] });
             if (missing && reportedFailure !== message) {
                 reportedFailure = message;
                 void vscode.window.showWarningMessage(message);
@@ -157,7 +166,7 @@ async function activate(context) {
             }
             const diagnostic = new vscode.Diagnostic(range, item.message,
                 item.severity === 'warning' ? vscode.DiagnosticSeverity.Warning : vscode.DiagnosticSeverity.Error);
-            diagnostic.source = 'Goose';
+            diagnostic.source = 'Sunbit';
             diagnostic.relatedInformation = item.related.map(frame => new vscode.DiagnosticRelatedInformation(
                 new vscode.Location(vscode.Uri.file(frame.file), new vscode.Range(frame.line, frame.column ?? 0, frame.line, frame.column ?? 0)), frame.message));
             const entry = files.get(item.file) || [];
@@ -202,7 +211,7 @@ async function activate(context) {
     const dirtyIn = cwd => vscode.workspace.textDocuments.some(doc => isProjectInput(doc) && doc.isDirty && cwdOf(doc) === cwd);
 
     function check(doc) {
-        if (disposed || !fallback || !vscode.workspace.isTrusted || !isGoose(doc) || doc.isDirty) return;
+        if (disposed || !fallback || !vscode.workspace.isTrusted || !isSunbit(doc) || doc.isDirty) return;
         const config = settings(vscode, doc.uri);
         if (config.checkOnSave && !dirtyIn(config.cwd)) void queue.schedule(config);
     }
@@ -213,7 +222,7 @@ async function activate(context) {
         if (!fallback) return;
         const entries = new Map();
         for (const doc of vscode.workspace.textDocuments) {
-            if (!isGoose(doc)) continue;
+            if (!isSunbit(doc)) continue;
             const config = settings(vscode, doc.uri);
             if (config.checkOnSave && !entries.has(config.file)) entries.set(config.file, { doc, cwd: config.cwd });
         }
@@ -266,7 +275,7 @@ async function activate(context) {
                                 const stat = await vscode.workspace.fs.stat(uri);
                                 if (!(stat.type & vscode.FileType.File)) continue;
                                 const link = new vscode.DocumentLink(new vscode.Range(doc.positionAt(item.start), doc.positionAt(item.end)), uri);
-                                link.tooltip = 'Open Goose module';
+                                link.tooltip = 'Open Sunbit module';
                                 links.push(link);
                                 break;
                             } catch { /* Try the next location, as the compiler does. */ }
@@ -331,10 +340,10 @@ async function activate(context) {
             server.status = 'running';
         } catch (error) {
             if (server.client !== client) return;
-            output.appendLine(`The Goose language server did not start: ${error.message}`);
+            output.appendLine(`The Sunbit language server did not start: ${error.message}`);
             watcher.dispose();
             server = { status: 'off' };
-            void vscode.window.showWarningMessage(`The Goose language server did not start (${error.message}); checking saved files instead. See the Goose output.`);
+            void vscode.window.showWarningMessage(`The Sunbit language server did not start (${error.message}); checking saved files instead. See the Sunbit output.`);
             startFallback();
         }
         updateCheckStatus();
@@ -349,6 +358,11 @@ async function activate(context) {
     function decide(restart = false) {
         deciding = deciding.then(async () => {
             if (disposed) return;
+            if (!languageOwner) {
+                stopFallback();
+                await stopServer();
+                return;
+            }
             const setup = serverSetup(vscode);
             const version = vscode.workspace.isTrusted && setup.enabled ? await probe(setup.compiler, setup.cwd) : undefined;
             if (disposed) return;
@@ -365,7 +379,7 @@ async function activate(context) {
     }
 
     // The document a command acts on, the active editor's or the one at
-    // `uri`, saved with the open Goose files of its folder.
+    // `uri`, saved with the open Sunbit files of its folder.
     async function savedDocument(uri) {
         const pick = async () => uri
             ? vscode.workspace.openTextDocument(uri).then(doc => doc, () => undefined)
@@ -373,12 +387,12 @@ async function activate(context) {
         const doc = await pick();
         if (!doc || doc.languageId !== 'goose') return undefined;
         if (!vscode.workspace.isTrusted) {
-            void vscode.window.showWarningMessage('Trust this workspace to run the Goose compiler.');
+            void vscode.window.showWarningMessage('Trust this workspace to run the Sunbit compiler.');
             return undefined;
         }
         if (doc.isUntitled && !await doc.save()) return undefined;
         const active = await pick();
-        if (!active || !isGoose(active)) return undefined;
+        if (!active || !isSunbit(active)) return undefined;
         return await saveInputs(cwdOf(active)) ? active : undefined;
     }
 
@@ -400,12 +414,12 @@ async function activate(context) {
         const config = settings(vscode, uri, definition, typeof scope === 'object' ? scope : undefined);
         const titles = { check: 'Check Program', run: 'Run with JIT', build: 'Build Executable', generateC: 'Generate C' };
         if (!titles[definition.action]) return undefined;
-        const identity = { ...definition, type: 'goose' };
+        const identity = { ...definition, type: 'sunbit' };
         if (!config.project) identity.file = config.file;
         const task = new vscode.Task(identity,
             scope || config.workspaceFolder || vscode.TaskScope.Workspace,
-            name || titles[definition.action], 'Goose',
-            new vscode.ProcessExecution(config.compiler, argumentsFor(definition.action, config), { cwd: config.cwd }), '$goose');
+            name || titles[definition.action], 'Sunbit',
+            new vscode.ProcessExecution(config.compiler, argumentsFor(definition.action, config), { cwd: config.cwd }), '$sunbit');
         // VS Code reserves isDefault for tasks.json. Contribute JIT as our only
         // build task; explicit Check/Generate C tasks remain in Tasks: Run Task.
         if (definition.action === 'run') task.group = vscode.TaskGroup.Build;
@@ -447,19 +461,19 @@ async function activate(context) {
         }
     }
 
-    const runStatus = vscode.window.createStatusBarItem('goose.run', vscode.StatusBarAlignment.Left, 5);
-    runStatus.name = 'Goose: Run with JIT';
+    const runStatus = vscode.window.createStatusBarItem('sunbit.run', vscode.StatusBarAlignment.Left, 5);
+    runStatus.name = 'Sunbit: Run with JIT';
     runStatus.text = '$(play) Run';
-    runStatus.tooltip = 'Compile and run Goose with the JIT';
-    runStatus.command = 'goose.run';
+    runStatus.tooltip = 'Compile and run Sunbit with the JIT';
+    runStatus.command = 'sunbit.run';
     function updateRunStatus() {
-        if (vscode.workspace.isTrusted && vscode.window.activeTextEditor?.document.languageId === 'goose') runStatus.show();
+        if (languageOwner && vscode.workspace.isTrusted && vscode.window.activeTextEditor?.document.languageId === 'goose') runStatus.show();
         else runStatus.hide();
     }
 
-    const jitLaunch = { type: 'goose', request: 'launch', name: 'Goose: Run with JIT', noDebug: true };
+    const jitLaunch = { type: 'sunbit', request: 'launch', name: 'Sunbit: Run with JIT', noDebug: true };
     const launchConfigurations = () => [{ ...jitLaunch },
-        { type: 'goose', request: 'launch', name: 'Goose: Debug Program with LLDB', mode: 'native' }];
+        { type: 'sunbit', request: 'launch', name: 'Sunbit: Debug Program with LLDB', mode: 'native' }];
     // The JIT runs in a task terminal. Native launches delegate to LLVM's adapter.
     const launchProvider = {
         provideDebugConfigurations: launchConfigurations,
@@ -469,7 +483,7 @@ async function activate(context) {
         async resolveDebugConfigurationWithSubstitutedVariables(folder, config) {
             if (!vscode.workspace.isTrusted) return undefined;
             if (config.request !== 'launch') {
-                void vscode.window.showErrorMessage('Choose a launch configuration to run a Goose program.');
+                void vscode.window.showErrorMessage('Choose a launch configuration to run a Sunbit program.');
                 return undefined;
             }
             const active = vscode.window.activeTextEditor?.document;
@@ -478,7 +492,7 @@ async function activate(context) {
                 const file = config.program;
                 const base = folder?.uri.fsPath || (active?.uri.scheme === 'file' ? path.dirname(active.uri.fsPath) : undefined);
                 if (!base && !path.isAbsolute(file)) {
-                    void vscode.window.showErrorMessage('Open a workspace folder or use an absolute Goose program path.');
+                    void vscode.window.showErrorMessage('Open a workspace folder or use an absolute Sunbit program path.');
                     return undefined;
                 }
                 uri = vscode.Uri.file(absolute(file, base || path.dirname(file), active?.uri.fsPath || ''));
@@ -486,10 +500,10 @@ async function activate(context) {
                 uri = (await savedDocument())?.uri;
             } else uri = folderTarget(folder, 'run');
             if (!uri) {
-                void vscode.window.showErrorMessage('Open a project or a Goose file, or set goose.entryFile.');
+                void vscode.window.showErrorMessage('Open a project or a Sunbit file, or set sunbit.entryFile.');
                 return undefined;
             }
-            const definition = { type: 'goose', action: 'run' };
+            const definition = { type: 'sunbit', action: 'run' };
             if (config.program) definition.file = uri.fsPath;
             const target = settings(vscode, uri, definition, folder);
             if (!await saveInputs(target.cwd)) return undefined;
@@ -509,21 +523,21 @@ async function activate(context) {
         vscode.window.onDidChangeActiveTextEditor(() => { updateRunStatus(); updateCheckStatus(); }),
         vscode.languages.onDidChangeDiagnostics(() => { if (server.status !== 'off') updateCheckStatus(); }),
         vscode.workspace.onDidGrantWorkspaceTrust(() => { updateRunStatus(); updateCheckStatus(); void decide(); }),
-        vscode.debug.registerDebugConfigurationProvider('goose', launchProvider),
-        vscode.debug.registerDebugConfigurationProvider('goose', { provideDebugConfigurations: launchConfigurations }, vscode.DebugConfigurationProviderTriggerKind.Dynamic),
-        vscode.commands.registerCommand('goose.showOutput', () => output.show()),
-        vscode.commands.registerCommand('goose.restartServer', () => decide(true)),
-        vscode.commands.registerCommand('goose.debug', async () => {
+        vscode.debug.registerDebugConfigurationProvider('sunbit', launchProvider),
+        vscode.debug.registerDebugConfigurationProvider('sunbit', { provideDebugConfigurations: launchConfigurations }, vscode.DebugConfigurationProviderTriggerKind.Dynamic),
+        vscode.commands.registerCommand('sunbit.showOutput', () => output.show()),
+        vscode.commands.registerCommand('sunbit.restartServer', () => decide(true)),
+        vscode.commands.registerCommand('sunbit.debug', async () => {
             const doc = await savedDocument();
             if (doc) await debugProgram(settings(vscode, doc.uri));
         }),
-        vscode.commands.registerCommand('goose.check', async () => {
+        vscode.commands.registerCommand('sunbit.check', async () => {
             const doc = await savedDocument();
             if (!doc) return;
             // With the server checking the program as it is edited, an explicit
             // check shows the compiler's whole output in a terminal.
-            if (server.status !== 'off') {
-                await vscode.tasks.executeTask(makeTask({ type: 'goose', action: 'check' }, doc.uri));
+            if (!languageOwner || server.status !== 'off') {
+                await vscode.tasks.executeTask(makeTask({ type: 'sunbit', action: 'check' }, doc.uri));
                 return;
             }
             const completed = await queue.schedule(settings(vscode, doc.uri), 0);
@@ -532,30 +546,30 @@ async function activate(context) {
         // The server's code lens above a `main` passes its file's URI, as a
         // string: that file runs. The editor title's play button passes its
         // resource, which runs as the active file does, the entry file
-        // standing for it where goose.entryFile sets one.
-        vscode.commands.registerCommand('goose.run', async target => {
+        // standing for it where sunbit.entryFile sets one.
+        vscode.commands.registerCommand('sunbit.run', async target => {
             const uri = typeof target === 'string' ? vscode.Uri.parse(target) : undefined;
             const doc = await savedDocument(uri);
             if (!doc) return;
-            const definition = { type: 'goose', action: 'run' };
+            const definition = { type: 'sunbit', action: 'run' };
             if (uri) definition.file = doc.uri.fsPath;
             await vscode.tasks.executeTask(makeTask(definition, doc.uri));
         }),
-        ...['build', 'generateC'].map(action => vscode.commands.registerCommand(`goose.${action}`, async () => {
+        ...['build', 'generateC'].map(action => vscode.commands.registerCommand(`sunbit.${action}`, async () => {
             const doc = await savedDocument();
-            if (doc) await vscode.tasks.executeTask(makeTask({ type: 'goose', action }, doc.uri));
+            if (doc) await vscode.tasks.executeTask(makeTask({ type: 'sunbit', action }, doc.uri));
         })),
         // The server's code lens above a generic function: its
         // specializations, one per line.
-        vscode.commands.registerCommand('goose.showInstantiations', (name, lines) => {
+        vscode.commands.registerCommand('sunbit.showInstantiations', (name, lines) => {
             if (Array.isArray(lines)) void vscode.window.showQuickPick(lines, { title: `Instantiations of ${name}` });
         }),
-        vscode.tasks.registerTaskProvider('goose', {
+        vscode.tasks.registerTaskProvider('sunbit', {
             provideTasks() {
                 if (!vscode.workspace.isTrusted) return [];
                 const doc = vscode.window.activeTextEditor?.document;
                 const folders = vscode.workspace.workspaceFolders || [];
-                const active = doc && isGoose(doc) ? doc.uri : undefined;
+                const active = doc && isSunbit(doc) ? doc.uri : undefined;
                 const owner = active && vscode.workspace.getWorkspaceFolder(active);
                 const tasks = active && !owner ? ['run', 'check', 'build', 'generateC'].map(action => makeTask({ action }, active)) : [];
                 for (const folder of folders) {
@@ -574,7 +588,7 @@ async function activate(context) {
                 const file = task.definition.file;
                 const uri = file && base && !file.includes('${file}')
                     ? vscode.Uri.file(absolute(file, base, ''))
-                    : active && isGoose(active) && (!base || cwdOf(active) === base) ? active.uri
+                    : active && isSunbit(active) && (!base || cwdOf(active) === base) ? active.uri
                     : !file ? folderTarget(folder, task.definition.action) : undefined;
                 if (!uri) return undefined;
                 const resolved = makeTask(task.definition, uri, task.scope, task.name);
@@ -582,7 +596,7 @@ async function activate(context) {
                     resolved.definition = task.definition;
                     resolved.presentationOptions = task.presentationOptions;
                     if (task.group) resolved.group = task.group;
-                    resolved.problemMatchers = task.problemMatchers.length ? task.problemMatchers : ['$goose'];
+                    resolved.problemMatchers = task.problemMatchers.length ? task.problemMatchers : ['$sunbit'];
                     resolved.runOptions = task.runOptions;
                 }
                 return resolved;
@@ -591,20 +605,32 @@ async function activate(context) {
         // Results checked with other settings or workspace folders no longer
         // apply, and the server may be wanted, or wanted otherwise.
         vscode.workspace.onDidChangeConfiguration(event => {
-            if (!event.affectsConfiguration('goose')) return;
+            if (!event.affectsConfiguration('sunbit') && !event.affectsConfiguration('goose')) return;
+            void updateContexts();
             if (fallback) { queue.invalidate(); recheck(); }
+            void decide();
+        }),
+        vscode.extensions.onDidChange(() => {
+            const next = ownsLanguage();
+            if (next === languageOwner) return;
+            languageOwner = next;
+            void updateContexts();
+            updateRunStatus();
+            updateCheckStatus();
             void decide();
         }),
         vscode.workspace.onDidChangeWorkspaceFolders(() => {
             if (fallback) { queue.invalidate(); recheck(); }
             void decide();
         }),
-        // A Goose file opened without a folder decides the server's working
+        // A Sunbit file opened without a folder decides the server's working
         // directory: the first one starts the server.
         vscode.workspace.onDidOpenTextDocument(doc => {
-            if (isGoose(doc) && !vscode.workspace.workspaceFolders?.length && server.status === 'off') void decide();
+            if (isSunbit(doc) && !vscode.workspace.workspaceFolders?.length && server.status === 'off') void decide();
         })
     );
+    await updateContexts();
+    if (!languageOwner) output.appendLine('Goose provides language services in this workspace. Disable the Goose extension for this workspace and reload to use the Sunbit language server.');
     updateRunStatus();
     updateCheckStatus();
     await decide();

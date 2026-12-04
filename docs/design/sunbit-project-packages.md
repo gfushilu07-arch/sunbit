@@ -169,3 +169,11 @@ Go 1.25 的 `go mod why` 选择一条最短导入链。Cargo 随 Rust 1.90 发�
 Go 的 VS Code 扩展 v0.48.0 将调试启动配置与所属工作区和显式程序路径一起解析。Sunbit 沿用编辑器的工作区对象区分同名模块，包解析继续交给编译器。LLVM 20.1.8 的 LLDB DAP 可直接启动带调试信息的可执行文件。编辑器调用现有的 `bit build -g`，每个会话单独分配临时输出，成功后交给 LLVM 扩展，退出时清理。VS Code 的工作区信任机制覆盖命令、任务、调试和后台编译器进程。[Go 扩展启动配置](https://github.com/golang/vscode-go/blob/v0.48.0/extension/src/goDebugConfiguration.ts) · [LLVM LLDB DAP](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/lldb/tools/lldb-dap/README.md) · [VS Code 工作区信任](https://code.visualstudio.com/api/extension-guides/workspace-trust)
 
 双工作区用例将两个工程入口都命名为 `app.goose`，各自锁定工作区内的路径包，在同名依赖中返回不同的值。验收读取实际任务参数、运行 JIT 和原生产物，读取 LLDB 停止帧的绝对路径和行号，并逐项对照编辑器与命令行诊断。受限窗口使用独立配置运行同一组命令，同时开启后台检查和语言服务器，检查编译器、任务和调试器的启动记录。本次实测环境为 macOS arm64、VS Code 1.100.3 和 Apple LLDB 2103.0.34.407。[验收入口](../../vscode/test/run_project_host.py)
+
+### Sunbit 的 VS Code 扩展标识与迁移 · 2026-12-04
+
+本地发行使用 `sunbit.sunbit-language` 和 `vscode/sunbit-language.vsix`。发布者字段是本地扩展标识的一部分，市场发布另行决定。保留 `.goose` 文件、VS Code 语言 ID `goose` 和语言专属设置 `[goose]`。用户可以逐项把 `goose.*` 设置迁至 `sunbit.*`。显式设置的新键优先，包括空字符串、空数组和 false；没有新值时采用旧键，再使用默认值。扩展读取现有配置，用户自己的设置文件由用户管理。任务和启动配置的类型改用 `sunbit`，命令与问题匹配器也使用独立名称。
+
+Deno 根据工作区配置选择语言服务器，rust-analyzer 在扩展宿主检查可能冲突的旧 Rust 扩展。Goose 与 Sunbit 共用已有源码，旧扩展也会主动启动后台检查。两者在同一窗口都启用时，将高亮之外的自动语言服务交给 Goose，Sunbit 仍提供显式检查、构建和调试命令。要由 Sunbit 接管，在当前工作区禁用 Goose 并重载窗口。Sunbit 单独启用时使用自己的语言服务器或保存后检查。[Deno 的选择规则](https://github.com/denoland/vscode_deno/blob/a93c5fd2109381cf4723156db925b09141125c1c/README.md) · [rust-analyzer 的扩展冲突检查](https://github.com/rust-lang/rust-analyzer/blob/8331f2ce9a3b914946c6ae16befe4d13b4c2cfc4/editors/code/src/main.ts) · [VS Code 1.100.3 配置与扩展 API](https://github.com/microsoft/vscode/blob/1.100.3/src/vscode-dts/vscode.d.ts)
+
+验收从本地 VSIX 安装到隔离的扩展目录，在同一份旧工程上检查语言模式、语义高亮、跨模块跳转、运行、原生构建和断点。另启干净窗口验证新旧设置优先级、旧扩展共存时的实际后台服务，以及受限模式下的执行限制。

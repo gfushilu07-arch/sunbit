@@ -23,10 +23,10 @@ async function run() {
     assert.ok(vscode.workspace.isTrusted);
     await fs.mkdir(path.join(folder.uri.fsPath, '.vscode'), { recursive: true });
     await fs.writeFile(path.join(folder.uri.fsPath, '.vscode', 'tasks.json'), JSON.stringify({
-        version: '2.0.0', tasks: [{ type: 'goose', label: 'Fixture check', action: 'check', file: 'main.goose', group: 'test', problemMatcher: '$goose' }]
+        version: '2.0.0', tasks: [{ type: 'sunbit', label: 'Fixture check', action: 'check', file: 'main.goose', group: 'test', problemMatcher: '$sunbit' }]
     }));
     const root = path.resolve(__dirname, '../..');
-    const config = vscode.workspace.getConfiguration('goose', folder.uri);
+    const config = vscode.workspace.getConfiguration('sunbit', folder.uri);
     await config.update('compilerPath', process.env.GOOSE_TEST_COMPILER || compilerPath('', root), vscode.ConfigurationTarget.WorkspaceFolder);
     await config.update('entryFile', 'main.goose', vscode.ConfigurationTarget.WorkspaceFolder);
     await config.update('checkOnSave', false, vscode.ConfigurationTarget.WorkspaceFolder);
@@ -39,11 +39,11 @@ async function run() {
     const doc = await vscode.workspace.openTextDocument(main);
     assert.equal(doc.languageId, 'goose');
     await vscode.window.showTextDocument(doc);
-    const extension = vscode.extensions.getExtension('aardappel.goose-language');
+    const extension = vscode.extensions.getExtension('sunbit.sunbit-language');
     assert.ok(extension);
     await extension.activate();
-    await vscode.commands.executeCommand('goose.check');
-    const problems = () => vscode.languages.getDiagnostics(helper).filter(item => item.source === 'Goose');
+    await vscode.commands.executeCommand('sunbit.check');
+    const problems = () => vscode.languages.getDiagnostics(helper).filter(item => item.source === 'Sunbit');
     await until(() => problems().length === 1, 'compiler error in imported file');
     await new Promise(resolve => setTimeout(resolve, 600));
     assert.equal(problems().length, 1, 'late filesystem notifications must preserve manual check results');
@@ -54,7 +54,7 @@ async function run() {
     assert.ok(symbols.some(item => item.name === 'main'));
     const links = await vscode.commands.executeCommand('vscode.executeLinkProvider', main);
     assert.ok(links.some(link => link.target.fsPath === helper.fsPath));
-    const tasks = await vscode.tasks.fetchTasks({ type: 'goose' });
+    const tasks = await vscode.tasks.fetchTasks({ type: 'sunbit' });
     for (const action of ['check', 'run', 'build', 'generateC']) {
         const task = tasks.find(item => item.definition.action === action);
         assert.ok(task, action);
@@ -87,7 +87,7 @@ async function run() {
     assert.equal(problems().length, 1, 'an edit keeps the last error until a recheck');
     assert.ok(await helperDoc.save());
     await until(() => problems().length === 0, 'save replaces the stale error');
-    await vscode.commands.executeCommand('goose.check');
+    await vscode.commands.executeCommand('sunbit.check');
     assert.equal(problems().length, 0);
     await replace('fn helper() { let x = 1; x = 2; }\n');
     assert.ok(await helperDoc.save());
@@ -101,7 +101,7 @@ async function run() {
     const runTask = async (trigger, expectedFile = main.fsPath) => {
         let finished;
         const listener = vscode.tasks.onDidEndTaskProcess(event => {
-            if (event.execution.task.definition.type === 'goose' && event.execution.task.definition.action === 'run') finished = event;
+            if (event.execution.task.definition.type === 'sunbit' && event.execution.task.definition.action === 'run') finished = event;
         });
         try {
             await trigger();
@@ -109,34 +109,34 @@ async function run() {
             assert.equal(finished.exitCode, 0, 'JIT compiler/program must succeed');
             assert.ok(finished.execution.task.execution.args.includes('--jit'));
             assert.ok(finished.execution.task.execution.args.includes(expectedFile));
-            await until(() => !vscode.tasks.taskExecutions.some(execution => execution.task.definition.type === 'goose'), 'JIT task released');
+            await until(() => !vscode.tasks.taskExecutions.some(execution => execution.task.definition.type === 'sunbit'), 'JIT task released');
         } finally {
             listener.dispose();
         }
     };
-    await runTask(() => vscode.commands.executeCommand('goose.run'));
+    await runTask(() => vscode.commands.executeCommand('sunbit.run'));
     assert.equal(helperDoc.isDirty, false);
     assert.equal((await fs.readdir(folder.uri.fsPath)).filter(file => file.endsWith('.c')).length, 0);
     // Task-group defaults are owned by tasks.json, not the provider API. Check
     // the documented default configuration with the native build command.
     await fs.writeFile(path.join(folder.uri.fsPath, '.vscode', 'tasks.json'), JSON.stringify({
         version: '2.0.0', tasks: [{
-            type: 'goose', label: 'Default Goose JIT', action: 'run', file: 'main.goose',
-            group: { kind: 'build', isDefault: true }, problemMatcher: '$goose'
+            type: 'sunbit', label: 'Default Sunbit JIT', action: 'run', file: 'main.goose',
+            group: { kind: 'build', isDefault: true }, problemMatcher: '$sunbit'
         }]
     }));
-    await until(async () => (await vscode.tasks.fetchTasks({ type: 'goose' })).some(task => task.name === 'Default Goose JIT' && task.group.isDefault), 'default JIT task configuration');
+    await until(async () => (await vscode.tasks.fetchTasks({ type: 'sunbit' })).some(task => task.name === 'Default Sunbit JIT' && task.group.isDefault), 'default JIT task configuration');
     await vscode.window.showTextDocument(helperDoc);
     await runTask(() => vscode.commands.executeCommand('workbench.action.tasks.build'));
     // Launch configurations must also work without an active source editor.
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-    const withoutEditor = await vscode.tasks.fetchTasks({ type: 'goose' });
+    const withoutEditor = await vscode.tasks.fetchTasks({ type: 'sunbit' });
     assert.ok(withoutEditor.some(task => task.definition.action === 'run' && task.group.id === vscode.TaskGroup.Build.id));
-    await runTask(() => vscode.debug.startDebugging(folder, { type: 'goose', request: 'launch', name: 'JIT test', noDebug: true }));
+    await runTask(() => vscode.debug.startDebugging(folder, { type: 'sunbit', request: 'launch', name: 'JIT test', noDebug: true }));
     const other = vscode.Uri.joinPath(folder.uri, 'other program.goose');
     await fs.writeFile(other.fsPath, 'fn main() { print("OTHER_JIT_TEST"); }\n');
     await runTask(() => vscode.debug.startDebugging(folder, {
-        type: 'goose', request: 'launch', name: 'JIT explicit file', program: '${workspaceFolder}/other program.goose'
+        type: 'sunbit', request: 'launch', name: 'JIT explicit file', program: '${workspaceFolder}/other program.goose'
     }), other.fsPath);
     assert.equal(vscode.debug.activeDebugSession, undefined, 'JIT runs do not create a debugger session');
     console.log('Goose extension host: editor features, diagnostics, build tasks and JIT run configurations passed.');
@@ -205,12 +205,12 @@ async function run() {
     }, 'the language server gives a Run lens above main');
     const count = lenses.find(lens => lens.command?.title === '2 instantiations');
     assert.ok(count, JSON.stringify(lenses.map(lens => lens.command)));
-    assert.equal(count.command.command, 'goose.showInstantiations');
+    assert.equal(count.command.command, 'sunbit.showInstantiations');
     assert.deepEqual(count.command.arguments, ['twice', ['twice(literal i64)', 'twice(literal f64)']]);
     await vscode.commands.executeCommand(count.command.command, ...count.command.arguments);
     await vscode.commands.executeCommand('workbench.action.closeQuickOpen');
     const run = lenses.find(lens => lens.command?.title === 'Run');
-    assert.equal(run.command.command, 'goose.run');
+    assert.equal(run.command.command, 'sunbit.run');
     await runTask(() => vscode.commands.executeCommand(run.command.command, ...run.command.arguments), lensed.fsPath);
     console.log('Goose extension host: the code lenses listed instantiations and ran their file.');
 }

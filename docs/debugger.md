@@ -146,7 +146,7 @@ which builds the program and starts it:
 ```
 
 With the bundled Sunbit language extension and LLVM LLDB DAP installed, set a
-breakpoint in a `.goose` file and choose **Goose: Debug Program with LLDB**.
+breakpoint in a `.goose` file and choose **Sunbit: Debug Program with LLDB**.
 The command builds with debug information and the owning workspace's
 `bit.project` and `bit.lock`, including when the open file belongs to a local
 dependency. The language extension declares breakpoint support for `.goose`.

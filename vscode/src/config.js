@@ -3,6 +3,29 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+const settingScopes = ['globalValue', 'workspaceValue', 'workspaceFolderValue',
+    'globalLanguageValue', 'workspaceLanguageValue', 'workspaceFolderLanguageValue'];
+const restrictedKeys = new Set(['compilerPath', 'entryFile', 'stdlibPath', 'runArguments']);
+
+function configuration(vscode, uri) {
+    const current = vscode.workspace.getConfiguration('sunbit', uri);
+    const legacy = vscode.workspace.getConfiguration('goose', uri);
+    return {
+        get(key, fallback) {
+            const own = current.inspect(key);
+            // Legacy keys can be present even when no installed extension
+            // declares them restricted. Only user values are eligible here.
+            if (!vscode.workspace.isTrusted && restrictedKeys.has(key)) {
+                return own?.globalValue ?? legacy.inspect(key)?.globalValue ?? fallback;
+            }
+            if (own && settingScopes.some(scope => own[scope] !== undefined)) return current.get(key, fallback);
+            const previous = legacy.inspect(key);
+            if (previous && settingScopes.some(scope => previous[scope] !== undefined)) return legacy.get(key, fallback);
+            return current.get(key, fallback);
+        }
+    };
+}
+
 function expand(value, folder, file) {
     return value.replace(/\$\{workspaceFolder\}/g, () => folder)
         .replace(/\$\{file\}/g, () => file);
@@ -35,7 +58,7 @@ function projectManifest(folder, compiler) {
 function settings(vscode, uri, definition = {}, taskFolder) {
     const workspaceFolder = taskFolder || vscode.workspace.getWorkspaceFolder(uri);
     const cwd = workspaceFolder ? workspaceFolder.uri.fsPath : path.dirname(uri.fsPath);
-    const config = vscode.workspace.getConfiguration('goose', taskFolder?.uri || uri);
+    const config = configuration(vscode, taskFolder?.uri || uri);
     const compiler = compilerPath(config.get('compilerPath', ''), cwd);
     const project = !definition.file && definition.action !== 'generateC'
         ? projectManifest(workspaceFolder, compiler) : undefined;
@@ -94,4 +117,4 @@ function stdlibDirectories(config, env = process.env) {
     return [...new Set(dirs)];
 }
 
-module.exports = { absolute, compilerPath, projectManifest, settings, argumentsFor, stdlibDirectories };
+module.exports = { absolute, compilerPath, configuration, projectManifest, settings, argumentsFor, stdlibDirectories };

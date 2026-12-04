@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install build dependencies, test, and package the Goose VS Code extension.
+"""Install build dependencies, test, and package the Sunbit VS Code extension.
 
 Run from any directory: python path/to/vscode/build_vsix.py
 Requires Node.js and npm on PATH; Python needs no extra packages.
@@ -48,7 +48,7 @@ def main():
         print(f"Could not run npm: {error}", file=sys.stderr)
         return 1
 
-    print(f"Built {HERE / 'goose-language.vsix'}")
+    print(f"Built {HERE / 'sunbit-language.vsix'}")
     return 0
 
 

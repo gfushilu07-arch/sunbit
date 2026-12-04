@@ -670,13 +670,13 @@ python test/run_tests.py
 python samples/run_samples.py
 ```
 
-For editing, the [VS Code extension](vscode/README.md) gives syntax
-highlighting, the compiler's language server (`goose lsp`: errors as you
+For editing, the [Sunbit VS Code extension](vscode/README.md) gives syntax
+highlighting, the compiler's language server (`bit lsp`: errors as you
 type, hover, go to definition, completion, rename, symbols) and one-key runs
 through the JIT:
 
 ```bash
-code --install-extension vscode/goose-language.vsix
+code --install-extension vscode/sunbit-language.vsix
 ```
 
 Other editors can run `goose lsp` themselves; [editors](docs/editors.md)

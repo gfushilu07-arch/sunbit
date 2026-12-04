@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
-  "name": "Goose",
-  "scopeName": "source.goose",
+  "name": "Sunbit",
+  "scopeName": "source.sunbit",
   "patterns": [
     { "include": "#comments" },
     { "include": "#strings" },
