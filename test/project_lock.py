@@ -56,9 +56,19 @@ def check(bit, work):
                     {"name": "mid", "kind": "path", "path": "local",
                      "requires": [{"name": "leaf", "url": url, "ref": "alias"}]}]}
     assert json.loads(original) == expected, original
+    inline = work / "inline consumer"
+    (inline / "tests").mkdir(parents=True)
+    (inline / "bit.project").write_text('format = 1; name = "inline"; entry = "main.goose";\n')
+    (inline / "main.goose").write_text(f'import leaf from "{url}@v1";\nfn main() {{ print(leaf::value()); }}\n')
+    (inline / "tests" / "pin_test.goose").write_text('import leaf;\nfn main() { assert(leaf::value() == 1); }\n')
+    run([bit, "lock"], inline)
+    pinned = (inline / "bit.lock").read_bytes()
     b = commit(2)
     git("tag", "-f", "v1", b)
     git("tag", "-f", "alias", b)
+    for backend in ("--jit", "--native"):
+        assert run([bit, "test", backend, "--offline"], inline).stdout.splitlines()[-1] == b"1 passed, 0 failed"
+    assert (inline / "bit.lock").read_bytes() == pinned
     run([bit, "lock", "--offline"], project)
     run([bit, "lock"], project)
     assert lock.read_bytes() == original

@@ -197,7 +197,11 @@ struct DeclaredPackage {
     PackageSource source;
     int pkg = 0;             // Its index in Ast::packages.
     int line = 0;            // Where the root declared it.
-    bool manifest = false;   // The declaration is still only in bit.project.
+    string declaration_file; // An external declaration, before the root declares the source itself.
+
+    string Location(const string &rootpath) const {
+        return cat(declaration_file.empty() ? rootpath : declaration_file, line ? cat(":", line) : "");
+    }
 };
 
 // An error at an import in the file named `file`: over the whole `import ...;`.
@@ -253,7 +257,22 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
     map<string, DeclaredPackage> declared;
     if (project)
         for (auto &[name, p] : project->packages)
-            declared.emplace(name, DeclaredPackage { p.source, -1, p.line, true });
+            declared.emplace(name, DeclaredPackage { p.source, -1, p.line, project->path });
+    // Tests replace the application entry. Restore its source-only direct imports
+    // from the checked lock, resolving path selections relative to the manifest.
+    if (resolution && resolution->mode == ProjectResolution::TestLock) {
+        for (const auto &edge : resolution->previous.roots) {
+            if (declared.contains(edge.name)) continue;
+            const auto &node = resolution->previous.packages.at(edge.name);
+            PackageSource source;
+            if (!node.path.empty()) {
+                source.ispath = true;
+                source.text = node.path;
+                source.dir = PackageDir(cat(DirOf(project->path), node.path));
+            } else source = GitPackageSource(node.url, node.ref);
+            declared.emplace(edge.name, DeclaredPackage { std::move(source), -1, 0, resolution->lockfile });
+        }
+    }
     // A package is its directory: every .goose file under its root is its
     // own, and its native part is built in a directory named by that root.
     // Two packages cannot share one; the program can share its root with one.
@@ -266,7 +285,7 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
     };
     // An unused manifest declaration never touches its source or native sidecar.
     auto select_release = [&](const string &name, DeclaredPackage &p) {
-        if (p.manifest && !p.source.ispath && p.source.url.empty())
+        if (!p.declaration_file.empty() && !p.source.ispath && p.source.url.empty())
             p.source = resolution->SelectRelease(name, project->packages.at(name));
     };
     auto materialize = [&](const string &name, DeclaredPackage &p) {
@@ -392,23 +411,23 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                     if (it != declared.end()) select_release(imp.path, it->second);
                     if (fileidx == 0) {
                         // The root declares the package, and imports its entry.
-                        if (it != declared.end() && !it->second.manifest)
+                        if (it != declared.end() && it->second.declaration_file.empty())
                             ImportError(filename, imp, cat("the package ", imp.path,
                                                                 " is declared twice"));
                         if (it == declared.end()) {
                             it = declared.emplace(imp.path, DeclaredPackage { src, -1, imp.line.line }).first;
                         } else {
                             auto &d = it->second;
-                            bool release = !project->packages.at(imp.path).registry.empty();
+                            bool release = d.declaration_file == project->path && !project->packages.at(imp.path).registry.empty();
                             if (!SameSource(d.source, src) || (!release && d.source.ref != src.ref))
                                 ImportError(filename, imp, cat(imp.path, " from ", src.text,
-                                    " conflicts with ", project->path, ":", d.line,
+                                    " conflicts with ", d.Location(rootpath),
                                     " declaring ", d.source.text));
                             if (release && d.source.ref != src.ref) {
                                 materialize(it->first, d);
                                 resolution->CheckRef("", imp.path, src);
                             }
-                            d.manifest = false;
+                            d.declaration_file.clear();
                             d.line = imp.line.line;
                         }
                     } else {
@@ -432,8 +451,7 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                         ImportError(filename, imp,
                                     cat(ast.packages[pkg].name, " needs the package ", imp.path,
                                         " from ", src.text, ", which ",
-                                        it->second.manifest ? project->path : rootpath, ":",
-                                        it->second.line, " declared from a different source, ",
+                                        it->second.Location(rootpath), " declared from a different source, ",
                                         it->second.source.text));
                     } else if (fileidx != 0 && it->second.source.ref != src.ref) {
                         if (resolution) {
@@ -442,8 +460,7 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                         } else {
                             ast.Warn(LocOf(imp.line),
                                      cat(ast.packages[pkg].name, " needs the package ", imp.path,
-                                         " at ", src.ref, ", which ", it->second.manifest ? project->path : rootpath,
-                                         ":", it->second.line, " declares at ", it->second.source.ref));
+                                         " at ", src.ref, ", which ", it->second.Location(rootpath), " declares at ", it->second.source.ref));
                         }
                     }
                     imppkg = materialize(it->first, it->second);

@@ -69,6 +69,26 @@ def check(bit, work):
     assert suite("--native").stdout.splitlines()[-1] == b"3 passed, 0 failed"
     threaded.unlink()
 
+    # An inline declaration in the application is still a locked direct import
+    # for tests whose entry point lives in another directory.
+    config = manifest.read_bytes()
+    entry = sources / "main.goose"
+    app = entry.read_bytes()
+    entry.write_text('import dep from "../dep";\nimport logic;\nfn main() { print(logic::value()); }\n')
+    manifest.write_bytes(config.replace(b'["dep", "dep"], ', b''))
+    run([bit, "lock", "--offline"], cwd=project, env=env)
+    assert lock.read_bytes() == original
+    direct = tests / "inline_test.goose"
+    for declaration in ('import dep;', 'import dep from "../dep";'):
+        direct.write_text(declaration + "\nfn main() { assert(dep::value() == 42); }\n")
+        assert suite().stdout.splitlines()[-1] == b"3 passed, 0 failed"
+    direct.write_text('import dep from "../extra";\nfn main() {}\n')
+    assert b"bit.lock" in suite(code=1).stderr
+    assert lock.read_bytes() == original
+    direct.unlink()
+    manifest.write_bytes(config)
+    entry.write_bytes(app)
+
     # A concurrent lock publication can happen after preflight. Even a
     # byte-compatible reformat is another snapshot of the project's inputs.
     changer = tests / "zz_change_test.goose"

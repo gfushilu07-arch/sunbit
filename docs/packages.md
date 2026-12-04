@@ -56,7 +56,8 @@ compiler, including tests that start threads.
 The runner checks the application first, then runs regular `*_test.goose`
 files in filename order. Each gets its own process and the manifest directory
 as its working directory. Plain imports can use modules next to the application
-entry and locked direct dependencies. Relative imports such as `import .helper;`
+entry and locked direct dependencies, including packages declared with
+`import name from "source";` in the application entry. Relative imports such as `import .helper;`
 look beside the test. Subdirectories can hold fixtures. Symlinked entries are
 skipped, and `tests/` itself must be a directory if present. A Unix test
 filename containing a literal backslash produces a discovery error.
