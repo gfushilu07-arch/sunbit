@@ -63,8 +63,8 @@ async function activate(context) {
                 checkStatus.tooltip = 'Starting the Sunbit language server.';
             } else {
                 let errors = 0;
-                for (const [, items] of vscode.languages.getDiagnostics()) {
-                    errors += items.filter(item => item.source === 'Sunbit' && item.severity === vscode.DiagnosticSeverity.Error).length;
+                for (const [, items] of server.client.diagnostics || []) {
+                    errors += items.filter(item => item.severity === vscode.DiagnosticSeverity.Error).length;
                 }
                 if (errors) {
                     checkStatus.text = `$(error) Sunbit: ${errors} error${errors === 1 ? '' : 's'}`;
@@ -422,7 +422,7 @@ async function activate(context) {
             new vscode.ProcessExecution(config.compiler, argumentsFor(definition.action, config), { cwd: config.cwd }), '$sunbit');
         // VS Code reserves isDefault for tasks.json. Contribute JIT as our only
         // build task; explicit Check/Generate C tasks remain in Tasks: Run Task.
-        if (definition.action === 'run') task.group = vscode.TaskGroup.Build;
+        if (languageOwner && definition.action === 'run') task.group = vscode.TaskGroup.Build;
         task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, panel: vscode.TaskPanelKind.Dedicated, clear: true };
         return task;
     }

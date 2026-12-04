@@ -91,6 +91,7 @@ async function run() {
     if (coexist) {
         const tasks = await vscode.tasks.fetchTasks({ type: 'sunbit' });
         const task = tasks.find(item => item.definition.action === 'run' && item.scope?.uri.fsPath === folders[0].uri.fsPath);
+        assert.notEqual(task.group?.id, vscode.TaskGroup.Build.id, 'Goose owns the implicit build shortcut when both extensions run');
         const { stdout } = await exec(task.execution.process, task.execution.args, { cwd: task.execution.options.cwd });
         assert.equal(stdout.trim(), '41');
         assert.equal(api.server().status, 'off');
