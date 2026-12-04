@@ -3,7 +3,7 @@ import file;
 import os;
 import sha256;
 
-let usage = "usage: sumcheck [MANIFEST]\n";
+let usage = "usage: sumcheck [--only NAME] [MANIFEST]\n";
 const record_limit = 8192;
 let newline = byte_set("\n");
 
@@ -68,26 +68,39 @@ fn check_file(directory: const u8[:], name: const u8[:], expected: u8[32]) -> i6
     return 1;
 }
 
-fn check_line(line: const u8[:], manifest: const u8[:], directory: const u8[:], number: i64) -> i64 {
-    var expected: u8[32] = [0; 32];
-    if line.len > record_limit || !decode_record(line, expected) {
-        write_stderr(str("sumcheck: ", manifest, ":", number, ": invalid checksum record\n"));
-        return 2;
-    }
-    return check_file(directory, line[66..], expected);
-}
-
-fn check_manifest(reader: own file::Reader, manifest: const u8[:], directory: const u8[:]) -> i64 {
+fn check_manifest(reader: own file::Reader, manifest: const u8[:], directory: const u8[:], only: const u8[:]) -> i64 {
     var bytes: u8[>..] = [];
     var line:  u8[>..] = [];
     var number = 1;
     var status = 0;
+    var found = false;
+    var selected: u8[32] = [0; 32];
+
+    fn check_line(record: const u8[:]) -> i64 {
+        var expected: u8[32] = [0; 32];
+        if record.len > record_limit || !decode_record(record, expected) {
+            write_stderr(str("sumcheck: ", manifest, ":", number, ": invalid checksum record\n"));
+            return 2;
+        }
+        let name = record[66..];
+        if only.len == 0 { return check_file(directory, name, expected); }
+        if name == only {
+            if found {
+                write_stderr(str("sumcheck: ", manifest, ":", number, ": duplicate entry for ", only, "\n"));
+                return 2;
+            }
+            selected = expected;
+            found = true;
+        }
+        return 0;
+    }
+
     loop {
         bytes.resize(0, 0);
         let n = file::read_into(reader, bytes, 8192);
         if n < 0 { write_stderr(str("sumcheck: ", manifest, ": read failed\n")); status = 2; break; }
         if n == 0 {
-            if line.len != 0 { status = max(status, check_line(line, manifest, directory, number)); }
+            if line.len != 0 { status = max(status, check_line(line)); }
             else if number == 1 { write_stderr(str("sumcheck: ", manifest, ": empty manifest\n")); status = 2; }
             break;
         }
@@ -101,7 +114,7 @@ fn check_manifest(reader: own file::Reader, manifest: const u8[:], directory: co
             if lf < 0 { break; }
             var end = line.len;
             if end > 0 && line[end - 1] == '\r' { end -= 1; }
-            status = max(status, check_line(line[..end], manifest, directory, number));
+            status = max(status, check_line(line[..end]));
             line.resize(0, 0);
             number += 1;
             at += lf + 1;
@@ -109,10 +122,12 @@ fn check_manifest(reader: own file::Reader, manifest: const u8[:], directory: co
     }
     let closed = file::close(take reader);
     if closed != 0 { write_stderr(str("sumcheck: ", manifest, ": close failed (", closed, ")\n")); return 2; }
-    return status;
+    if only.len == 0 || status != 0 { return status; }
+    if !found { write_stderr(str("sumcheck: ", manifest, ": no entry for ", only, "\n")); return 1; }
+    return check_file(directory, only, selected);
 }
 
-fn verify(manifest: const u8[:]) -> i64 {
+fn verify(manifest: const u8[:], only: const u8[:] = "") -> i64 {
     // Accept portable slash paths and Windows separators for the manifest argument.
     var path: u8[>..] = [];
     var prefix = 0;
@@ -126,7 +141,7 @@ fn verify(manifest: const u8[:]) -> i64 {
     }
     match file::open_reader(path) {
         OpenError error => { write_stderr(str("sumcheck: ", manifest, ": cannot open (", error, ")\n")); return 2; },
-        Opened reader => { return check_manifest(take reader, manifest, path[..prefix]); },
+        Opened reader => { return check_manifest(take reader, manifest, path[..prefix], only); },
     }
 }
 
@@ -135,6 +150,13 @@ fn main() {
     var status = 0;
     if argv.len == 2 && argv[1] == "--help" { write_stdout(usage); }
     else if argv.len == 1 { status = verify("SHA256SUMS"); }
+    else if argv.len >= 2 && argv[1] == "--only" {
+        if argv.len < 3 || argv.len > 4 || !valid_name(argv[2]) { write_stderr(usage); status = 2; }
+        else {
+            let manifest: const u8[:] = if argv.len == 4 { argv[3] } else { "SHA256SUMS" };
+            status = verify(manifest, argv[2]);
+        }
+    }
     else if argv.len == 2 { status = verify(argv[1]); }
     else { write_stderr(usage); status = 2; }
     if !flush_stdout_checked() { write_stderr("sumcheck: cannot write stdout\n"); status = 2; }

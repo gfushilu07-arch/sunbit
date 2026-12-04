@@ -25,7 +25,9 @@ cache in `~/.sunbit`. The `goose` compatibility command uses `GOOSE_HOME`.
 The [logq guide](examples/logq/README.md) includes file and pipeline examples.
 [packidx](examples/packidx/README.md) uses a Sunbit source package to look up
 object offsets in Git pack indexes. The [sumcheck project](examples/sumcheck/README.md)
-verifies all assets listed in a release’s `SHA256SUMS` from any working directory.
+verifies assets listed in a release’s `SHA256SUMS` from any working directory.
+With a previously built verifier that lists `--only` in its help, run
+`sumcheck --only ARCHIVE SHA256SUMS` to check just the downloaded archive.
 The [unpacked candidate guide](docs/packages.md#use-an-unpacked-candidate-for-a-new-project)
 covers creating a project, running its tests and building the verifier offline.
 

@@ -63,9 +63,12 @@ def check_sumcheck(exe, project=PROJECT, *, jit=True):
                     raise RuntimeError(f"sumcheck {args}: exit {r.returncode}, stdout {r.stdout!r}, "
                                        f"stderr {r.stderr!r}")
 
-            usage = b"usage: sumcheck [MANIFEST]\n"
+            usage = b"usage: sumcheck [--only NAME] [MANIFEST]\n"
             expect(["--help"], 0, usage)
             expect(["a", "b"], 2, b"", usage)
+            for invalid in (["--only"], ["--only", ""], ["--only", "../empty"],
+                            ["--only", "NUL"], ["--only", "empty", manifest, "extra"]):
+                expect(invalid, 2, b"", usage)
             expect(["missing.sums"], 2, b"", b"sumcheck: missing.sums: cannot open (", error_prefix=True)
             expect(["C:manifest"], 2, b"", b"sumcheck: C:manifest: use an absolute drive path\n")
             archive.write_bytes(data)
@@ -81,14 +84,28 @@ def check_sumcheck(exe, project=PROJECT, *, jit=True):
                 (assets / ordinary).write_bytes(b"")
                 sums.write_bytes(record(b"", ordinary.encode()))
                 expect([manifest], 0, ordinary.encode() + b": OK\n")
+            select = ["--only", name, manifest]
+            missing = record(b"", b"absent.zip")
+            sums.write_bytes(missing + b"\r\n" + empty + b"\r\n" + valid)
+            expect(select, 0, filename + b": OK\n")
+            expect(["--only", name], 0, filename + b": OK\n", cwd=assets)
+            expect(["--only", "Empty", manifest], 1, b"", f"sumcheck: {manifest}: no entry for Empty\n".encode())
+            expect(["--only", "absent.zip", manifest], 1, b"absent.zip: FAILED\n",
+                   b"sumcheck: absent.zip: cannot open (", error_prefix=True)
+            for duplicate in (valid, record(b"other bytes", filename)):
+                sums.write_bytes(valid + b"\n" + missing + b"\n" + duplicate)
+                expect(select, 2, b"", f"sumcheck: {manifest}:3: duplicate entry for {name}\n".encode())
+            for number, lines in ((1, [b"bad", valid]), (2, [valid, b"bad"])):
+                sums.write_bytes(b"\n".join(lines))
+                expect(select, 2, b"", f"sumcheck: {manifest}:{number}: invalid checksum record\n".encode())
             # A valid record spans the 8192-byte manifest read boundary.
             sums.write_bytes((empty + b"\n") * 120)
             expect([manifest], 0, b"empty: OK\n" * 120)
             # Missing archive, one changed byte in a later block, then a good record.
             archive.write_bytes(data[:65536] + b"X" + data[65537:])
-            missing = record(b"", b"absent.zip")
             sums.write_bytes(missing + b"\n" + valid + b"\n" + empty + b"\n")
             failed = b"absent.zip: FAILED\n" + filename + b": FAILED\nempty: OK\n"
+            expect(select, 1, filename + b": FAILED\n")
             expect([manifest], 1, failed, b"sumcheck: absent.zip: cannot open (", error_prefix=True)
 
             bad = [b"", b"0" * 63 + b"  empty", b"z" + empty[1:], empty[:64] + b" ?empty",
