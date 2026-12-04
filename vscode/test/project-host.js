@@ -134,6 +134,31 @@ async function run() {
         assert.equal(diagnostics.range.start.line + 1, cli.line);
         assert.equal(await fs.realpath(path.resolve(cwd, cli.file)), await fs.realpath(helper.fsPath));
     }
+    // A folder-scoped launch can explicitly target a file in the other root.
+    const external = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(folders[1].uri, 'solo.goose'));
+    const edit = new vscode.WorkspaceEdit();
+    edit.insert(external.uri, new vscode.Position(0, 0), '// unsaved launch input\n');
+    assert.ok(await vscode.workspace.applyEdit(edit));
+    let launch, terminated;
+    const tracker = vscode.debug.registerDebugAdapterTrackerFactory('lldb-dap', {
+        createDebugAdapterTracker: () => ({
+            onWillReceiveMessage(msg) { if (msg.command === 'launch') launch = msg.arguments; }
+        })
+    });
+    const listener = vscode.debug.onDidTerminateDebugSession(session => { terminated = session; });
+    try {
+        await vscode.debug.startDebugging(folders[0], {
+            type: 'goose', request: 'launch', mode: 'native', name: 'Run standalone without debugging', program: external.uri.fsPath
+        }, { noDebug: true });
+        await until(() => launch && terminated, 'standalone native run');
+        assert.equal(launch.noDebug, true);
+        assert.equal(external.isDirty, false);
+        assert.equal(await fs.readFile(external.uri.fsPath, 'utf8'), external.getText());
+        await until(async () => !(await fs.stat(launch.program).catch(() => undefined)), 'temporary executable cleanup');
+    } finally {
+        listener.dispose();
+        tracker.dispose();
+    }
     console.log('Two workspace roots passed locked commands, explicit file, native breakpoints and CLI diagnostics');
 }
 module.exports = { run };

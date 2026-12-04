@@ -24,7 +24,7 @@ def run(args, root, restricted):
     workspace = root / "projects.code-workspace"
     workspace.write_text(json.dumps({
         "folders": [{"path": name} for name in folders],
-        "settings": {"goose.compilerPath": "" if restricted else str(args.bit), "goose.entryFile": "solo.goose",
+        "settings": {"debug.saveBeforeStart": "none", "goose.compilerPath": "" if restricted else str(args.bit), "goose.entryFile": "solo.goose",
                      "goose.checkOnSave": restricted, "goose.useLanguageServer": restricted,
                      "lldb-dap.executable-path": str(args.lldb_dap)},
     }))

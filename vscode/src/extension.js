@@ -415,7 +415,7 @@ async function activate(context) {
 
     // Build a fresh executable for each session, including when two windows
     // debug the same target. LLDB needs its executable and symbols until exit.
-    async function debugProgram(config) {
+    async function debugProgram(config, noDebug = false) {
         const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sunbit-debug-'));
         const program = path.join(dir, process.platform === 'win32' ? 'program.exe' : 'program');
         const cleanup = () => fs.rm(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 })
@@ -435,7 +435,7 @@ async function activate(context) {
             started = await vscode.debug.startDebugging(config.workspaceFolder, {
                 type: 'lldb-dap', request: 'launch', name: 'Debug ' + path.basename(config.cwd),
                 program, cwd: config.cwd, args: config.runArguments
-            });
+            }, { noDebug });
         } catch (error) {
             output.appendLine([error.stdout, error.stderr].filter(Boolean).join('\n') || error.message);
             output.show(true);
@@ -464,7 +464,7 @@ async function activate(context) {
     const launchProvider = {
         provideDebugConfigurations: launchConfigurations,
         resolveDebugConfiguration(_folder, config) {
-            return { ...jitLaunch, ...config, noDebug: config.mode !== 'native' };
+            return { ...jitLaunch, ...config, noDebug: config.mode === 'native' ? config.noDebug : true };
         },
         async resolveDebugConfigurationWithSubstitutedVariables(folder, config) {
             if (!vscode.workspace.isTrusted) return undefined;
@@ -493,7 +493,11 @@ async function activate(context) {
             if (config.program) definition.file = uri.fsPath;
             const target = settings(vscode, uri, definition, folder);
             if (!await saveInputs(target.cwd)) return undefined;
-            if (config.mode === 'native') await debugProgram(target);
+            if (config.program) {
+                const sourceFolder = vscode.workspace.getWorkspaceFolder(uri)?.uri.fsPath || path.dirname(uri.fsPath);
+                if (sourceFolder !== target.cwd && !await saveInputs(sourceFolder)) return undefined;
+            }
+            if (config.mode === 'native') await debugProgram(target, config.noDebug);
             else await vscode.tasks.executeTask(makeTask(definition, uri, folder));
             return undefined;
         }
