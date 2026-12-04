@@ -65,7 +65,7 @@ def check_withdrawal(bit, projects, index, base, env):
     marker = index / "yanked/packindex/1.0.0.json"
     marker.parent.mkdir(parents=True)
     marker.write_text('{"name":"packindex","version":"1.0.0"}\n', encoding="utf-8")
-    run(["git", "add", "yanked"], cwd=index, env=env)
+    run(["git", "add", "--force", "--", marker.relative_to(index)], cwd=index, env=env)
     run(["git", "-c", "user.name=Sunbit", "-c", "user.email=examples@sunbit.invalid",
          "commit", "-qm", "Withdraw packindex 1.0.0"], cwd=index, env=env)
     review = run([sys.executable, "tools/check_registry.py", "--base", base], cwd=index, env=env)
@@ -77,7 +77,8 @@ def check_withdrawal(bit, projects, index, base, env):
         shutil.copyfile(projects / "packstat" / name, fresh / name)
     settings = {**env, "SUNBIT_HOME": str(projects / "fresh cache"), "GIT_ALLOW_PROTOCOL": "file"}
     rejected = run([bit, "lock"], cwd=fresh, env=settings, code=1)
-    assert b"registry release packindex@1.0.0 was withdrawn at " in rejected.stderr, rejected
+    withdrawn_at = run(["git", "rev-parse", "HEAD"], cwd=index, env=env).stdout.strip()
+    assert b"registry release packindex@1.0.0 was withdrawn at " + withdrawn_at in rejected.stderr, rejected
     assert not (fresh / "bit.lock").exists()
     print(f"Fresh lock after withdrawal: exit {rejected.returncode}; {review.stdout.decode().strip()}")
 
