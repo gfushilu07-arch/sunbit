@@ -28,6 +28,7 @@ inline vector<string> ProjectTestsIn(const string &root) {
 
 inline int RunProjectTests(const string &exe, const vector<string> &args) {
     string manifest, backend;
+    set<string> selected;
     bool offline = false;
     for (size_t i = 0; i < args.size(); ++i) {
         const auto &arg = args[i];
@@ -36,7 +37,17 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
         else if (arg == "--offline") offline = true;
         else if (arg == "--locked") continue;
         else if ((arg == "--native" || arg == "--jit") && (backend.empty() || backend == arg)) backend = arg;
-        else {
+        else if (!arg.starts_with("-")) {
+            auto path = ForwardSlashes(arg);
+            string_view entry = path;
+            if (entry.starts_with("./")) entry.remove_prefix(2);
+            constexpr string_view prefix = "tests/";
+            if (!entry.starts_with(prefix) || !ProjectTestName(entry.substr(prefix.size()))) {
+                fprintf(stderr, "bit test: expected tests/NAME_test.goose, got '%s'\n", arg.c_str());
+                return 1;
+            }
+            selected.emplace(entry.substr(prefix.size()));
+        } else {
             fprintf(stderr, "bit test: invalid or conflicting argument %s (see bit help test)\n", arg.c_str());
             return 1;
         }
@@ -62,6 +73,13 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
         if (invoke(check) != 0) return 1;
 
         auto entries = ProjectTestsIn(root);
+        if (!selected.empty()) {
+            for (const auto &name : selected) {
+                if (!binary_search(entries.begin(), entries.end(), name))
+                    throw CompileError { cat("test entry not found: tests/", name) };
+            }
+            entries.assign(selected.begin(), selected.end());
+        }
         size_t failed = 0;
         for (const auto &name : entries) {
             bool native = backend == "--native";

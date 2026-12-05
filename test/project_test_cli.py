@@ -18,6 +18,7 @@ def check(bit, work):
                    cwd=work, env=env, code=code)
 
     assert suite().stdout.splitlines() == [b"0 passed, 0 failed"]
+    assert b"test entry not found: tests/missing_test.goose" in suite("tests/missing_test.goose", code=1).stderr
     (project / "bit.lock").unlink()
     assert b"bit.lock" in suite(code=1).stderr
 
@@ -58,10 +59,23 @@ def check(bit, work):
         assert b"literal backslash" in denied.stderr and not denied.stdout
         unusable.unlink()
         (tests / "linked_test.goose").symlink_to(tests / "nested" / "unselected_test.goose")
+        assert b"test entry not found: tests/linked_test.goose" in suite("tests/linked_test.goose", code=1).stderr
+    (tests / "directory_test.goose").mkdir()
+    assert b"test entry not found: tests/directory_test.goose" in suite("tests/directory_test.goose", code=1).stderr
+    for path in ("tests/nested/unselected_test.goose", "tests/helper.goose", "../tests/simple_test.goose",
+                 str(tests / "simple_test.goose")):
+        denied = suite(path, code=1)
+        assert b"expected tests/NAME_test.goose" in denied.stderr and not denied.stdout, denied
     for backend in ("--jit", "--native"):
         ok = suite(backend)
         assert ok.stdout.splitlines() == [b"ok tests/simple_test.goose", b"ok tests/z_pass_test.goose",
                                           b"2 passed, 0 failed"], ok
+
+    spaced = tests / "parser cases_test.goose"
+    spaced.write_text("fn main() { assert(true); }\n")
+    single = run([bit, "test", "tests/parser cases_test.goose", "--offline"], cwd=project, env=env)
+    assert single.stdout.splitlines() == [b"ok tests/parser cases_test.goose", b"1 passed, 0 failed"], single
+    spaced.unlink()
 
     threaded = tests / "worker_test.goose"
     threaded.write_text("thread_fn worker() {}\nfn main() { thread_wait(thread_spawn(worker)); }\n")
@@ -93,10 +107,14 @@ def check(bit, work):
     # byte-compatible reformat is another snapshot of the project's inputs.
     changer = tests / "zz_change_test.goose"
     changer.write_text('import os;\nfn main() { assert(append_file("bit.lock", "\\n")); }\n')
-    changed = suite(code=1)
-    assert b"manifest or lock changed" in changed.stderr and b"passed," not in changed.stdout, changed
-    assert lock.read_bytes() == original + b"\n"
-    lock.write_bytes(original)
+    denied = suite("tests/zz_change_test.goose", "tests/zzz_missing_test.goose", code=1)
+    assert b"tests/zzz_missing_test.goose" in denied.stderr and not denied.stdout, denied
+    assert lock.read_bytes() == original
+    for selection in ([], ["tests/zz_change_test.goose"]):
+        changed = suite(*selection, code=1)
+        assert b"manifest or lock changed" in changed.stderr and b"passed," not in changed.stdout, changed
+        assert lock.read_bytes() == original + b"\n"
+        lock.write_bytes(original)
     changer.unlink()
 
     (tests / "a_assert_test.goose").write_text("import dep;\nfn main() {\n    assert(dep::value() == 0);\n}\n")
@@ -105,6 +123,11 @@ def check(bit, work):
     (tests / "d_unlocked_test.goose").write_text("import extra;\nfn main() { print(extra::value()); }\n")
     (tests / "e_transitive_test.goose").write_text("import leaf;\nfn main() { print(leaf::value()); }\n")
     for flags in ([], ["--native"]):
+        selected = suite("./tests/z_pass_test.goose", *flags, r"tests\simple_test.goose", "tests/z_pass_test.goose")
+        assert selected.stdout.splitlines() == [b"ok tests/simple_test.goose", b"ok tests/z_pass_test.goose",
+                                                b"2 passed, 0 failed"], selected
+        single = suite("tests/c_exit_test.goose", *flags, code=1)
+        assert single.stdout.splitlines() == [b"FAIL tests/c_exit_test.goose (exit 7)", b"0 passed, 1 failed"], single
         failed = suite(*flags, code=1)
         lines = failed.stdout.splitlines()
         assert [line.split()[1] for line in lines[:-1]] == [
@@ -120,6 +143,8 @@ def check(bit, work):
     (sources / "main.goose").write_text("fn main() {}\n")
     stale = suite(code=1)
     assert b"stale" in stale.stderr and b"passed" not in stale.stdout, stale
+    stale = suite("tests/simple_test.goose", code=1)
+    assert b"stale" in stale.stderr and not stale.stdout, stale
     assert lock.read_bytes() == original
 
 

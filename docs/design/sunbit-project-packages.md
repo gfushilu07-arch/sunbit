@@ -144,7 +144,7 @@ Cargo 在 `rust-1.90.0` 的 `cargo init` 中会探测现有源文件来选择目
 
 ### 应用作者的工程测试
 
-`bit test [--project FILE] [--locked] [--offline] [--jit | --native]` 先检查应用及其现有锁，再按文件名顺序运行清单旁 `tests/` 直属的 `*_test.goose` 普通文件。每个文件是带 `fn main()` 的独立程序；子目录可放夹具，符号链接不参加自动发现。测试进程从清单目录启动，普通模块导入从应用入口目录解析，相对导入从测试文件所在目录解析。
+`bit test [--project FILE] [--locked] [--offline] [--jit | --native] [TEST_FILE ...]` 先检查应用及其现有锁，再按文件名顺序运行清单旁 `tests/` 直属的 `*_test.goose` 普通文件。每个文件是带 `fn main()` 的独立程序；子目录可放夹具，符号链接不参加自动发现。测试进程从清单目录启动，普通模块导入从应用入口目录解析，相对导入从测试文件所在目录解析。
 
 默认使用 JIT，线程等需要系统 C 编译器的测试可选原生模式。每个入口独立运行，单个程序的编译错误、断言或非零退出不会阻止其余入口。继续使用语言已有的 `assert` 和源位置。报告逐项结果和通过／失败计数，全部通过或零项时退出 0，参数、工程、发现、编译或运行失败退出 1。缺失锁或过期锁即使在零测试时也报错。
 
@@ -153,6 +153,12 @@ Cargo 在 `rust-1.90.0` 的 `cargo init` 中会探测现有源文件来选择目
 Cargo 随 Rust 1.90 发布的集成测试按目录发现独立目标；Go 1.25 按后缀识别测试源码并隔离测试进程。Go 作者对分项失败的讨论强调，单个失败之后仍要看见其余用例的结果。Sunbit 结合固定目录和后缀，直接复用现有编译器、断言和系统进程，无需增加框架依赖。[Cargo 目标规则](https://github.com/rust-lang/cargo/blob/rust-1.90.0/src/doc/src/reference/cargo-targets.md#integration-tests) · [Go 1.25 测试驱动](https://github.com/golang/go/blob/go1.25.0/src/cmd/go/internal/test/test.go) · [Go 作者关于分项测试的说明](https://go.dev/blog/subtests)
 
 2025 年关于顺序依赖测试的实证研究通过重排测试暴露了共享状态的影响。Sunbit 的进程隔离覆盖内存和退出状态；各入口仍共享工程目录，写磁盘的测试须自行管理夹具。[论文原文](https://arxiv.org/abs/2501.12680)
+
+#### 按失败报告中的路径重跑 · 2026-12-05
+
+Deno 2.4.0 的测试命令接受一个或多个文件路径。Cargo 随 Rust 1.90 提供的 `--test NAME` 按集成测试目标名选择。Sunbit 的报告已经打印入口路径，直接接受 `tests/parser_test.goose` 可让作者复制失败项重跑。选择只涉及驱动层，沿用现有的发现规则、进程和锁校验。[Deno 命令定义](https://github.com/denoland/deno/blob/v2.4.0/cli/args/flags.rs) · [Cargo 测试命令](https://github.com/rust-lang/cargo/blob/rust-1.90.0/src/doc/man/cargo-test.md)
+
+路径以清单目录为基准，接受开头的 `./` 和反斜杠分隔符，按发现时的文件名精确匹配。驱动先核对全部请求，再将去重后的入口按原套件顺序交给测试进程。即使同时传入有效和缺失入口，也能在任何测试写入夹具之前报告错误。回归覆盖工程外调用、逆序重复选择、双后端失败计数、缺失入口、运行中锁变更和过期锁。[工程测试验收](../../test/project_test_cli.py)
 
 ### 查询锁定依赖及其来源
 
