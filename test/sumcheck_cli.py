@@ -67,7 +67,8 @@ def check_sumcheck(exe, project=PROJECT, *, jit=True):
             expect(["--help"], 0, usage)
             expect(["a", "b"], 2, b"", usage)
             for invalid in (["--only"], ["--only", ""], ["--only", "../empty"],
-                            ["--only", "NUL"], ["--only", "empty", manifest, "extra"]):
+                            ["--only", "NUL"], ["--only", "x" * (8192 - 66 + 1)],
+                            ["--only", "empty", manifest, "extra"]):
                 expect(invalid, 2, b"", usage)
             expect(["missing.sums"], 2, b"", b"sumcheck: missing.sums: cannot open (", error_prefix=True)
             expect(["C:manifest"], 2, b"", b"sumcheck: C:manifest: use an absolute drive path\n")
@@ -92,6 +93,16 @@ def check_sumcheck(exe, project=PROJECT, *, jit=True):
             expect(["--only", "Empty", manifest], 1, b"", f"sumcheck: {manifest}: no entry for Empty\n".encode())
             expect(["--only", "absent.zip", manifest], 1, b"absent.zip: FAILED\n",
                    b"sumcheck: absent.zip: cannot open (", error_prefix=True)
+            # U+FFFD is a valid filename character; malformed encodings are not.
+            replacement = "a�归档"
+            (assets / replacement).write_bytes(b"")
+            sums.write_bytes(record(b"", replacement.encode()) + b"\n")
+            expect(["--only", replacement, manifest], 0, replacement.encode() + b": OK\n")
+            for malformed in (b"\xff", b"\xc0\xaf", b"\xed\xa0\x80", b"\xf0\x9f\x92", b"\xf4\x90\x80\x80"):
+                sums.write_bytes(valid + b"\n" + record(b"", b"name-" + malformed))
+                error = f"sumcheck: {manifest}:2: invalid checksum record\n".encode()
+                expect(select, 2, b"", error)
+                expect([manifest], 2, filename + b": OK\n", error)
             for duplicate in (valid, record(b"other bytes", filename)):
                 sums.write_bytes(valid + b"\n" + missing + b"\n" + duplicate)
                 expect(select, 2, b"", f"sumcheck: {manifest}:3: duplicate entry for {name}\n".encode())

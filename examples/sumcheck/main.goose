@@ -26,10 +26,20 @@ fn reserved_device(name: const u8[:]) -> bool {
 
 let forbidden = byte_set("<>:\"/\\|?*");
 fn valid_name(name: const u8[:]) -> bool {
-    if name.len == 0 { return false; }
+    if name.len == 0 || name.len > record_limit - 66 { return false; }
     let last = name[name.len - 1];
     if last == '.' || last == ' ' || find_any(name, forbidden) >= 0 { return false; }
-    for c in name { if c < 32 || c == 127 { return false; } }
+    var ascii_only = true;
+    for c in name {
+        if c < 32 || c == 127 { return false; }
+        if c >= 128 { ascii_only = false; }
+    }
+    if !ascii_only {
+        // A real U+FFFD round-trips. An invalid byte sequence does not.
+        var encoded: u8[>..] = [];
+        each_utf8(name) { push_utf8(encoded, it); };
+        if encoded != name { return false; }
+    }
     return !reserved_device(name);
 }
 
