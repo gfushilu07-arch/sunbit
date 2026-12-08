@@ -1,0 +1,28 @@
+render 1 at 0
+child sees 1
+child cleanup
+suffix
+497
+render 1 at 0
+child sees 1
+child cleanup
+suffix
+497
+parent cleanup
+Completed { Unit.Value }
+render 1 at 0
+child sees 1
+child cleanup
+parent cleanup
+Cancelled { 2 }
+calls 1
+child sees 0
+child cleanup
+render 1 at 1
+94
+Completed { Unit.Value }
+render 1 at 5
+child sees 1
+child cleanup
+Cancelled { 2 }
+buffer base:4 calls 1

@@ -19,6 +19,8 @@ struct CoroutineLowering {
     unordered_map<VarDef *, string_view> fields;
     unordered_map<VarDef *, TypeExpr *> coldslots;
     unordered_map<const Node *, string_view> operands;
+    unordered_map<FnSpec *, string_view> childslots;
+    vector<size_t> matchslots;
     vector<Block *> states;
     set<int> continuations;
     map<int, vector<Defer *>> suspendedcleanups;
@@ -358,8 +360,15 @@ struct CoroutineLowering {
             push->args.push_back(Copy(y->value));
             return Deliver(l, 0, push, resume);
         }
-        auto slot = ast.Intern(cat("#child", layout->fields.size()));
-        AddField(slot, childtype, l);
+        // This parent polls one inline child at a time. Its poll PC selects
+        // that child's close on cancellation; normal completion closes it
+        // before control can reach another await. Named cold tasks live in
+        // their own fields until transferred here.
+        auto &slot = childslots[childtype->struc->st->coroframe];
+        if (slot.empty()) {
+            slot = ast.Intern(cat("#child", layout->fields.size()));
+            AddField(slot, childtype, l);
+        }
         auto drive = [&](SFunction *fn, bool consume) {
             auto c = ast.New<Call>(l, Id(l, fn->qname));
             c->taskdriver = fn;
@@ -525,6 +534,18 @@ struct CoroutineLowering {
         return name;
     }
 
+    // The dispatch consumes the scrutinee before entering any suspending
+    // arm. Its by-value binder, including one used by defer, has separate
+    // storage. An ordinary expression result can still be live here.
+    string_view MatchScratch(TypeExpr *t, Line l) {
+        if (!tc.IsFlat(t)) return Scratch(t, l);
+        for (auto i : matchslots)
+            if (tc.TypeEq(layout->fields[i].type, t)) return layout->fields[i].name;
+        auto slot = Scratch(t, l);
+        matchslots.push_back(layout->fields.size() - 1);
+        return slot;
+    }
+
     bool HasAwait(Node *n) {
         if (!n || operands.count(n) || Is<FnDecl>(n) || Is<FunVal>(n)) return false;
         if (auto y = Is<Yield>(n); y && y->awaits) return true;
@@ -638,6 +659,11 @@ struct CoroutineLowering {
         if (auto range = Is<RangeExpr>(n)) args = {{range->lo, TypeCheck::HK_VALUE}, {range->hi, TypeCheck::HK_VALUE}};
         while (!args.empty() && !HasAwait(args.back().first)) args.pop_back();
         if (args.empty()) tc.Error(n, "this expression does not support a nested await");
+        // format writes to the caller's buffer as it renders each value.
+        // Even a literal prefix must be visible to the next child and to
+        // cancellation cleanup. Saving only the value delays that write.
+        if (auto call = Is<Call>(n); call && call->builtin == B_FORMAT && args.size() > 2)
+            tc.Error(args[1].first, "append this argument before awaiting a later argument: split the format call");
         auto last = args.back().first;
         args.pop_back();
         vector<SavedOperand> saved;
@@ -801,7 +827,7 @@ struct CoroutineLowering {
         int entry = k;
         Node *scrutinee;
         if (AwaitsChild(awaiting)) {
-            auto slot = Scratch(awaiting->exprtype, m->line);
+            auto slot = MatchScratch(awaiting->exprtype, m->line);
             entry = AwaitChild(awaiting, FieldAt(m->line, slot), k);
             scrutinee = FieldAt(m->line, slot);
             if (IsOwnedResult(awaiting->exprtype)) scrutinee = ast.New<Take>(m->line, scrutinee);

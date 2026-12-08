@@ -13,6 +13,7 @@ SOURCES = (
     'examples/filecopy/main.goose',
     'test/codegen/async_stream_storage.goose',
     'test/codegen/async_recursive_await.goose',
+    'test/codegen/async_frame_slot_reuse.goose',
 )
 DECLARATION = re.compile(r'^async (?:coro )?fn (\w+)\(')
 

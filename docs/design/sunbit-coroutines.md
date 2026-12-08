@@ -478,3 +478,19 @@ CPython 3.13 的语法将等待放在调用和算术之间。Rust 1.88 的 MIR �
 按值传递的操作数在后续操作数暂停前求值。例如 `a + await change_pair()` 使用等待前的定长数组 `a` 做逐元素加法。向切片形参传入同一数组时，形参可以读到等待期间写入的新内容。固定数组上的位置保留已检查的下标，等待结束后仍指向原元素。编译器拒绝在帧中保存来自可增长数组的临时切片、尚待移交的所有者，以及必须在暂停前执行自定义格式化的早期实参。可把相关操作放在等待前的单独语句中。[按值运算、按视图传参与固定位置用例](../../test/codegen/async_expression_locations.goose)
 
 macOS arm64 基线通过 6,318 项检查。三个表达式正例及一个越界退出用例均在 JIT 和原生的 `-O0`、`-O2` 核对。越界用例只打印下标求值标记，随后报告原始下标和数组长度。Tree-sitter 的 36 个语法用例通过，仓库内 3,250 个源文件通过解析。[越界用例](../../test/runtime/async_expression_bounds.goose) · [语法用例](../../tree-sitter/test/corpus/expressions.txt)
+
+### 自定义格式化与后续实参中的等待 · 2026-12-08
+
+沿用 §3.7 的顺序。`print`、`str` 和 `format` 从左到右求值并渲染每个实参，轮到某个值时调用其 `format` 重载。回调可以修改外部状态、输出另一行文本或读取接收缓冲区中已有的前缀。若较早的实参触发重载，后续实参又要暂停，本轮保留编译期诊断。把值保存到帧中并在恢复后才调用重载，会让子任务看到调用前的状态，也会在取消路径上漏掉副作用。自动提前渲染则需要保存长度由用户代码决定的文本，现有普通协程帧只能保存适合跨暂停的定长值。C# 10 的插值字符串规范也专门区分文本结果与需要跨越 `await` 的格式化处理器。[现行渲染顺序](../goose_spec.md#37-strings) · [C# 10 已采纳规范](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/proposals/csharp-10.0/improved-interpolated-strings)
+
+对 `print(Label { value: 4 }, await child())`，示例中的 `Label` 恰好渲染一个十进制 `i64`，含负号最多 20 字节。可把渲染后的字节放入有静态容量的数组。
+
+```goose
+let prefix: u8[..20] = str(Label { value: 4 });
+let n = await child();
+print(prefix, n);
+```
+
+正常恢复时，重载在子任务启动前执行一次，外层 `print` 在所有实参就绪后才输出完整的一行。若等待期间取消，回调已经产生的输出保留，后续实参与外层整行输出都跳过。若渲染目标是调用者的 `out`，可在等待前执行 `out.format(label)`，成功恢复后再追加余下的实参，取消时已追加的前缀仍在。容量应按具体重载的输出上界选择。`print(await child(), label)` 已可直接使用，重载在成功恢复后才运行。同步对照与显式分步写法都先运行一次重载，再进入子函数，最后打印 `497`。虚拟时钟取消时，预先含有 `base:` 的缓冲区保留 `base:4`，外层 `print` 路径只留下回调与清理的输出。嵌套在数组里的格式化重载也有拒绝回归。[分步写法与取消](../../test/codegen/async_expression_format_order.goose) · [期望输出](../../test/expected/async_expression_format_order.out) · [直接实参诊断](../../test/errors_tc/async_expression_render.goose) · [嵌套实参诊断](../../test/errors_tc/async_expression_render_nested.goose)
+
+复审还复现了调用者缓冲区的独立问题。在 `format(&buf, 4, await child())` 中，旧编译器直到恢复后才追加 `4`，子任务读到的 `buf` 缺少前缀。只要内置 `format` 在后续等待前还有文本要追加，公共实参降低步骤就会提示拆分调用，常量文本和两种调用写法也遵守这条规则。等价改写是先执行 `buf.format(4)`，再执行 `let n = await child();` 和 `buf.format(n)`。这让子任务能读取前缀，并让取消时的清理看到相同内容。[函数写法](../../test/errors_tc/async_format_buffer_prefix.goose) · [方法写法](../../test/errors_tc/async_format_member_prefix.goose)

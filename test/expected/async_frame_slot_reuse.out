@@ -1,0 +1,12 @@
+child close 11
+child close 22
+inner close 22
+outer close 11
+Completed { 33 }
+child close 11
+child close 22
+outer close 11
+Cancelled { 2 }
+child close 3
+child close 4
+Completed { 304 }

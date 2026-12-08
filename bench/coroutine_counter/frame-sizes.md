@@ -41,3 +41,19 @@ python3 bench/coroutine_counter/frame_sizes.py /path/to/after/bit
 macOS arm64 基线通过 6,322 项检查。TinyCC JIT 和 Clang 原生在 `-O0`、`-O2` 均得到相同结果。异步流累计值为 15，20,000 层递归返回 20,001，期限取消后 12,001 层清理各执行一次。新增回归用例在正常匹配时打印 41，在取消分支中由 defer 打印此前绑定的 7。文件复制专项覆盖短写、取消与关闭错误。[递归预期输出](../../test/expected/async_recursive_await.out) · [文件复制验收](../../test/filecopy_cli.py)
 
 Rust 1.88 的 MIR 按暂停点分析局部变量的存储需求，并把借用纳入判断。LLVM 20.1.8 的 CoroFrame 分析值的定义和使用之间是否经过暂停点。Tyler Mandry 的实现文章说明了控制流和析构路径怎样影响结果。Sunbit 在已有的分支降低阶段可以直接证明这一类绑定的生存期，无需新增后端依赖或改变执行器。[Rust 1.88 实现](https://github.com/rust-lang/rust/blob/1.88.0/compiler/rustc_mir_transform/src/coroutine.rs) · [LLVM 20.1.8 实现](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/llvm/lib/Transforms/Coroutines/CoroFrame.cpp) · [Tyler Mandry 的程序分析说明](https://tmandry.gitlab.io/blog/posts/optimizing-await-2/)
+
+### 生命周期互斥的子帧与匹配结果 · 2026-12-08
+
+使用 `65adbea4` 的编译器作基线，按文件开头的脚本测量相同输入，两次均用 macOS arm64、Clang 22.1.4、`bit -O0 -g`。下表单位为每个父帧的字节数，子帧的缩小也会传递到内嵌它的父级。
+
+| 程序 / 函数 | 优化前 B | 优化后 B | 复用与隔离的依据 |
+| --- | ---: | ---: | --- |
+| `async_stream_storage / reuse` | 9,733 | 4,907 | 两次 `stream::next` 顺序执行，复用相同特化的子帧，以及同类型的 `Step` 匹配输入。 |
+| `async_frame_slot_reuse / nested` | 3,138 | 2,089 | 两次 `packet` 共用子帧和匹配输入。第一个分支绑定的 11 还要在内层暂停时供外层 defer 读取，第二个分支绑定的 22 有独立存储。 |
+| `async_frame_slot_reuse / operands` | 2,106 | 1,570 | 两次 `packet` 共用一个 536 B 子帧。两个调用实参在最后一次恢复时同时存活，各自保留，最终输出 `304`。 |
+| `async_frame_slot_reuse / cancel` | 3,154 | 2,105 | 内嵌 `nested` 的帧随之缩小。期限到达时先清理第二个子任务，再由父级读取 11。 |
+| `filecopy / copy` | 24,823 | 24,823 | 打开、创建、读取和写入使用四种不同的子帧。读取的 `Data part` 在等待写完时仍然存活，两个文件句柄还需供退出清理使用。 |
+
+父级在每个内嵌等待点最多驱动一个子任务。正常完成后先关闭子帧，再进入下一个等待点。取消则依据已保存的程序计数器，关闭当前占用该槽的子帧。复用按函数特化匹配。对于 `match await` 的输入，派发后跨暂停使用的绑定已按值保存，所以下一个派发可以覆盖同类型的临时输入。一般表达式的临时值、资源结果和分支绑定沿用各自的字段，不与该输入混用。对照方法参考 rustc 1.90 的存储冲突分析及 LLVM 20.1.8 的协程帧合并。本次利用现有降低阶段已知的两种生命周期，无需新增数据流分析或运行时依赖。Rust 的 2026 年未来对象压缩项目状态为已接受的研发目标。[rustc 1.90](https://github.com/rust-lang/rust/blob/1.90.0/compiler/rustc_mir_transform/src/coroutine.rs) · [LLVM 20.1.8](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/llvm/lib/Transforms/Coroutines/CoroFrame.cpp) · [Rust 2026 项目目标](https://goals.rust-lang.org/2026/async-future-memory-optimisation.html) · [生命周期与清理回归](../../test/codegen/async_frame_slot_reuse.goose)
+
+修复后的 macOS arm64 基线通过 6,347 项检查。复审核对了脚本输出的 21 个帧布局，其中 4 个变小，其余 17 个尺寸相同。两份新回归及异步流用例在 arm64 和 Rosetta x86_64 的 TinyCC JIT、原生后端上分别通过 `-O0`、`-O2` 输出比对。另在 arm64 上用 Clang ASan/UBSan 编译并执行两份新回归的独立 C 输出。在两个匹配值都已绑定后触发期限取消，两个版本均依次从 defer 读出 22 和 11。文件复制专项再次覆盖了短写、取消和关闭失败。[格式化回归](../../test/codegen/async_expression_format_order.goose) · [槽复用回归](../../test/codegen/async_frame_slot_reuse.goose) · [文件复制验收](../../test/filecopy_cli.py)
