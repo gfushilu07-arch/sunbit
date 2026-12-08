@@ -2,6 +2,8 @@
 
 Sunbit 是基于 Goose 开发的独立系统语言，工具链命令为 **`bit`**。2026-12-08 起，上游比较基线为 `052dc6ff8d749decc0346ee1bb73dc2772385115`。工作区采用 Goose 的线性类型和池，并沿用 Sunbit 的宿主资源与协程契约。历史记录中的 `f31704ff` 指 2026-11-30 建立的首个预览基线。[固定版 Goose 规范](https://github.com/aardappel/goose/blob/052dc6ff8d749decc0346ee1bb73dc2772385115/docs/goose_spec.md) · [工作区规范](goose_spec.md) · [升级实施与验证](superpowers/plans/2026-12-08-goose-upgrade.md)
 
+同时通过源码 CI 和四平台下载件验收的首个 `linear` 工具链为 `snapshot-80ce965`。[候选与逐平台摘要](design/sunbit-project-packages.md#snapshot-80ce965-四平台候选验收)
+
 ## 从旧资源签名迁移
 
 | 用途 | 升级前 | 当前写法 |

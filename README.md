@@ -37,13 +37,13 @@ covers creating a project, running its tests and building the verifier offline.
 
 ### Try a Sunbit candidate
 
-Sign in to GitHub to download the four-platform candidate `snapshot-da4dbf1`.
-Its `bit` lists and reruns individual project tests, and its bundled `sumcheck`
-source builds a verifier for a single download. [Download the candidate](https://github.com/gfushilu07-arch/sunbit/actions/runs/48005915321) · [Archive digests and platform results](docs/design/sunbit-project-packages.md#snapshot-da4dbf1-四平台候选验收)
+The four-platform candidate `snapshot-80ce965` includes the new resource
+signatures, compiler, standard library and project tools. Sign in to GitHub
+to download the archive for your platform. [Download the candidate](https://github.com/gfushilu07-arch/sunbit/actions/runs/48022640380) · [Archive digests and offline builds](docs/design/sunbit-project-packages.md#snapshot-80ce965-四平台候选验收)
 
-Projects using whole-suite testing can use `snapshot-b1050d5` or the new
-toolchain. To compare them on an existing project, keep the original sources
-and lock together. [Previous candidate](https://github.com/gfushilu07-arch/sunbit/actions/runs/47327425917) · [Rebuild the same locked project with both toolchains](docs/packages.md#compare-two-toolchains-with-the-original-lock)
+Projects pinned to source that still uses `own` can use the previous candidate
+with its bundled standard library. Keep a copy of the original lock when migrating
+the dependency. [Previous candidate](https://github.com/gfushilu07-arch/sunbit/actions/runs/48005915321) · [Resource migration guide](docs/sunbit-spec.md#从旧资源签名迁移)
 
 From the new candidate’s **Artifacts**, download the toolchain for your operating system
 and CPU and the separate `SHA256SUMS` artifact. Extract both downloads. Compare

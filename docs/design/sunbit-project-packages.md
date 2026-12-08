@@ -244,3 +244,25 @@ Cargo 1.90 将集成测试视为各自独立的可执行目标。gopls v0.20 根
 python3 test/release_project.py --assets downloads/snapshot-b1050d5 --platform macos-arm64 --version snapshot-b1050d5
 python3 test/release_project.py --assets downloads/snapshot-da4dbf1 --platform macos-arm64 --version snapshot-da4dbf1
 ```
+
+
+## snapshot-80ce965 四平台候选验收
+
+候选基于 Sunbit `80ce96584d90974201a7f02f3ad8bfac62e6b982`，`bit version` 报告 Goose `052dc6ff8d749decc0346ee1bb73dc2772385115` 和运行时 `54fa2baca11e`。四个构建任务和四个独立的下载件工程验收均通过，Publish 已跳过。源码 CI 的三个系统基线、Linux ASan/UBSan 和 Tree-sitter 均通过。[四平台候选](https://github.com/gfushilu07-arch/sunbit/actions/runs/48022640380) · [同一提交 CI](https://github.com/gfushilu07-arch/sunbit/actions/runs/48022634484)
+
+| 平台与解包执行日志 | 包内可执行文件格式 | 工具链内层归档 SHA-256 |
+| --- | --- | --- |
+| [linux-x64](https://github.com/gfushilu07-arch/sunbit/actions/runs/48022640380/job/147333089705) | ELF64 x86-64 | `ceebc2a665f150bee3b7702567410184ab2dda1a343d0d3ee4cb37dd8c796126` |
+| [windows-x64](https://github.com/gfushilu07-arch/sunbit/actions/runs/48022640380/job/147333089537) | PE32+ AMD64 | `ae3cf36124849d0e7cf25531f5df4992756b13a443f07025da64cfb9edfd56a6` |
+| [macos-x64](https://github.com/gfushilu07-arch/sunbit/actions/runs/48022640380/job/147333089714) | Mach-O x86_64 | `0404769c00795a6ee10e649ac80c4d1dadf5f9325b375123b2708c98b0a82975` |
+| [macos-arm64](https://github.com/gfushilu07-arch/sunbit/actions/runs/48022640380/job/147333089739) | Mach-O arm64 | `e22d3adad2fadec887d52e0731d134ced3dd0a7b8a1f0f6330e7c212be1825f3` |
+
+从 GitHub 下载 `SHA256SUMS`、四份工具链和四份独立 `logq` 后，八个摘要均匹配。逐包检查了 `bit`、`goose`、`logq`、`packidx` 的架构，独立 `logq` 与对应归档内的字节摘要相同。
+
+每个平台均使用本机候选创建工程，保留原锁，离线构建。整套和单文件测试在 JIT 与原生后端分别得到 `2 passed, 0 failed` 和 `1 passed, 0 failed`，列举顺序正确，缺失测试退出 1。重建的 `sumcheck` 核对全部八份文件，单归档模式对原件报告 `OK`，翻转首字节后报告 `FAILED` 并退出 1。Windows 使用 MSVC，此次候选采用工作流默认的图形样例策略，未要求 Windows GPU 样例全部执行。
+
+在 macOS arm64 实际下载的工具链上再次运行解包验收，并与 `ffd5a36e` 的编译器对照。同一份旧工程分别使用独立缓存，`logq` 统计一条错误，`packidx` 查到的对象偏移与 Git 同为 `14091432`。重建前后两份锁逐字节一致，SHA-256 分别为 `5f1ab633055d2d6f990d4fbc4ef95cec1e3d4a2aecbc962341c7c22d617a4340` 和 `df7d3fcfcce3e0838208a0f7a74f00522374d77f560f401c4389b0f783808d62`。可用以下命令复验下载件。
+
+```sh
+python3 test/release_project.py --assets downloads/snapshot-80ce965 --platform macos-arm64 --version snapshot-80ce965
+```
