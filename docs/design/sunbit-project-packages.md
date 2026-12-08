@@ -220,3 +220,27 @@ Codex 在仓库外另行解包下载的 macOS arm64 归档，使用空缓存按�
 ## 独立语言服务中的工程测试入口 · 2026-12-08
 
 Cargo 1.90 将集成测试视为各自独立的可执行目标。gopls v0.20 根据显式工作区和打开的文件选择分析上下文。Sunbit 采用独立测试入口，沿用工程测试已有的 `TestLock`，保留未保存的编辑器文本。作用域限定为选中工程的 `tests/` 直接子文件，关闭工作区会撤销该工程上下文。锁和依赖文件变化时重新分析，缺失依赖重新出现时也要清除旧诊断。[Cargo 测试目标](https://github.com/rust-lang/cargo/blob/rust-1.90.0/src/doc/src/reference/cargo-targets.md#integration-tests) · [gopls 工作区](https://github.com/golang/tools/blob/gopls/v0.20.0/gopls/doc/workspace.md) · [协议回归](../../test/project_lsp.py)
+
+## snapshot-da4dbf1 四平台候选验收
+
+候选源码为 `da4dbf1f9d319d14d20291c28c9180982f4b51e3`。该提交的 CI 五项检查均通过，包含 Windows、Linux、macOS 基线、Tree-sitter 及 Linux ASan/UBSan。手动候选工作流的四个平台全部通过，Publish 已跳过。下载时选择对应平台和独立的 `SHA256SUMS`，解开 GitHub 外层 artifact 后核对内层归档。下表的链接指向各平台解包后的执行日志。[候选下载](https://github.com/gfushilu07-arch/sunbit/actions/runs/48005915321) · [同一提交的 CI](https://github.com/gfushilu07-arch/sunbit/actions/runs/48005915850)
+
+| 平台及日志 | 下载归档内的可执行格式 | 内层工具链归档的 SHA-256 |
+| --- | --- | --- |
+| [windows-x64](https://github.com/gfushilu07-arch/sunbit/actions/runs/48005915321/job/147274600549) | PE32+ AMD64 | `b538ce68a1008f8fade7329903b5bf155fc027dacd91700e340ccc9a227f45fd` |
+| [linux-x64](https://github.com/gfushilu07-arch/sunbit/actions/runs/48005915321/job/147274600467) | ELF64 x86-64 | `d17343344a70d99110848420de13b4d40a7a3e4d4e71827cbbadbc18f2ac0b50` |
+| [macos-arm64](https://github.com/gfushilu07-arch/sunbit/actions/runs/48005915321/job/147274600547) | Mach-O arm64 | `ea8cea628a71aa6dafb9443a093488d2b7386d8c6806a364e22b6277eb8b0a69` |
+| [macos-x64](https://github.com/gfushilu07-arch/sunbit/actions/runs/48005915321/job/147274600573) | Mach-O x86_64 | `3c565ea7d3177ce2c04552fa38a7d64ebace83567b2a5e3f682ba3e617c1c6f2` |
+
+四个平台均从下载的工具链创建新工程。`--list` 依次列出 `tests/arithmetic_test.goose` 和 `tests/second_test.goose`，JIT 和原生整套均输出 `2 passed, 0 failed`，单选第二项均输出 `1 passed, 0 failed`。同时选择有效项和缺失项时，stdout 为空，退出码为 1。
+
+各平台离线重建的 `sumcheck` 对八份原下载件均输出 `OK`，在只有本平台归档与原总清单的目录中，`--only` 校验原件退出 0。翻转副本首字节后输出 `FAILED` 并退出 1。四份归档内的 `bit`、`goose`、`logq`、`packidx` 已再次核对架构，四个独立 `logq` 的摘要与包内副本一致。各平台还通过了 `packidx` 的 JIT、离线重建和脱离工具链运行检查。[解包验收脚本](../../test/release_project.py)
+
+在 macOS arm64 上，从上个候选 `snapshot-b1050d5` 取出同一份 `examples/logq`，分别用旧、新候选和独立空缓存执行 `bit check --locked --offline` 与 `bit build --locked --offline -O2`。输入两条日志，两个原生程序的错误计数均为 `1`，原锁 SHA-256 均为 `5f1ab633055d2d6f990d4fbc4ef95cec1e3d4a2aecbc962341c7c22d617a4340`。旧候选的整套测试及全清单复验也通过。[旧候选](https://github.com/gfushilu07-arch/sunbit/actions/runs/47327425917) · [重建命令](../packages.md#compare-two-toolchains-with-the-original-lock)
+
+在源码检出目录运行下列命令可复验已下载的两个候选。每个目录都需要对应候选的四个内层归档、四份独立 `logq` 和原始的 `SHA256SUMS`。示例在 macOS arm64 执行，其他系统将 `--platform` 改成本机平台名。
+
+```sh
+python3 test/release_project.py --assets downloads/snapshot-b1050d5 --platform macos-arm64 --version snapshot-b1050d5
+python3 test/release_project.py --assets downloads/snapshot-da4dbf1 --platform macos-arm64 --version snapshot-da4dbf1
+```

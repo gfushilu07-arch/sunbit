@@ -63,6 +63,40 @@ For Git or registry dependencies on a fresh machine, first populate the cache
 with `bit fetch --locked`. Projects that use only local files can do the whole
 upgrade offline. [Versioned compatibility and migration](sunbit-spec.md)
 
+### Compare two toolchains with the original lock
+
+On macOS arm64, unpack both toolchains into the current directory. The commands
+below build the older candidate's own `logq` project twice, with separate empty
+caches. Both runs should print `1`, and both lock comparisons should succeed.
+
+```sh
+(
+  set -eu
+  old="$PWD/sunbit-snapshot-b1050d5-macos-arm64"
+  new="$PWD/sunbit-snapshot-da4dbf1-macos-arm64"
+  work=$(mktemp -d)
+  cp -R "$old/examples/logq" "$work/project"
+  cd "$work/project"
+  cp bit.lock "$work/original.lock"
+  for toolchain in "$old" "$new"; do
+    export SUNBIT_HOME="$work/cache-$(basename "$toolchain")"
+    "$toolchain/bit" version
+    "$toolchain/bit" check --locked --offline
+    "$toolchain/bit" build --locked --offline -O2 -o "$work/logq"
+    printf '%s\n' '{"level":"info"}' '{"level":"error"}' | "$work/logq" --level error --count
+    cmp bit.lock "$work/original.lock"
+  done
+)
+```
+
+To check a single download, put the inner archive beside the original
+`SHA256SUMS`. Use a verifier built from the new candidate's
+`examples/sumcheck`. From that directory of downloads, run
+`/path/to/sumcheck --only sunbit-snapshot-da4dbf1-macos-arm64.tar.gz SHA256SUMS`.
+An intact archive prints its name followed by `: OK` and exits 0. A changed
+archive prints `: FAILED` and exits 1. Use the exact manifest filename for your
+platform. The full-manifest command above checks all eight files.
+
 ### Testing an application
 
 Put each test program directly under `tests/` beside the manifest. For example,

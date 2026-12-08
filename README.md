@@ -33,9 +33,15 @@ covers creating a project, running its tests and building the verifier offline.
 
 ### Try a Sunbit candidate
 
-Sign in to GitHub and open the [verified four-platform candidate `snapshot-b1050d5`](https://github.com/gfushilu07-arch/sunbit/actions/runs/47327425917).
-The acceptance record lists each archive’s SHA-256 and the observed results. [Acceptance record](docs/design/sunbit-project-packages.md#新工程的解包验收--2026-12-04)
-From that run's **Artifacts**, download the toolchain for your operating system
+Sign in to GitHub to download the four-platform candidate `snapshot-da4dbf1`.
+Its `bit` lists and reruns individual project tests, and its bundled `sumcheck`
+source builds a verifier for a single download. [Download the candidate](https://github.com/gfushilu07-arch/sunbit/actions/runs/48005915321) · [Archive digests and platform results](docs/design/sunbit-project-packages.md#snapshot-da4dbf1-四平台候选验收)
+
+Projects using whole-suite testing can use `snapshot-b1050d5` or the new
+toolchain. To compare them on an existing project, keep the original sources
+and lock together. [Previous candidate](https://github.com/gfushilu07-arch/sunbit/actions/runs/47327425917) · [Rebuild the same locked project with both toolchains](docs/packages.md#compare-two-toolchains-with-the-original-lock)
+
+From the new candidate’s **Artifacts**, download the toolchain for your operating system
 and CPU and the separate `SHA256SUMS` artifact. Extract both downloads. Compare
 the **inner** toolchain archive's digest with its entry in `SHA256SUMS` using
 `shasum -a 256` on macOS, `sha256sum` on Linux or `Get-FileHash` in PowerShell.

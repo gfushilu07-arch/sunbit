@@ -44,7 +44,15 @@ bit build --locked --offline -o app
 
 ### 新工程测试与发行摘要工具的最低已验收版本
 
-`bit init`、`bit test`、标准库 `sha256` 和随包 `sumcheck` 工程的组合，已在四平台候选 `snapshot-b1050d5` 上验收。完整提交为 `b1050d57fad7fcc3684ba2b958baf9405b8bee1f`。原工程模式的兼容基线仍为 `snapshot-ea3d704`。使用新候选时保留已有清单与锁，将解包目录加入 PATH，在工程内依次执行 `bit check --locked --offline`、`bit test --locked --offline` 和原生构建。全新机器上的 Git 或注册表依赖先用 `bit fetch --locked` 填充缓存。旧版随包的 `logq` 已按原锁重建，相同输入仍输出 `1`。[下载候选](https://github.com/gfushilu07-arch/sunbit/actions/runs/47327425917) · [逐步操作](packages.md#use-an-unpacked-candidate-for-a-new-project) · [平台记录](design/sunbit-project-packages.md#新工程的解包验收--2026-12-04)
+| 功能 | 首次通过四平台解包验收的组合 |
+| --- | --- |
+| 工程初始化、`bit test --locked --offline` 整套运行 | `snapshot-b1050d5` 的 `bit`，覆盖 JIT 和原生后端。[旧候选](https://github.com/gfushilu07-arch/sunbit/actions/runs/47327425917) |
+| 全部下载件的 SHA-256 校验 | `snapshot-b1050d5` 随包的 `sumcheck` 源码、同版标准库与工具链。 |
+| `bit test tests/NAME_test.goose` 单文件重跑 | `snapshot-da4dbf1` 的 `bit`，覆盖 JIT 和原生后端。[新候选](https://github.com/gfushilu07-arch/sunbit/actions/runs/48005915321) |
+| `bit test --list --offline` 列举 | `snapshot-da4dbf1` 的 `bit`，按文件名排序。 |
+| `sumcheck --only NAME SHA256SUMS` | 从 `snapshot-da4dbf1` 随包的 `examples/sumcheck` 用同版 `bit` 离线重建。已经编好的旧校验器，需要单独重建或替换。 |
+
+工程模式的兼容基线为 `snapshot-ea3d704`。升级时保留工程清单和原锁，替换整套工具链。已有本地包可直接离线构建，新的 Git 或注册表缓存先用 `bit fetch --locked` 填充。用以下步骤可在同一份旧版 `logq` 工程上对照两版工具链的输出和锁文件。[原锁重建命令与预期输出](packages.md#compare-two-toolchains-with-the-original-lock)
 
 ## 上游基线以外的工作区语义
 
