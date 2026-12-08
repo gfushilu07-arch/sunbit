@@ -36,6 +36,17 @@ async function run() {
         await fs.writeFile(path.join(cwd, 'bit.project'), 'format = 1; name = "sample"; entry = "app.goose"; paths = [["dep", "local"]];\n');
         await fs.writeFile(path.join(cwd, 'app.goose'), 'import dep;\nfn main() { print(dep::answer()); }\n');
         await fs.writeFile(path.join(cwd, 'solo.goose'), 'fn main() { print(99); }\n');
+        await fs.mkdir(path.join(cwd, 'tests'));
+        await fs.writeFile(path.join(cwd, 'tests', '依赖 case_test.goose'),
+            `import dep;\nfn main() { assert(dep::answer() == ${41 + index}); }\n`);
+        await fs.writeFile(path.join(cwd, 'tests', 'second_test.goose'), 'fn main() {}\n');
+        if (trusted && index === 0) {
+            await fs.mkdir(path.join(cwd, '.vscode'));
+            await fs.writeFile(path.join(cwd, '.vscode', 'tasks.json'), JSON.stringify({ version: '2.0.0', tasks: [{
+                type: 'sunbit', label: 'Native dependency test', action: 'test',
+                file: 'tests/依赖 case_test.goose', backend: 'native', problemMatcher: '$sunbit'
+            }] }));
+        }
         if (trusted) await exec(bit, ['lock'], { cwd });
         else if (process.platform !== 'win32') {
             await fs.writeFile(path.join(cwd, 'bit'), '#!/bin/sh\ntouch compiler-was-started\nexit 1\n', { mode: 0o755 });
@@ -123,18 +134,39 @@ async function run() {
         const helper = sources[index];
         await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(helper));
         const allTasks = await vscode.tasks.fetchTasks({ type: 'sunbit' });
-        for (const action of ['check', 'run', 'build']) {
-            const task = allTasks.find(task => task.scope?.uri?.fsPath === cwd && task.definition.action === action);
+        for (const action of ['check', 'run', 'build', 'test']) {
+            const task = allTasks.find(task => task.scope?.uri?.fsPath === cwd && task.definition.action === action && !task.definition.file);
             assert.ok(task, action + ' in ' + cwd);
             const manifest = path.join(cwd, 'bit.project');
             assert.deepEqual(task.execution.args, [action, '--project', manifest, '--locked']);
             assert.equal(task.execution.options.cwd, cwd);
             const { stdout } = await exec(task.execution.process, task.execution.args, { cwd });
+            if (action === 'test') {
+                assert.equal(task.group.id, vscode.TaskGroup.Test.id);
+                assert.match(stdout.trim(), /2 passed, 0 failed$/);
+            }
             if (action === 'run') assert.equal(stdout.trim(), String(41 + index));
             if (action === 'build') {
                 const binary = path.join(cwd, process.platform === 'win32' ? 'app.exe' : 'app');
                 assert.equal((await exec(binary, [], { cwd })).stdout.trim(), String(41 + index));
             }
+        }
+        if (index === 0) {
+            const selected = allTasks.find(task => task.name === 'Native dependency test');
+            assert.ok(selected);
+            assert.deepEqual(selected.execution.args,
+                ['test', '--project', path.join(cwd, 'bit.project'), '--locked', '--native', './tests/依赖 case_test.goose']);
+            const { stdout } = await exec(selected.execution.process, selected.execution.args, { cwd: selected.execution.options.cwd });
+            assert.match(stdout.trim(), /1 passed, 0 failed$/);
+            let ended;
+            const listener = vscode.tasks.onDidEndTaskProcess(event => {
+                if (event.execution.task.name === selected.name) ended = event;
+            });
+            try {
+                await vscode.tasks.executeTask(selected);
+                await until(() => ended, 'native project test task');
+                assert.equal(ended.exitCode, 0);
+            } finally { listener.dispose(); }
         }
         const solo = vscode.Uri.joinPath(folder.uri, 'solo.goose');
         let finished;

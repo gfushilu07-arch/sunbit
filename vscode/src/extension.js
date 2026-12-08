@@ -412,17 +412,23 @@ async function activate(context) {
     function makeTask(definition, uri, scope, name) {
         if (!vscode.workspace.isTrusted || uri.scheme !== 'file') return undefined;
         const config = settings(vscode, uri, definition, typeof scope === 'object' ? scope : undefined);
-        const titles = { check: 'Check Program', run: 'Run with JIT', build: 'Build Executable', generateC: 'Generate C' };
+        const titles = { check: 'Check Program', run: 'Run with JIT', build: 'Build Executable', generateC: 'Generate C', test: 'Run Project Tests' };
         if (!titles[definition.action]) return undefined;
+        const test = definition.action === 'test';
+        if (test && (!config.project || (definition.backend !== undefined && !['jit', 'native'].includes(definition.backend)))) return undefined;
+        const args = argumentsFor(definition.action, config, test ? definition : {});
+        const executionOptions = { cwd: config.cwd };
+        if (test && config.stdlib) executionOptions.env = { GOOSE_STDLIB: config.stdlib };
         const identity = { ...definition, type: 'sunbit' };
         if (!config.project) identity.file = config.file;
         const task = new vscode.Task(identity,
             scope || config.workspaceFolder || vscode.TaskScope.Workspace,
             name || titles[definition.action], 'Sunbit',
-            new vscode.ProcessExecution(config.compiler, argumentsFor(definition.action, config), { cwd: config.cwd }), '$sunbit');
+            new vscode.ProcessExecution(config.compiler, args, executionOptions), '$sunbit');
         // VS Code reserves isDefault for tasks.json. Contribute JIT as our only
         // build task; explicit Check/Generate C tasks remain in Tasks: Run Task.
         if (languageOwner && definition.action === 'run') task.group = vscode.TaskGroup.Build;
+        if (test) task.group = vscode.TaskGroup.Test;
         task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, panel: vscode.TaskPanelKind.Dedicated, clear: true };
         return task;
     }
@@ -573,6 +579,8 @@ async function activate(context) {
                 const owner = active && vscode.workspace.getWorkspaceFolder(active);
                 const tasks = active && !owner ? ['run', 'check', 'build', 'generateC'].map(action => makeTask({ action }, active)) : [];
                 for (const folder of folders) {
+                    const tests = makeTask({ action: 'test' }, folder.uri, folder);
+                    if (tests) tasks.push(tests);
                     for (const action of ['run', 'check', 'build', 'generateC']) {
                         const uri = folder.uri.fsPath === owner?.uri.fsPath ? active : folderTarget(folder, action);
                         if (uri) tasks.push(makeTask({ action }, uri, folder));

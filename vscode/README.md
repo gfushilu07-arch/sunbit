@@ -215,6 +215,29 @@ including when a dependency module is open or the editor has closed. For an
 external source such as a shared package cache, select its consuming folder’s
 task in **Tasks: Run Task**. Generate C
 uses a source file.
+
+For a trusted workspace folder with a `bit.project`, choose **Tasks: Run Test
+Task** and select **Sunbit: Run Project Tests**. It runs `bit test` against
+that folder's lock. The default backend is JIT. To run one test with the
+system C compiler, use the following task in `.vscode/tasks.json` with a
+compiler that supports test file arguments.
+
+```json
+{
+  "version": "2.0.0",
+  "tasks": [{
+    "type": "sunbit",
+    "label": "Test the parser",
+    "action": "test",
+    "backend": "native",
+    "file": "tests/parser_test.goose"
+  }]
+}
+```
+
+Omit `file` to run the suite. Use `${file}` to run the active test from the
+task's workspace folder.
+
 For a persistent task, add this to your project's `.vscode/tasks.json`:
 
 ```json
@@ -243,7 +266,7 @@ For a persistent task, add this to your project's `.vscode/tasks.json`:
 With `bit`, omitting `file` selects the task folder’s `bit.project` and existing
 `bit.lock`. A missing or stale lock produces the usual CLI error. Outside a
 project the default is `sunbit.entryFile` or the active Sunbit document. An
-explicit `file` selects standalone mode and supports `${file}` and `${workspaceFolder}`. `output` defaults to the entry file with a
+explicit `file` on a check, run or build task selects standalone mode and supports `${file}` and `${workspaceFolder}`. `output` defaults to the entry file with a
 `.c` suffix. Tasks use process arguments directly, including paths with spaces.
 Use VS Code's task save behavior to save edited files before running custom tasks.
 

@@ -60,7 +60,7 @@ function settings(vscode, uri, definition = {}, taskFolder) {
     const cwd = workspaceFolder ? workspaceFolder.uri.fsPath : path.dirname(uri.fsPath);
     const config = configuration(vscode, taskFolder?.uri || uri);
     const compiler = compilerPath(config.get('compilerPath', ''), cwd);
-    const project = !definition.file && definition.action !== 'generateC'
+    const project = (!definition.file || definition.action === 'test') && definition.action !== 'generateC'
         ? projectManifest(workspaceFolder, compiler) : undefined;
     const source = absolute(definition.file || config.get('entryFile', '') || uri.fsPath, cwd, uri.fsPath);
     const file = project || source;
@@ -78,6 +78,12 @@ function settings(vscode, uri, definition = {}, taskFolder) {
 // asks for its errors and warnings as JSON on stdout (docs/implementation.md
 // §1), which a compiler without the flag rejects.
 function argumentsFor(action, config, options = {}) {
+    if (action === 'test') {
+        const args = ['test', '--project', config.project, '--locked'];
+        if (options.backend) args.push('--' + options.backend);
+        if (options.file) args.push('./' + path.relative(config.cwd, config.source).split(path.sep).join('/'));
+        return args;
+    }
     const args = [];
     switch (action) {
         case 'check': case 'build': args.push(action); break;

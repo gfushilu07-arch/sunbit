@@ -170,6 +170,10 @@ Go 1.25 的 `go test -list` 支持按名称列举顶层测试。Catch2 3.8.1 支
 
 列举分两步完成。驱动先发现并选定入口，复核清单和锁的快照后才输出第一条路径。旧实现在预检期间发生换锁时，会同时返回错误和已经失效的列表。POSIX 回归在真实的应用检查成功后替换锁内容，验证退出码、诊断和空 stdout。这沿用了 Cargo 1.90 元数据查询先取得完整结果再输出的做法，实际执行测试时仍逐项报告进度。[Cargo 元数据命令](https://github.com/rust-lang/cargo/blob/rust-1.90.0/src/bin/cargo/commands/metadata.rs)
 
+#### 从 VS Code 运行工程测试
+
+扩展 0.1.1 在可信工作区为每个使用 `bit` 且有 `bit.project` 的文件夹提供一个 VS Code 测试任务。沿用 rust-analyzer 按工作区提供工具链任务的做法，使用 VS Code 的 `TaskGroup.Test` 和 `ProcessExecution`。扩展把清单、后端和可选入口作为独立参数交给驱动。这样测试发现、锁检查和失败处理都使用命令行实现，带空格的名称也可传递。自定义任务可选择 `native` 或 `jit`，省略后端时沿用驱动默认值；设置的标准库目录通过子进程环境传递。[rust-analyzer 任务实现](https://github.com/rust-lang/rust-analyzer/blob/8331f2ce9a3b914946c6ae16befe4d13b4c2cfc4/editors/code/src/tasks.ts) · [VS Code 1.100.3 任务 API](https://github.com/microsoft/vscode/blob/1.100.3/src/vscode-dts/vscode.d.ts) · [双工作区验收](../../vscode/test/project-host.js)
+
 ### 查询锁定依赖及其来源
 
 `bit deps [--project FILE] [--why PACKAGE] [--locked] [--offline]` 读取清单和同目录的一份 `bit.lock` 快照。沿用格式 1、2 的解码和图校验，并核对项目名称与入口。命令展示上次成功锁定的结果，所以即使入口源码、工作树、Git 仓库和缓存都已移走，仍可查询。检查当前源码与锁是否一致用 `bit check --locked`。

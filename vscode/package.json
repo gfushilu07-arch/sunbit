@@ -2,7 +2,7 @@
   "name": "sunbit-language",
   "displayName": "Sunbit Language",
   "description": "Syntax highlighting, the Sunbit language server (diagnostics as you type, hover, go to definition, symbols, semantic highlighting, signature help) and tasks for Sunbit.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "sunbit",
   "license": "Apache-2.0",
   "repository": { "type": "git", "url": "https://github.com/gfushilu07-arch/sunbit.git", "directory": "vscode" },
@@ -95,8 +95,9 @@
     "taskDefinitions": [{
       "type": "sunbit", "required": ["action"],
       "properties": {
-        "action": { "type": "string", "enum": ["run", "check", "build", "generateC"], "description": "Compiler operation. Run uses the JIT and is the contributed build task; build makes an executable beside the source with `bit build`." },
-        "file": { "type": "string", "description": "Source file relative to the workspace folder. Omit to select the workspace bit.project for check, run and build, then sunbit.entryFile or the active file. Supports ${workspaceFolder} and ${file}." },
+        "action": { "type": "string", "enum": ["run", "check", "build", "generateC", "test"], "description": "Compiler operation. Use test to run the workspace project's test programs." },
+        "backend": { "type": "string", "enum": ["jit", "native"], "description": "Backend for the test action. Defaults to jit." },
+        "file": { "type": "string", "description": "Source file relative to the workspace folder. For test, select one tests/*_test.goose entry or omit to run the suite. For check, run and build, omit to use the project or configured entry. Supports ${workspaceFolder} and ${file}." },
         "output": { "type": "string", "description": "C output file for generateC; defaults to the source basename with .c." }
       }
     }],

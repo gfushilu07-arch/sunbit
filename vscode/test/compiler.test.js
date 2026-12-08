@@ -48,7 +48,13 @@ test('a missing lock reports the CLI failure while explicit files keep their own
     assert.deepEqual(argumentsFor('generateC', settings(vscode, uri, { action: 'generateC' })),
         ['-o', path.join(dir, 'solo.c'), uri.fsPath]);
     assert.equal(fs.existsSync(path.join(dir, 'bit.lock')), false);
+    const testFile = { scheme: 'file', fsPath: path.join(dir, 'tests', '依赖 case_test.goose') };
+    const definition = { action: 'test', file: '${file}', backend: 'native' };
+    const selected = settings(vscode, testFile, definition, folder);
+    assert.deepEqual(argumentsFor('test', selected, definition),
+        ['test', '--project', manifest, '--locked', '--native', './tests/依赖 case_test.goose']);
     values.compilerPath = 'goose';
+    assert.equal(settings(vscode, testFile, definition, folder).project, undefined);
     assert.deepEqual(argumentsFor('check', settings(vscode, uri)), ['check', uri.fsPath]);
     values.compilerPath = compiler;
     fs.unlinkSync(manifest);
