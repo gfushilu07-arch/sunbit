@@ -3264,6 +3264,15 @@ inline void TypeCheck::CheckSpecBody(FnSpec *spec, vector<Val> *argvals, Line ca
         ~RoundScope() { tc.cyclerounds.pop_back(); }
     } roundscope(*this);
     CheckSpecBodyOnce(spec, argvals, callline, call);
+    if (spec->incycle && CycleHead(spec) == spec)
+        StabilizeCycle(spec, argvals, callline, call);
+}
+
+// Round snapshots are needed only for a recursive cycle. Keeping them off
+// the initial traversal's native stack lets long acyclic call paths check
+// within the same compiler-stack budget on debug builds, including MSVC.
+inline void TypeCheck::StabilizeCycle(FnSpec *spec, vector<Val> *argvals, Line callline,
+                                      Call *call) {
     while (spec->incycle && CycleHead(spec) == spec) {
         // Bound cycles that do not settle. Completion proofs accumulate, but
         // pruning a newly unreachable continuation can remove other effects.
