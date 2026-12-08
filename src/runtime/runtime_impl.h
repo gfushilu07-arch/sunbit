@@ -630,14 +630,25 @@ static GS_NORETURN void gs_park(void) {
 
 #endif
 
+/* A concurrent reader can hold stdin's stdio lock until more input arrives.
+   A global flush may take that lock even though stdin has nothing to write. */
+static void gs_flush_exit_streams(void) {
+    if (gs_workers_active()) {
+        fflush(stderr);
+        fflush(stdout);
+    } else {
+        fflush(NULL);
+    }
+}
+
 static GS_NORETURN void gs_end(int code) {
 #ifdef GS_HOSTED_JIT
     gs_jit_exit(code);
 #else
     if (!gs_end_first()) gs_park();
-    fflush(NULL);
+    gs_flush_exit_streams();
     #ifdef __TINYC__
-        if (gs_current_thread_id < 0) exit(code);
+        if (gs_current_thread_id < 0 && !gs_workers_active()) exit(code);
     #endif
     _Exit(code);
 #endif

@@ -1058,6 +1058,7 @@ R"GSRT(/* ----------------------------------------------------------------------
 
 )GSRT"
 R"GSRT(GS_API int64_t gs_hardware_threads(void);
+GS_API uint8_t gs_workers_active(void);
 /* Runs run(entry, args) and then release() on a new thread, args a copy of
    argsize bytes, and returns the worker's id. In a contained worker an
    abort ends run early. */
@@ -2138,14 +2139,26 @@ static GS_NORETURN void gs_park(void) {
 R"GSRT(#endif
 
 )GSRT"
+R"GSRT(/* A concurrent reader can hold stdin's stdio lock until more input arrives.
+   A global flush may take that lock even though stdin has nothing to write. */
+static void gs_flush_exit_streams(void) {
+    if (gs_workers_active()) {
+        fflush(stderr);
+        fflush(stdout);
+    } else {
+        fflush(NULL);
+    }
+}
+
+)GSRT"
 R"GSRT(static GS_NORETURN void gs_end(int code) {
 #ifdef GS_HOSTED_JIT
     gs_jit_exit(code);
 #else
     if (!gs_end_first()) gs_park();
-    fflush(NULL);
+    gs_flush_exit_streams();
     #ifdef __TINYC__
-        if (gs_current_thread_id < 0) exit(code);
+        if (gs_current_thread_id < 0 && !gs_workers_active()) exit(code);
     #endif
     _Exit(code);
 #endif
@@ -3725,6 +3738,7 @@ typedef CONDITION_VARIABLE gs_cond;
 #define gs_mutex_init(m)   InitializeSRWLock(m)
 #define gs_cond_init(c)    InitializeConditionVariable(c)
 #define gs_mutex_lock(m)   AcquireSRWLockExclusive(m)
+#define gs_mutex_trylock(m) TryAcquireSRWLockExclusive(m)
 #define gs_mutex_unlock(m) ReleaseSRWLockExclusive(m)
 #define gs_cond_wait(c, m) SleepConditionVariableSRW((c), (m), INFINITE, 0)
 #define gs_cond_signal(c)  WakeConditionVariable(c)
@@ -3744,6 +3758,7 @@ typedef pthread_cond_t gs_cond;
 #define gs_mutex_init(m)   pthread_mutex_init((m), NULL)
 #define gs_cond_init(c)    pthread_cond_init((c), NULL)
 #define gs_mutex_lock(m)   pthread_mutex_lock(m)
+#define gs_mutex_trylock(m) (pthread_mutex_trylock(m) == 0)
 #define gs_mutex_unlock(m) pthread_mutex_unlock(m)
 #define gs_cond_wait(c, m) pthread_cond_wait((c), (m))
 #define gs_cond_signal(c)  pthread_cond_signal(c)
@@ -3779,6 +3794,16 @@ R"GSRT(static gs_thread *gs_threads;
 static int64_t gs_numthreads;
 static gs_mutex gs_threads_mutex = GS_MUTEX_INIT;
 static gs_cond gs_threads_done = GS_COND_INIT;
+
+)GSRT"
+R"GSRT(/* A fatal exit can originate inside a roster critical section. If the
+   list is busy, use the same exit path as for an outstanding worker. */
+GS_API uint8_t gs_workers_active(void) {
+    if (!gs_mutex_trylock(&gs_threads_mutex)) return 1;
+    uint8_t live = gs_threads != NULL;
+    gs_mutex_unlock(&gs_threads_mutex);
+    return live;
+}
 
 )GSRT"
 R"GSRT(/* The contained workers that aborted, from which thread_wait answers: a bit
@@ -4130,7 +4155,9 @@ GS_API void gs_qfree(gs_queue *q) {
 }
 
 )GSRT"
-R"GSRT(#endif  /* GS_NEED_THREADS */
+R"GSRT(#else
+GS_API uint8_t gs_workers_active(void) { return 0; }
+#endif  /* GS_NEED_THREADS */
 
 )GSRT"
 R"GSRT(/* The records of the thread programs that aborted go with the program

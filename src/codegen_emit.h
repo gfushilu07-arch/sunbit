@@ -1243,7 +1243,9 @@ inline void CodeGen::EmitMain() {
                  "    args = gs_cli_args(&argc, argv);\n"
                  "    if (!args) { fputs(\"cannot decode process arguments as UTF-8\\n\", stderr); return 1; }\n"
                  "#endif\n    gs_program_init(argc, args);\n",
-           MainCall(), "    gs_rt_stats();\n    if (args != argv) free(args);\n    return 0;\n}\n");
+           MainCall(), "    gs_rt_stats();\n",
+           usesthreads ? "    if (gs_workers_active()) gs_exit(0);\n" : "",
+           "    if (args != argv) free(args);\n    return 0;\n}\n");
 }
 
 }  // namespace goose

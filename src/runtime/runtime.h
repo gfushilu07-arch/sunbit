@@ -971,6 +971,7 @@ GS_API void gs_dl_bind(const gs_dllib *libs, int64_t nlibs, const gs_dlbind *bin
    Threads and typed queues (§11.2), runtime_threads.h. */
 
 GS_API int64_t gs_hardware_threads(void);
+GS_API uint8_t gs_workers_active(void);
 /* Runs run(entry, args) and then release() on a new thread, args a copy of
    argsize bytes, and returns the worker's id. In a contained worker an
    abort ends run early. */

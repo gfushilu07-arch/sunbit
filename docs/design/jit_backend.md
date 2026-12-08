@@ -122,7 +122,12 @@ and process exit with workers still alive.
 3. On normal completion with joined workers, release queues, stack storage
    and runtime thread records before unloading the generated code. An explicit
    process exit, an uncontained abort in a threaded program, or a main return
-   with live workers ends the CLI process with the guest's status.
+   with live workers ends the CLI process with the guest's status. Both JIT
+   and native executables flush stdout and stderr on exit with live workers.
+   A worker blocked in `read_line` can hold the stdin lock indefinitely. A
+   global stdio flush can acquire that lock, as in [glibc 2.39](https://github.com/bminor/glibc/blob/glibc-2.39/libio/genops.c#L680-L710).
+   Native libraries using other buffered streams should flush them before
+   ending a process that still has workers.
    With `--diagnostics json`, the driver prepares its diagnostic array before
    starting workers. The thread ending the process writes that array once
    after the guest output. When the run returns, the driver writes it as usual.

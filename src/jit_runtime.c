@@ -48,7 +48,7 @@ gs_jit_thread_state *gs_jit_current_thread(void) { return &gs_jit_local; }
    another thread or unloading its code underneath it. */
 static GS_NORETURN void gs_jit_process_exit(int code) {
     if (!gs_end_first()) gs_park();
-    fflush(NULL);
+    gs_flush_exit_streams();
     if (*gs_jit_exit_diags) {
         /* Keep stdout locked through _Exit: a detached worker may still
            print, and the JSON array must be the last output of the CLI. */
@@ -228,12 +228,6 @@ int goose_jit_run(int (*entry)(int, char **), void (*cleanup)(void),
     gs_thread_cap = INT64_MAX;
     gs_jit_status = 0;
     if (!setjmp(gs_jit_jump)) gs_jit_status = entry(argc, argv);
-    if (threaded) {
-        gs_mutex_lock(&gs_threads_mutex);
-        int live = gs_threads != NULL;
-        gs_mutex_unlock(&gs_threads_mutex);
-        if (live) gs_jit_process_exit(gs_jit_status);
-    }
     fflush(NULL);
     gs_rt_stop();
     cleanup();

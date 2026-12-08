@@ -2,6 +2,7 @@
 write to stderr and call exit(7) together, with the output redirected, which
 crashed in the C library's teardown on Windows when two exits ran it at once.
 Every run must end with the code they all exit with."""
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -29,6 +30,49 @@ fn main() {
 
 RUNS = 20
 
+BLOCKED_READER = """\
+import os;
+
+fn read_input() { var line: u8[>..] = []; read_line(line); }
+thread_fn reader() { qput(true); read_input(); }
+thread_fn stopper() { qget<bool>(); sleep_ms(200); print("stopping"); exit(37); }
+
+fn main() {
+    if args().len > 1 {
+        thread_spawn(stopper);
+        qput(true);
+        read_input();
+    } else {
+        thread_spawn(reader);
+        qget<bool>();
+        sleep_ms(200);
+        print("stopping");
+    }
+}
+"""
+
+
+def check_blocked_reader(exe, root, jit):
+    source = root / "blocked_reader.goose"
+    tc.write_text(source, BLOCKED_READER)
+    app = root / ("blocked_reader" + tc.EXE_SUFFIX)
+    build = subprocess.run([exe, "build", source, "-o", app], cwd=root, capture_output=True, timeout=300)
+    if build.returncode:
+        raise RuntimeError(f"blocked reader build: {tc.decode(build.stdout + build.stderr)}")
+    commands = [([app], [b"stopping"])]
+    if jit:
+        commands.append(([exe, "run", "--diagnostics", "json", source, "--"], [b"stopping", b"[]"]))
+    # Keep the write end open until process exit. EOF would release the
+    # reader's stdin lock and hide a global stdio flush on the exit path.
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(read_fd, "rb") as reader, os.fdopen(write_fd, "wb"):
+        for command, lines in commands:
+            for args, status in (([], 0), (["worker-exit"], 37)):
+                argv = command + args
+                run = subprocess.run(argv, cwd=root, stdin=reader, capture_output=True, timeout=15)
+                if run.returncode != status or run.stdout.splitlines() != lines or run.stderr:
+                    raise RuntimeError(f"blocked reader: {argv}: {run}")
+
 
 def check_exit_race(exe, base, jit=False):
     """Raises RuntimeError on a failure."""
@@ -54,3 +98,4 @@ def check_exit_race(exe, base, jit=False):
                 if code != 7 or "exiting" not in text:
                     raise RuntimeError(f"exit race: {cmd[0]} run {i + 1} of {RUNS} ended with {code}, "
                                        f"expected 7 and the exit message:\n{text}")
+        check_blocked_reader(exe, root, jit)
