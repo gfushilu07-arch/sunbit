@@ -34,6 +34,7 @@ struct Root {
     string path, key;               // CanonicalPath and PathKey.
     bool configured = false;        // An entry file the editor configured, else an open file.
     bool project = false;           // path identifies a workspace folder's manifest.
+    string testmanifest;            // Manifest of a tests/NAME_test.goose entry in a workspace folder.
     string lockkey;
     string entrykey;                // Actual entry of the last project analysis.
     bool incomplete = false;        // Retry on file creation when a dependency was missing.
@@ -47,6 +48,7 @@ struct Root {
 
     // Whether the root is the file or its latest attempt reached it.
     bool Reaches(const string &k) const { return k == key || k == entrykey || k == lockkey || files.count(k) > 0; }
+    bool UsesProjectLock() const { return project || !testmanifest.empty(); }
 };
 
 struct Workspace {
@@ -178,15 +180,41 @@ struct Workspace {
         return false;
     }
 
+    string TestManifest(const string &path) {
+        if (manifests.empty() || !path.ends_with("_test.goose")) return {};
+        auto file = filesystem::path(path);
+        if (!ProjectTestName(file.filename().string())) return {};
+        auto dir = file.parent_path();
+        auto manifest = manifests.find(PathKey((dir.parent_path() / "bit.project").generic_string()));
+        if (manifest == manifests.end() || !FindRoot(manifest->first) ||
+            PathKey(dir.generic_string()) != PathKey((dir.parent_path() / "tests").generic_string())) return {};
+        // Match CLI discovery, including its exclusion of symlinked entries and directories.
+        // A new test can also be analyzed from its editor buffer before its first save.
+        std::error_code ec;
+        if (!filesystem::is_directory(filesystem::symlink_status(dir, ec))) return {};
+        auto status = filesystem::symlink_status(file, ec);
+        if (!filesystem::is_regular_file(status) && status.type() != filesystem::file_type::not_found) return {};
+        return manifest->second;
+    }
+
     // Every open file no root reaches becomes a root of its own: one just
     // opened, or one whose root went or stopped reaching it.
     void RootOpenFiles() {
         for (auto &[key, path] : entries)
             if (!FindRoot(key) && !IsProjectEntry(key)) AddRoot(path, true);
-        for (auto &[key, doc] : open)
-            if (!(sunbit_driver && (BaseName(doc.path) == "bit.project" || BaseName(doc.path) == "bit.lock")) &&
-                !Reached(key))
-                AddRoot(doc.path, false);
+        for (auto &[key, doc] : open) {
+            if (sunbit_driver && (BaseName(doc.path) == "bit.project" || BaseName(doc.path) == "bit.lock")) continue;
+            if (!Reached(key) || (!FindRoot(key) && !TestManifest(doc.path).empty())) AddRoot(doc.path, false);
+        }
+        for (auto &r : roots) {
+            if (r->project) continue;
+            auto manifest = TestManifest(r->path);
+            if (manifest == r->testmanifest) continue;
+            r->testmanifest = manifest;
+            r->lockkey = manifest.empty() ? string() : PathKey(cat(DirOf(manifest), "bit.lock"));
+            Reap(std::move(r->analysis));
+            Dirty(*r, 0);
+        }
     }
 
     bool IsProjectEntry(const string &key) const {
@@ -203,7 +231,8 @@ struct Workspace {
             auto &r = *roots[i];
             auto reached = false;
             for (auto &o : roots) if (o.get() != &r && o->Reaches(r.key)) reached = true;
-            if (!r.project && (IsProjectEntry(r.key) || (!r.configured && (reached || !open.count(r.key)))))
+            if (!r.project && ((!r.configured && !open.count(r.key)) ||
+                (r.testmanifest.empty() && (IsProjectEntry(r.key) || (!r.configured && reached)))))
                 RemoveRoot(&r);
             else i++;
         }
@@ -229,7 +258,9 @@ struct Workspace {
                 PruneUnreached();
             }
         }
-        for (auto &r : roots) if (r->Reaches(key)) Dirty(*r, DEBOUNCE_MS);
+        for (auto &r : roots)
+            if (r->Reaches(key) || (!r->testmanifest.empty() && PathKey(r->testmanifest) == key))
+                Dirty(*r, DEBOUNCE_MS);
         RootOpenFiles();
     }
 
@@ -281,10 +312,8 @@ struct Workspace {
         open.erase(key);
         if (auto r = FindRoot(key); r && !r->configured && !r->project) {
             RemoveRoot(r);
-            RootOpenFiles();
-        } else {
-            Touch(key);   // Its text is the disk's again.
         }
+        Touch(key);   // Its text is the disk's again for every other root.
     }
 
     // The next moment an analysis is due, if any root is dirty.
@@ -344,13 +373,13 @@ struct Workspace {
                 // The parser and the checker go on past the errors they
                 // recover from, which the sink collects; the passes after
                 // the check want a program without any.
-                if (r.project) {
-                    r.entrykey.clear();
-                    auto project = ReadProject(r.path, sources);
-                    r.entrykey = PathKey(project.entry);
-                    ProjectResolution resolution(project, ProjectResolution::UseLock);
+                if (r.UsesProjectLock()) {
+                    if (r.project) r.entrykey.clear();
+                    auto project = ReadProject(r.project ? r.path : r.testmanifest, sources);
+                    if (r.project) r.entrykey = PathKey(project.entry);
+                    ProjectResolution resolution(project, r.project ? ProjectResolution::UseLock : ProjectResolution::TestLock);
                     resolution.Read();
-                    ParseProgram(ast, project.entry, stdlibdirs, DirOf(exe), sources, &project, &resolution);
+                    ParseProgram(ast, r.project ? project.entry : r.path, stdlibdirs, DirOf(exe), sources, &project, &resolution);
                     if (ast.errors.empty()) resolution.VerifyGraph();
                 } else ParseProgram(ast, r.path, stdlibdirs, DirOf(exe), sources);
                 ResolveTypeNames(ast);
@@ -391,7 +420,7 @@ struct Workspace {
         for (auto &[path, text] : ast.sources) r.files.insert(PathKey(path));
         if (!an->indexed) an->IndexFiles();
         Publish(r, *an);
-        if (r.project || an->parsed || !r.analysis) {
+        if (r.UsesProjectLock() || an->parsed || !r.analysis) {
             if (!an->built) an->Build();
             Reap(std::move(r.analysis));
             r.analysis = std::move(an);
@@ -417,6 +446,10 @@ struct Workspace {
     // Where a file's queries are answered from: the analysis of the first
     // root (the configured ones first) that reached it.
     bool Locate(const string &key, Analysis *&an, int &fileidx) {
+        if (auto r = FindRoot(key); r && !r->testmanifest.empty()) {
+            an = r->analysis.get();
+            return an && (fileidx = an->FileOf(key)) >= 0;
+        }
         for (auto configured : { true, false })
             for (auto &r : roots) {
                 if (r->configured != configured || !r->analysis) continue;

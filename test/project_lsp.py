@@ -16,34 +16,55 @@ def check(bit, work):
     folder = work / "workspace"
     folder.mkdir()
     manifest = folder / "bit.project"
-    entry = folder / "entry.goose"
+    entry = folder / "app/main.goose"
+    entry.parent.mkdir()
     source = "import dep;\nfn main() { print(dep::answer()); }\n"
     entry.write_text(source, encoding="utf-8")
-    config = 'format = 1;\nname = "editor";\nentry = "entry.goose";\npaths = [["dep", "../first"]];\n'
+    config = ('format = 1;\nname = "editor";\nentry = "app/main.goose";\n'
+              'paths = [["dep", "../first"], ["extra", "../extra"]];\n')
     manifest.write_text(config, encoding="utf-8")
-    for name in ["first", "second"]:
+    for name in ["first", "second", "extra"]:
         library = work / name
         library.mkdir()
-        (library / "dep.goose").write_text("namespace dep;\nfn answer() -> i64 { return 42; }\n",
-                                           encoding="utf-8")
+        module = "extra" if name == "extra" else "dep"
+        (library / f"{module}.goose").write_text(
+            f"namespace {module};\nfn answer() -> i64 {{ return 42; }}\n", encoding="utf-8")
+
+    test = folder / "tests/answer_test.goose"
+    test.parent.mkdir()
+    test.write_text(source, encoding="utf-8")
+    test_uri = uri_of(test)
+    # The query is on a different line in the unsaved buffer.
+    test_source = "\n" + source
 
     lockfile = folder / "bit.lock"
+
     def lock():
         subprocess.run([bit, "lock"], cwd=folder, check=True, capture_output=True,
                        env={**os.environ, "SUNBIT_HOME": str(work / "cli cache")})
     lock()
+
+    def run_test():
+        return subprocess.run([bit, "test", "--locked", "--offline", "tests/answer_test.goose"],
+                              cwd=folder, capture_output=True,
+                              env={**os.environ, "SUNBIT_HOME": str(work / "cli cache")})
+
+    passed = run_test()
+    assert passed.returncode == 0 and b"1 passed, 0 failed" in passed.stdout, passed
     with patch.dict(os.environ, SUNBIT_HOME=str(work / "empty cache"), PATH=""):
         client = Client(bit, work)
     folder_uri, uri, manifest_uri = map(uri_of, (folder, entry, manifest))
 
-    def definition():
-        return client.request("textDocument/definition", {"textDocument": {"uri": uri},
-                              "position": {"line": 1, "character": source.splitlines()[1].index("answer")}})
+    def definition(doc=None, text=None):
+        lines = (text or (test_source if doc == test_uri else source)).splitlines()
+        return client.request("textDocument/definition", {"textDocument": {"uri": doc or uri},
+                              "position": {"line": len(lines) - 1, "character": lines[-1].index("answer")}})
 
     def points_to(directory):
-        location = definition()
-        assert location and location["uri"] == uri_of(work / directory / "dep.goose"), location
-        assert client.published[uri.lower()] == [], client.published
+        for doc in (uri, test_uri):
+            location = definition(doc)
+            assert location and location["uri"] == uri_of(work / directory / "dep.goose"), (doc, location)
+            assert client.published[doc.lower()] == [], client.published
 
     def changed(file=manifest):
         client.send("workspace/didChangeWatchedFiles",
@@ -56,10 +77,47 @@ def check(bit, work):
         client.send("initialized", {}, request=False)
         client.send("textDocument/didOpen", {"textDocument": {
             "uri": uri, "languageId": "goose", "version": 1, "text": source}}, request=False)
+        client.send("textDocument/didOpen", {"textDocument": {
+            "uri": test_uri, "languageId": "goose", "version": 1, "text": test_source}}, request=False)
+        points_to("first")
+        unlocked = test_source.replace("dep", "extra")
+        test.write_text(unlocked, encoding="utf-8")
+        denied = run_test()
+        reason = "test dependency outside the application lock: extra"
+        assert denied.returncode == 1 and reason.encode() in denied.stderr, denied
+        client.send("textDocument/didChange", {"textDocument": {"uri": test_uri, "version": 2},
+                    "contentChanges": [{"text": unlocked}]}, request=False)
+        assert not definition(test_uri, unlocked)
+        assert any(reason in d["message"] for d in client.published[test_uri.lower()]), client.published
+        client.send("textDocument/didChange", {"textDocument": {"uri": test_uri, "version": 3},
+                    "contentChanges": [{"text": test_source}]}, request=False)
+        points_to("first")
+        # Only immediate test entries of a selected workspace acquire its lock.
+        nested = test.parent / "nested" / test.name
+        nested.parent.mkdir()
+        nested.write_text(source, encoding="utf-8")
+        nested_uri = uri_of(nested)
+        client.send("textDocument/didOpen", {"textDocument": {
+            "uri": nested_uri, "languageId": "goose", "version": 1, "text": source}}, request=False)
+        assert not definition(nested_uri)
+        assert any("cannot find" in d["message"] for d in client.published[nested_uri.lower()])
+        client.send("textDocument/didClose", {"textDocument": {"uri": nested_uri}}, request=False)
+
+        client.send("textDocument/didOpen", {"textDocument": {
+            "uri": uri_of(lockfile), "languageId": "json", "version": 1, "text": lockfile.read_text()}},
+                    request=False)
+        lockfile.unlink()
+        changed(lockfile)
+        assert not definition(test_uri)
+        assert any("bit lock" in d["message"] for d in client.published[test_uri.lower()])
+        lock()
+        changed(lockfile)
         points_to("first")
         manifest.write_text(config.replace("../first", "../second"), encoding="utf-8")
         changed()
         assert not definition()
+        assert not definition(test_uri)
+        assert client.published[test_uri.lower()]
         assert any("stale" in d["message"] for d in client.published[uri.lower()])
         lock()
         changed(lockfile)
@@ -93,6 +151,8 @@ def check(bit, work):
         client.send("workspace/didChangeWorkspaceFolders",
                     {"event": {"added": [], "removed": [descriptor]}}, request=False)
         assert not definition()
+        assert not definition(test_uri)
+        assert any("cannot find" in d["message"] for d in client.published[test_uri.lower()])
         client.send("workspace/didChangeWorkspaceFolders",
                     {"event": {"added": [descriptor], "removed": []}}, request=False)
         points_to("first")

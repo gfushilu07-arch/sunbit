@@ -202,12 +202,13 @@ struct Server {
             if (auto changes = p.Get("changes"); changes && changes->kind == Json::ARRAY)
                 for (auto &c : changes->arr) {
                     auto key = PathKey(PathOfUri(JsonStr(c.Get("uri"))));
-                    if (!ws.open.count(key)) ws.Touch(key);
+                    // Resolution uses the saved lock even if an editor has it open.
+                    if (!ws.open.count(key) || (sunbit_driver && BaseName(key) == "bit.lock")) ws.Touch(key);
                     // A previously missing dependency was never part of the
                     // reached-file set. A newly created source can resolve it.
                     if (JsonInt(c.Get("type")) == 1)
                         for (auto &root : ws.roots)
-                            if (root->project && root->incomplete) ws.Dirty(*root, Workspace::DEBOUNCE_MS);
+                            if (root->UsesProjectLock() && root->incomplete) ws.Dirty(*root, Workspace::DEBOUNCE_MS);
                 }
         } else if (method == "textDocument/hover") {
             Respond(m, [&](JsonOut &j) { return Hover(ws, p, j); });

@@ -79,7 +79,7 @@ with `bit test --project path/to/bit.project --offline`. The default backend
 is JIT. Use `--native` to compile and execute each test with the system C
 compiler, including tests that start threads.
 
-With a compiler built from this checkout, copy a path from a failure report to
+With a toolchain supporting file selection, copy a path from a failure report to
 rerun that entry, for example `bit test tests/arithmetic_test.goose --native`.
 You can pass several paths in one command. Paths refer to the manifest
 directory even when you use `--project` elsewhere. The runner checks that
@@ -112,6 +112,11 @@ project with no tests reports `0 passed, 0 failed`. Tests share the application
 lock; a test-only package or a new dependency edge is rejected. Adding tests
 requires no change to the lock. If the manifest or lock changes during a run,
 rerun the suite against the new inputs.
+
+When you open the project directory as an LSP workspace folder, `bit lsp`
+analyzes an open `tests/NAME_test.goose` as a test entry with that same lock.
+Definitions and diagnostics follow the editor buffer. Saving a new lock or
+changing workspace folders updates the test's dependency resolution.
 
 ### Selecting an application manifest
 

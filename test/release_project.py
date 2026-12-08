@@ -39,11 +39,31 @@ def check_assets(assets, version):
     return checked
 
 
-def run(argv, cwd, env):
+def run(argv, cwd, env, expected_code=0):
     result = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, timeout=180)
-    if result.returncode:
+    if result.returncode != expected_code:
         raise RuntimeError(f"{argv}: exit {result.returncode}\n{result.stdout!r}\n{result.stderr!r}")
     return result
+
+
+def check_selected_archive(app, assets, work, name, env):
+    directory = work / "one download"
+    directory.mkdir()
+    shutil.copyfile(assets / "SHA256SUMS", directory / "SHA256SUMS")
+    archive = directory / name
+    shutil.copyfile(assets / name, archive)
+    args = [app, "--only", name, "SHA256SUMS"]
+    original = run(args, directory, env)
+    if original.stdout.splitlines() != [f"{name}: OK".encode()] or original.stderr:
+        raise ValueError(f"selected original: {original}")
+    with archive.open("r+b") as stream:
+        first = stream.read(1)[0]
+        stream.seek(0)
+        stream.write(bytes([first ^ 1]))
+    damaged = run(args, directory, env, expected_code=1)
+    if damaged.stdout.splitlines() != [f"{name}: FAILED".encode()] or damaged.stderr:
+        raise ValueError(f"selected damaged copy: {damaged}")
+    print(f"sumcheck --only: {name} OK; damaged copy FAILED (exit 1)", flush=True)
 
 
 def exercise(package, work, assets, target, version, digests):
@@ -82,11 +102,33 @@ def exercise(package, work, assets, target, version, digests):
     example = re.search(r"^```goose\n(.+?)^```[ \t]*$", section, re.MULTILINE | re.DOTALL)
     if not example:
         raise ValueError("docs/packages.md: missing Sunbit example under 'Testing an application'")
-    (tests / "arithmetic_test.goose").write_text(example[1], encoding="utf-8")
+    # The last candidate before file selection remains replayable with its original contract.
+    selection = version != "snapshot-b1050d5"
+    paths = ["tests/arithmetic_test.goose"]
+    if selection:
+        paths.append("tests/second_test.goose")
+        (project / paths[1]).write_text("fn main() { assert(3 * 3 == 9); }\n", encoding="utf-8")
+    (project / paths[0]).write_text(example[1], encoding="utf-8")
+    if selection:
+        listed = run([bit, "test", *flags, "--list"], project, env)
+        if listed.stdout.splitlines() != [p.encode() for p in paths] or listed.stderr:
+            raise ValueError(f"unexpected test list: {listed}")
+        missing = "tests/missing_test.goose"
+        denied = run([bit, "test", *flags, paths[0], missing], project, env, expected_code=1)
+        if denied.stdout or f"test entry not found: {missing}".encode() not in denied.stderr:
+            raise ValueError(f"missing test selection: {denied}")
     for backend in ("--jit", "--native"):
         result = run([bit, "test", *flags, backend], project, env)
-        if result.stdout.splitlines() != [b"ok tests/arithmetic_test.goose", b"1 passed, 0 failed"]:
+        expected = [f"ok {p}".encode() for p in paths] + [f"{len(paths)} passed, 0 failed".encode()]
+        if result.stdout.splitlines() != expected:
             raise ValueError(f"{backend}: {result.stdout!r}")
+        if selection:
+            single = run([bit, "test", *flags, backend, paths[1]], project, env)
+            if single.stdout.splitlines() != [f"ok {paths[1]}".encode(), b"1 passed, 0 failed"]:
+                raise ValueError(f"{backend} single test: {single}")
+    if selection:
+        print("bit test: --list in order; suite 2 passed and selection 1 passed on JIT and native; missing exit 1",
+              flush=True)
     standalone = work / "standalone"
     standalone.mkdir()
     hello_app = project / ("hello" + suffix)
@@ -117,6 +159,8 @@ def exercise(package, work, assets, target, version, digests):
     if result.stdout.splitlines() != expected or result.stderr:
         raise ValueError(f"standalone sumcheck: {result.stdout!r}, {result.stderr!r}")
     print(result.stdout.decode().strip(), flush=True)
+    if selection:
+        check_selected_archive(app, assets, work, archive_name(version, target), runtime_env)
 
 
 def main():

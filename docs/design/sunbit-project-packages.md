@@ -216,3 +216,7 @@ Codex 在仓库外另行解包下载的 macOS arm64 归档，使用空缓存按�
 复验时将五个 Actions artifact 的外层下载分别解到同一目录，保留内层归档。使用 Python 3.12 或更高版本从仓库运行 `python3 test/release_project.py --assets <产物目录> --platform <表中目标> --version snapshot-b1050d5`。无需仓库的读者可按包内步骤手动复验。[包内指南](../packages.md#use-an-unpacked-candidate-for-a-new-project)
 
 复查同一批下载件时，四个独立 `logq` 的 SHA-256 均与相应归档内的程序一致。此前将另一份 `logq` 混入下载目录再生成清单，旧脚本仍会通过。验收现用已经复算的独立文件摘要核对归档内的副本，并在移走源码、工具链和缓存后运行新建工程的原生产物，对照其 JIT 输出。文档测试也只从指定小节读取具有结束标记的示例。已在 macOS arm64 用原候选包重跑完整验收，混入其他程序或移除文档示例时均得到对应诊断。[验收脚本](../../test/release_project.py)
+
+## 独立语言服务中的工程测试入口 · 2026-12-08
+
+Cargo 1.90 将集成测试视为各自独立的可执行目标。gopls v0.20 根据显式工作区和打开的文件选择分析上下文。Sunbit 采用独立测试入口，沿用工程测试已有的 `TestLock`，保留未保存的编辑器文本。作用域限定为选中工程的 `tests/` 直接子文件，关闭工作区会撤销该工程上下文。锁和依赖文件变化时重新分析，缺失依赖重新出现时也要清除旧诊断。[Cargo 测试目标](https://github.com/rust-lang/cargo/blob/rust-1.90.0/src/doc/src/reference/cargo-targets.md#integration-tests) · [gopls 工作区](https://github.com/golang/tools/blob/gopls/v0.20.0/gopls/doc/workspace.md) · [协议回归](../../test/project_lsp.py)
