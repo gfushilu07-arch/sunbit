@@ -4,6 +4,10 @@ Sunbit 是基于 Goose 开发的独立系统语言，工具链命令为 **`bit`*
 
 同时通过源码 CI 和四平台下载件验收的首个 `linear` 工具链为 `snapshot-80ce965`。[候选与逐平台摘要](design/sunbit-project-packages.md#snapshot-80ce965-四平台候选验收)
 
+## 本次源码工具链新增行为
+
+普通结构体可整体移交文件、网络和通道句柄。工程清单格式 3 增加测试专用依赖、稳定版本的 `^` 和 `~` 范围。公共 Git 索引的写入端可以按包验证 SSH 签名。这些功能的发行基线待新候选验收。[语言和工程规则、验证程序](design/sunbit-host-bundles-and-package-scopes.md)
+
 ## 从旧资源签名迁移
 
 | 用途 | 升级前 | 当前写法 |
@@ -12,7 +16,7 @@ Sunbit 是基于 Goose 开发的独立系统语言，工具链命令为 **`bit`*
 | 标准库短借用 | `const own Reader&` | `const Reader&`，读取后仍可用原变量执行关闭 |
 | 普通池句柄 | 上个快照使用池的原有接口 | 对线性字段用 `take(slot.conn)` 取出，或用 `replace(slot.conn, v)` 换入并取得旧值 |
 
-新编译器在旧限定符处报错。源码先迁移消费形参、返回类型、别名和泛型实参，再用 `bit check --locked --offline` 检查。短借用限于标准库认可的 API。普通用户结构体仍不能持有文件或网络原生句柄。为 Reader 或 Writer 登记关闭后可以跨越暂停点。对一般线性值，可在协程内用一个同步块完成取得、使用和消费。[可运行的文件例子](../test/stdlib/file_reader.goose) · [上游连接表](../samples/33_linear_handles.goose) · [同步块与协程用例](../test/codegen/coroutine_resume.goose)
+新编译器在旧限定符处报错。源码先迁移消费形参、返回类型、别名和泛型实参，再用 `bit check --locked --offline` 检查。短借用限于标准库认可的 API。源码工具链现允许普通非泛型结构体组合宿主句柄，按字段声明顺序一次性解包。为 Reader 或 Writer 登记关闭后可以跨越暂停点。对一般线性值，可在协程内用一个同步块完成取得、使用和消费。[可运行的文件例子](../test/stdlib/file_reader.goose) · [上游连接表](../samples/33_linear_handles.goose) · [同步块与协程用例](../test/codegen/coroutine_resume.goose)
 
 旧锁固定了含 `own` 的 Git 依赖时，在依赖仓库迁移并提交源码，将工程的来源指向该修订或已更新的分支，然后执行 `bit lock --update 包名`。审阅新锁，再运行 `bit test --locked --offline`。对于 `logq`、`packidx` 这类源码可直接通过检查的工程，原清单和原锁可直接离线重建。需要回退时，请同时恢复旧源码、原锁及原候选包随附的标准库。[工程与包](packages.md) · [上一版候选](https://github.com/gfushilu07-arch/sunbit/actions/runs/48005915321)
 

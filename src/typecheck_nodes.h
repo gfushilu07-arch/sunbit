@@ -442,6 +442,20 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
                 if (inst->ftypes[i]) tc.RootComponent(tc.rootowner, t, (int)i);
         }
         auto deep = tc.CheckInits(this, st->fields, inst->ftypes, st->name, t);
+        if (st->handlebundle) for (size_t i = 0; i < inits.size(); ++i) {
+            Node *value = inits[i].val;
+            if (IsOwnedHandle(inst->ftypes[fieldindices[i]])) {
+                if (!Is<Take>(value))
+                    tc.Error(value, "acquire each resource before assembling the bundle, then transfer it with take");
+            } else {
+                // Check the source operand behind the implicit numeric conversion.
+                if (auto cast = Is<AsCast>(value); cast && cast->implicit) value = cast->child;
+                if (auto neg = Is<Unary>(value); neg && neg->op == T_MINUS &&
+                    (Is<IntLit>(neg->child) || Is<FltLit>(neg->child))) value = neg->child;
+                if (!Is<Ident>(value) && !Is<IntLit>(value) && !Is<BoolLit>(value) && !Is<FltLit>(value))
+                    tc.Error(value, "evaluate bundle metadata before transferring the resources");
+            }
+        }
         Val v;
         v.type = t;
         v.Set(tc.TempRoot(), false);
@@ -525,6 +539,7 @@ inline Val Dot::Check(TypeCheck &tc, TypeExpr *) {
         ov.reached = tc.LoadType(t);
     }
     tc.CheckAccessorOwner(this, accessorowner, t);
+    if (IsHandleBundle(t)) tc.Error(this, "unpack all resource fields together with let names = take bundle");
     // Builtin properties (.len/.cap) from the table.
     if (auto bd = LookupBuiltin(name); bd && (bd->flags & BF_PROPERTY)) {
         if (RecvKindOf(t) & bd->recv) {
@@ -763,6 +778,7 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
         if (tc.reachable && IsResource(local->type)) {
             if (IsGroupHandle(local->type)) continue;
             if (local->moved) continue;  // Its old bytes carry no cleanup obligation.
+            if (IsHandleBundle(local->type)) tc.Error(this, cat("unpack resource bundle ", local->name, " and register each close before suspension"));
             if (IsNetResult(local->type)) tc.Error(this, cat("consume network open result ", local->name, " before yield"));
             if (IsOpenResult(local->type))
                 tc.Error(this, cat("consume file open result ", local->name, " before yield"),

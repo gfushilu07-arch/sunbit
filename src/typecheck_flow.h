@@ -2847,7 +2847,18 @@ inline void TypeCheck::CheckVarDecl(VarDecl *vd, bool global) {
         {
             Saved<Node *> mn(multidestnode, vd->inits[0]);
             Saved<vector<Dest>> md(multidests, std::move(dests));
-            CheckValue(vd->inits[0], nullptr);
+            auto value = CheckValue(vd->inits[0], nullptr);
+            if (Is<Take>(vd->inits[0]) && IsHandleBundle(value.type)) {
+                vd->unpackhandles = true;
+                auto inst = GetStructInst(value.type);
+                if (vd->byref || inst->ftypes.size() != defs.size())
+                    Error(vd, "bind every resource field by value, in declaration order");
+                for (size_t i = 0; i < defs.size(); ++i) {
+                    defs[i]->assigned = defs[i]->maybeassigned = true;
+                    Finish(defs[i], inst->ftypes[i], nullptr, vd->inits[0]);
+                }
+                return;
+            }
         }
         auto call = Is<Call>(vd->inits[0]);
         if (!call || call->rettypes.size() != vd->names.size())

@@ -142,9 +142,13 @@ literals so that each result fits on one line. Pass the actual filename to
 rerun such a test. A write error on stdout fails the command.
 A compile error or nonzero program exit fails that entry and the runner
 continues. The command exits 1 on failure and 0 when all tests pass. A valid
-project with no tests reports `0 passed, 0 failed`. Tests share the application
-lock; a test-only package or a new dependency edge is rejected. Adding tests
-requires no change to the lock. If the manifest or lock changes during a run,
+project with no tests reports `0 passed, 0 failed`. By default tests use the
+application's locked direct packages and dependency edges. In manifest format 3,
+declare the source of a fixture package in `paths`, `git` or `releases`, then
+add `test_packages = ["fixture"];`. Run `bit lock` to record the application
+and test graphs in one file. Production imports of that package fail.
+`bit fetch --locked` prepares both graphs for offline use. Adding a test using
+already locked dependencies requires no change to the lock. If the manifest or lock changes during a run,
 rerun the suite against the new inputs.
 
 When you open the project directory as an LSP workspace folder, `bit lsp`
@@ -193,6 +197,15 @@ to 2 before running `bit lock`. A reachable release produces a format-2 lock.
 To try this on one computer, use
 `python3 scripts/setup_pack_projects.py --registry --exe /path/to/bit --out /new/directory`.
 The two independent applications each get their own cache and lock. [Index layout and resolution](design/sunbit-project-packages.md#私有索引的精确版本解析--2026-12-03)
+
+A format-3 manifest also accepts a stable release range such as
+`releases = [["packindex", "team", "^1.2.3"]];`. A new selection uses the
+highest active matching release. A normal `bit lock` keeps a compatible locked
+version, including offline. Run `bit lock --update packindex` to select again.
+`~1.2.3` permits later patches in 1.2, `^0.2.3` permits later patches in 0.2,
+and `^0.0.3` selects exactly 0.0.3. A plain `1.2.3` remains exact.
+Public Git indexes can enforce package-specific SSH signer grants on every
+push. [Index operator setup and selection rules](design/sunbit-host-bundles-and-package-scopes.md)
 
 Index maintainers withdraw a version by adding `yanked/<name>/<version>.json` with its
 `name` and `version`. Fresh locks and explicit updates report the withdrawal. Previously
@@ -255,7 +268,8 @@ project -> "packindex"
 
 When two packages both require the target, the report includes both branches.
 Each edge appears once, including any path or Git ref that qualified the import.
-The command reads the selected manifest and adjacent `bit.lock` (format 1 or 2).
+The command reads the selected manifest and adjacent `bit.lock` (format 1, 2 or 3).
+It reports the application graph by default. Add `--tests` to include test dependencies.
 A copy of just these two files suffices. An empty cache works, and the command
 never fetches packages. `--offline` and `--locked` make these defaults explicit.
 The query reports the recorded selections even if a dependency declaration has

@@ -191,7 +191,7 @@ def check(bit, work):
     invalid(config.replace('["unused", "missing"]', '\n["packindex", "missing"]'),
             "duplicate package", path, 5)
     invalid(config.replace('"unused"', '"if"'), "invalid import name", path, 4)
-    invalid(config.replace('format = 1', 'format = 3'), "format", path, 1)
+    invalid(config.replace('format = 1', 'format = 99'), "format", path, 1)
     invalid(config.replace('name = "packidx";', ''), "missing project key name", path)
     invalid(config + 'entry = "extra";\n', "given twice", path, 5)
     invalid(config + '\0ignored = 0;', "NUL", path, 5)

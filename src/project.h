@@ -6,12 +6,13 @@ namespace goose {
 struct ProjectPackage {
     PackageSource source;
     int line;
-    string registry, version;  // Registry URL and exact release for an index declaration.
+    string registry, version;  // Index URL and manifest version requirement.
 };
 
 struct ProjectManifest {
     string path, name, entry, contents;
     map<string, ProjectPackage> packages;
+    set<string> test_packages;
 };
 
 // The lock is versioned. HTTP userinfo can be a token even without a
@@ -44,6 +45,27 @@ inline bool ReleaseVersion(const string &version) {
         if (part < 2 && (at == version.size() || version[at++] != '.')) return false;
     }
     return at == version.size();
+}
+
+// The index admits unbounded decimal components. Compare by length before
+// digits so selection never depends on machine integer width.
+inline int CompareReleaseVersions(string_view left, string_view right, int parts = 3) {
+    for (int i = 0; i < parts; ++i) {
+        auto a = left.substr(0, left.find('.')), b = right.substr(0, right.find('.'));
+        if (a.size() != b.size()) return a.size() < b.size() ? -1 : 1;
+        if (int cmp = a.compare(b)) return cmp;
+        left.remove_prefix(std::min(left.size(), a.size() + 1));
+        right.remove_prefix(std::min(right.size(), b.size() + 1));
+    }
+    return 0;
+}
+
+inline bool MatchesRelease(const string &requirement, const string &version) {
+    if (requirement.front() != '^' && requirement.front() != '~') return requirement == version;
+    auto floor = string_view(requirement).substr(1);
+    int fixed = requirement.front() == '~' ? 2 : !floor.starts_with("0.") ? 1 :
+                !floor.starts_with("0.0.") ? 2 : 3;
+    return CompareReleaseVersions(version, floor) >= 0 && CompareReleaseVersions(version, floor, fixed) == 0;
 }
 
 // Index-published locations are data. Only accept explicit Git transport URLs.
@@ -90,10 +112,11 @@ inline ProjectManifest ReadProject(const string &path, const SourceProvider &sou
         return name;
     };
     auto &format = required("format");
-    if (format.kind != BuildValue::INT || (format.i != 1 && format.i != 2))
-        throw problem(format, "unsupported project format (expected 1 or 2)");
+    if (format.kind != BuildValue::INT || format.i < 1 || format.i > 3)
+        throw problem(format, "unsupported project format (expected 1, 2 or 3)");
     if (format.i == 1) file.CheckKeys({ "format", "name", "entry", "paths", "git" });
-    else file.CheckKeys({ "format", "name", "entry", "paths", "git", "registries", "releases" });
+    else if (format.i == 2) file.CheckKeys({ "format", "name", "entry", "paths", "git", "registries", "releases" });
+    else file.CheckKeys({ "format", "name", "entry", "paths", "git", "registries", "releases", "test_packages" });
     map<string, string> registries;
     if (auto rows = file.Get("registries")) {
         if (rows->kind != BuildValue::LIST) throw problem(*rows, "registries must be a list");
@@ -123,7 +146,7 @@ inline ProjectManifest ReadProject(const string &path, const SourceProvider &sou
         for (auto &row : rows.list) {
             if (row.kind != BuildValue::LIST || row.list.size() != (local ? 2u : 3u))
                 throw problem(row, local ? "paths entries are [package name, relative directory]"
-                                         : key == "releases" ? "releases entries are [package name, registry alias, exact version]"
+                                         : key == "releases" ? "releases entries are [package name, registry alias, version requirement]"
                                          : "git entries are [package name, repository, ref]");
             auto &name = text(row.list[0], "package name");
             if (!IsIdentStart(name.front()) || !std::all_of(name.begin(), name.end(), IsIdentCont) ||
@@ -142,7 +165,10 @@ inline ProjectManifest ReadProject(const string &path, const SourceProvider &sou
                 if (registry == registries.end()) throw problem(row, cat("unknown registry alias: ", alias));
                 package.registry = registry->second;
                 package.version = text(row.list[2], "release version");
-                if (!ReleaseVersion(package.version)) throw problem(row, "expected an exact three-part release version");
+                bool range = format.i >= 3 && (package.version.front() == '^' || package.version.front() == '~');
+                if (!ReleaseVersion(range ? package.version.substr(1) : package.version))
+                    throw problem(row, format.i < 3 ? "expected an exact three-part release version"
+                                                   : "expected a three-part release version, optionally prefixed by ^ or ~");
                 source.text = cat(alias, "/", name, "@", package.version);
             } else {
                 auto &repo = text(row.list[1], "git repository");
@@ -157,6 +183,14 @@ inline ProjectManifest ReadProject(const string &path, const SourceProvider &sou
             }
             if (!project.packages.emplace(name, std::move(package)).second)
                 throw problem(row, cat("duplicate package in ", key, ": ", name));
+        }
+    }
+    if (auto tests = file.Get("test_packages")) {
+        if (tests->kind != BuildValue::LIST) throw problem(*tests, "test_packages must be a list of package names");
+        for (auto &value : tests->list) {
+            auto &name = text(value, "test package name");
+            if (!project.packages.contains(name)) throw problem(value, cat("undeclared test package: ", name));
+            if (!project.test_packages.insert(name).second) throw problem(value, cat("duplicate test package: ", name));
         }
     }
     return project;

@@ -1,5 +1,6 @@
 """Run application tests in locked projects with both compiler backends."""
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -185,6 +186,56 @@ def check(bit, work):
         assert lock.read_bytes() == original
     assert b"conflicting" in suite("--native", "--jit", code=1).stderr
     assert b"invalid" in suite("--unknown", code=1).stderr
+    # extra is a fixture used only by tests. Its absence on a production
+    # machine must not prevent a locked build.
+    oracle = project / "oracle"
+    oracle.mkdir()
+    (oracle / "oracle.goose").write_text("namespace oracle;\nfn value() -> i64 { return 42; }\n")
+    (project / "dep/probe.goose").write_text("import oracle;\nnamespace probe;\nfn value() -> i64 { return oracle::value(); }\n")
+    (project / "extra/extra.goose").write_text("import dep.probe;\nnamespace extra;\nfn value() -> i64 { return probe::value(); }\n")
+    scoped_config = config.replace(b"format = 1", b"format = 3").replace(b'["leaf", "leaf"]', b'["leaf", "leaf"], ["oracle", "oracle"]')
+    manifest.write_bytes(scoped_config + b'test_packages = ["extra"];\n')
+    run([bit, "lock", "--offline"], cwd=project, env=env)
+    scoped = lock.read_bytes()
+    graphs = json.loads(scoped)
+    assert graphs["format"] == 3 and graphs["tests"]["roots"] == ["extra"]
+    assert not any(p["name"] == "extra" for p in graphs["application"]["packages"])
+    for scope, children in (("application", ["leaf"]), ("tests", ["oracle"])):
+        node = next(p for p in graphs[scope]["packages"] if p["name"] == "dep")
+        assert node["requires"] == children, graphs
+    for backend in ("--jit", "--native"):
+        assert suite(backend, "tests/d_unlocked_test.goose").stdout.splitlines()[-1] == b"1 passed, 0 failed"
+    report = run([bit, "deps", "--tests", "--why", "extra"], cwd=project, env=env).stdout
+    assert b'test-direct "extra"' in report and b'tests -> "extra"' in report, report
+    assert b"extra" not in run([bit, "deps"], cwd=project, env=env).stdout
+    for target, present, absent in (("oracle", b'tests -> "extra"', b"project ->"),
+                                    ("leaf", b'project -> "dep"', b"tests ->")):
+        why = run([bit, "deps", "--tests", "--why", target], cwd=project, env=env).stdout
+        assert present in why and absent not in why, why
+    manifest.write_bytes(scoped_config)
+    assert run([bit, "deps", "--tests", "--why", "extra"], cwd=project, env=env).stdout == report
+    assert b"test_packages changed" in suite("--list", code=1).stderr
+    manifest.write_bytes(scoped_config + b'test_packages = ["extra"];\n')
+    (tests / "oracle_test.goose").write_text("import oracle;\nfn main() {}\n")
+    assert b"direct import oracle" in suite("tests/oracle_test.goose", code=1).stderr
+    # A stray root from an edited lock must not grant a test a direct import.
+    graphs["tests"]["roots"].append("oracle")
+    lock.write_text(json.dumps(graphs))
+    assert b"direct import oracle" in suite("tests/oracle_test.goose", code=1).stderr
+    lock.write_bytes(scoped)
+    run([bit, "lock", "--offline"], cwd=project, env=env)
+    assert lock.read_bytes() == scoped
+    (project / "extra").rename(project / "unavailable")
+    run([bit, "build", "--locked", "--offline", "-o", work / "production"], cwd=project, env=env)
+    assert suite("tests/d_unlocked_test.goose", code=1).stdout.splitlines()[-1] == b"0 passed, 1 failed"
+    (project / "unavailable").rename(project / "extra")
+    entry.write_bytes(b"import extra;\n" + app)
+    assert b"test-only package extra" in run([bit, "lock", "--offline"], cwd=project, env=env, code=1).stderr
+    assert lock.read_bytes() == scoped
+    entry.write_bytes(app)
+    manifest.write_bytes(config)
+    run([bit, "lock", "--offline"], cwd=project, env=env)
+    assert lock.read_bytes() == original
     (sources / "main.goose").write_text("fn main() {}\n")
     stale = suite(code=1)
     assert b"stale" in stale.stderr and b"passed" not in stale.stdout, stale

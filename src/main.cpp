@@ -262,10 +262,11 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
             declared.emplace(name, DeclaredPackage { p.source, -1, p.line, project->path });
     // Tests replace the application entry. Restore its source-only direct imports
     // from the checked lock, resolving path selections relative to the manifest.
-    if (resolution && resolution->mode == ProjectResolution::TestLock) {
-        for (const auto &edge : resolution->previous.roots) {
+    if (resolution && resolution->IncludesTestPackages()) {
+        auto &inputs = resolution->application_inputs ? *resolution->application_inputs : resolution->previous;
+        for (const auto &edge : inputs.roots) {
             if (declared.contains(edge.name)) continue;
-            const auto &node = resolution->previous.packages.at(edge.name);
+            const auto &node = inputs.packages.at(edge.name);
             PackageSource source;
             if (!node.path.empty()) {
                 source.ispath = true;
@@ -287,6 +288,8 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
     };
     // An unused manifest declaration never touches its source or native sidecar.
     auto select_release = [&](const string &name, DeclaredPackage &p) {
+        if (resolution && !resolution->IncludesTestPackages() && project->test_packages.contains(name))
+            throw CompileError { cat("test-only package ", name, " cannot be imported by the application") };
         if (!p.declaration_file.empty() && !p.source.ispath && p.source.url.empty())
             p.source = resolution->SelectRelease(name, project->packages.at(name));
     };
@@ -538,7 +541,7 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                 }
                 if (resolution && pkg != imppkg && !ast.packages[imppkg].stdlib)
                     resolution->Edge(pkg == 0 || ast.packages[pkg].stdlib ? "" : ast.packages[pkg].name,
-                                     ast.packages[imppkg].name, imp.source.empty() ? nullptr : &src);
+                                     ast.packages[imppkg].name, imp.source.empty() ? nullptr : &src, pkg == 0);
                 // What a package requires links after it (§5.5). In a project
                 // a plain import can also refer to a manifest-declared package.
                 if (pkg != imppkg && fileidx != 0 &&
@@ -634,6 +637,63 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
                                          " names") };
         }
     }
+}
+
+// Resolve both scopes before publishing a new lock. Reading a locked graph
+// primes exactly the same sources for subsequent offline builds and tests.
+static int ResolveProjectGraphs(Ast &ast, const ProjectManifest &project, const vector<string> &stdlibdirs,
+                                const string &exedir, bool writing, const set<string> &updates) {
+    ProjectResolution resolution(project, writing ? ProjectResolution::WriteLock : ProjectResolution::UseLock);
+    resolution.updates = updates;
+    resolution.Read();
+    // A change of scope alone must not update a mutable Git ref or select
+    // another compatible release. The newly traversed roots determine access.
+    if (writing) resolution.previous.Include(resolution.previous_tests);
+    ParseProgram(ast, project.entry, stdlibdirs, exedir, {}, &project, &resolution);
+    if (!ast.errors.empty()) return 1;
+    if (!writing) {
+        resolution.VerifyGraph();
+        resolution.VerifyTestRoots();
+    }
+    ProjectLock combined = resolution.current;
+    ProjectResolution tests(project, resolution.mode);
+    unique_ptr<Ast> test_ast;
+    auto synthetic = cat(DirOf(project.path), ".bit-test-packages");
+    if (!project.test_packages.empty()) {
+        tests.application_inputs = &resolution.current;
+        tests.previous = writing ? resolution.previous : resolution.previous_tests;
+        tests.updates = resolution.updates;
+        tests.indexes = std::move(resolution.indexes);
+        for (auto &[name, node] : resolution.current.packages) {
+            auto old = tests.previous.packages.find(name);
+            auto edges = node.requires_packages;
+            if (old != tests.previous.packages.end() && old->second.SourceIdentity() == node.SourceIdentity())
+                edges.insert(old->second.requires_packages.begin(), old->second.requires_packages.end());
+            tests.previous.packages[name] = node;
+            tests.previous.packages[name].requires_packages = std::move(edges);
+        }
+        string imports;
+        for (auto &name : project.test_packages) Append(imports, "import ", name, ";\n");
+        test_ast = make_unique<Ast>();
+        test_ast->sink = ast.sink;
+        SourceProvider overlay = [&](const string &path) { return path == synthetic ? &imports : nullptr; };
+        ParseProgram(*test_ast, synthetic, stdlibdirs, exedir, overlay, &project, &tests);
+        if (!test_ast->errors.empty()) return 1;
+        // Verify against the stored test edges, without the application-only edges.
+        if (!writing) {
+            tests.previous = resolution.previous_tests;
+            tests.VerifyGraph();
+        }
+        combined.Include(tests.current);
+    }
+    if (writing) {
+        resolution.CheckUpdates(combined);
+        resolution.VerifyInputs(ast);
+        if (test_ast) tests.VerifyInputs(*test_ast, synthetic);
+        resolution.current.Save(resolution.lockfile, resolution.original,
+                                project.test_packages.empty() ? nullptr : &tests.current, project.test_packages);
+    }
+    return 0;
 }
 
 // Parses a program's dump as a program of its own and requires that dumping
@@ -938,7 +998,7 @@ nothing.
 Options:
 )", projectoption, COMPILEOPTIONS);
     if (sunbit_driver && topic == "deps") return
-R"(usage: bit deps [--project FILE] [--why PACKAGE] [--locked] [--offline]
+R"(usage: bit deps [--project FILE] [--why PACKAGE] [--tests] [--locked] [--offline]
 
 List the direct and transitive packages recorded in bit.lock and their sources.
 This command only reads the manifest and lock. It works with an empty cache.
@@ -946,6 +1006,7 @@ This command only reads the manifest and lock. It works with an empty cache.
 Options:
   --project FILE        Read this manifest (default ./bit.project).
   --why PACKAGE         Show all dependency edges leading to this locked package.
+  --tests               Include packages reachable from the test roots.
   --locked              Use the existing lock (always in effect).
   --offline             Read local metadata only (always in effect).
 )";
@@ -2003,15 +2064,8 @@ int Main(int argc, char **argv) {
         auto &ast = *astp;
         if (jsondiag) ast.sink = [&](const Diagnostic &d) { found.push_back(d); };
         auto stdlibdirs = StdlibDirs(stdlibdir, exe);
-        if (verb == "lock") {
-            ProjectResolution resolution(project, ProjectResolution::WriteLock);
-            resolution.updates = lockupdates;
-            resolution.Read();
-            ParseProgram(ast, filename, stdlibdirs, DirOf(exe), {}, &project, &resolution);
-            if (!ast.errors.empty()) return 1;
-            resolution.Write(ast);
-            return 0;
-        }
+        if ((verb == "lock" || verb == "fetch") && !projectpath.empty())
+            return ResolveProjectGraphs(ast, project, stdlibdirs, DirOf(exe), verb == "lock", lockupdates);
         if (projectpath.empty()) ParseProgram(ast, filename, stdlibdirs, DirOf(exe));
         else {
             ProjectResolution resolution(project, testentry.empty() ? ProjectResolution::UseLock : ProjectResolution::TestLock);
@@ -2019,7 +2073,6 @@ int Main(int argc, char **argv) {
             ParseProgram(ast, filename, stdlibdirs, DirOf(exe), {}, &project, &resolution);
             if (!ast.errors.empty()) return 1;
             resolution.VerifyGraph();
-            if (verb == "fetch") return 0;
             if (tokens) { DumpTokens(filename); return 0; }
         }
         // The parser reported what it recovered from as it went; nothing

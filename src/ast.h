@@ -1519,6 +1519,7 @@ NODE(VarDecl)
     bool isglobal = false;
     bool byref = false;         // `x .= e`: bound by reference, no decay (§3.8).
     bool inline_arg = false;    // Synthesized call argument: caller-scope storage.
+    bool unpackhandles = false; // Typechecked simultaneous move of all host fields.
     string_view ns;             // A global's namespace ("" = global; docs/design/namespaces.md).
     string_view doc;            // The comment lines above it (Lexer::doc).
     vector<string_view> names;  // let a, b = f();
@@ -1651,6 +1652,7 @@ struct SStruct {
     Line end;                   // As SFunction::end.
     string_view doc;            // As SFunction::doc.
     bool netresource = false;
+    bool handlebundle = false;  // Fixed record transferred and unpacked as one resource.
     bool filehandle = false;  // The standard library file resource declaration.
     bool channelend = false;  // Independently owned standard channel endpoint.
     bool taskgroup = false;   // A capability introduced by an async scope.
@@ -1840,7 +1842,8 @@ inline bool IsStream(const TypeExpr *t) { return t && t->kind == TY_STRUCT && t-
 inline bool IsTaskReady(const TypeExpr *t) { return t && t->kind == TY_STRUCT && t->struc->st->taskready; }
 inline bool IsGroupHandle(const TypeExpr *t) { return IsJoin(t) || IsStream(t); }
 inline bool IsGroup(const TypeExpr *t) { return t && t->kind == TY_STRUCT && t->struc->st->taskgroup; }
-inline bool IsResource(const TypeExpr *t) { return IsOwnedHandle(t) || IsOwnedResult(t) || IsOwnedFrame(t) || IsGroupHandle(t); }
+inline bool IsHandleBundle(const TypeExpr *t) { return t && t->kind == TY_STRUCT && t->struc->st->handlebundle; }
+inline bool IsResource(const TypeExpr *t) { return IsOwnedHandle(t) || IsOwnedResult(t) || IsOwnedFrame(t) || IsGroupHandle(t) || IsHandleBundle(t); }
 // What the checker knows of a variable carrying an obligation
 // (docs/design/ownership.md): flow state, saved and joined with definite
 // assignment (TypeCheck::FlowState). It holds its value, a `defer` written

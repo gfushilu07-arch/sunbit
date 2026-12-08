@@ -243,7 +243,8 @@ def stage_release(build, config, exe, suffix, out):
     copy_tracked("samples", out, skip=SAMPLES_HARNESS)
     for rel in ("README.md", "LICENSE", "docs/sunbit-spec.md", "docs/design/sunbit-direction.md",
                 "vscode/sunbit-language.vsix", "vscode/README.md", "vscode/LICENSE",
-                "scripts/setup_pack_projects.py", "scripts/check_registry.py", "scripts/registry-review.yml"):
+                "scripts/setup_pack_projects.py", "scripts/check_registry.py", "scripts/registry-review.yml",
+                "scripts/public_registry_pre_receive.py"):
         copy_file(REPO_ROOT / rel, out / rel)
     for name in (*EXAMPLE_PROGRAMS, "filescan", "tcp-loopback", "filecopy", "packstat", "packwhere", "sumcheck"):
         copy_tracked(f"examples/{name}", out)

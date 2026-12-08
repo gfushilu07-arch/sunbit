@@ -127,6 +127,8 @@ Each project locks `packindex 1.0.0` from the generated local Git index.
 Their READMEs show how to build offline from their separate caches. Use the
 unpacked compiler's full path for `bit` if it is outside your PATH. The
 index contains its review workflow and `tools/check_registry.py`.
+The source toolchain also supports test-only packages, compatible release ranges and
+SSH-signed publication to a public Git index. [Manifest examples and registry operator guide](docs/design/sunbit-host-bundles-and-package-scopes.md)
 
 If you use the separately downloaded `logq-…` on macOS or Linux, give it
 execute permission with `chmod +x` after extracting the Actions artifact.

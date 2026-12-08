@@ -1,10 +1,12 @@
-"""Validate private Sunbit registry metadata in Git and compare immutable releases across two commits."""
+"""Validate a Sunbit Git registry and optionally authorize a signed public submission."""
 import argparse
 import json
 import re
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
 
 NAME = re.compile(r"[a-z][a-z0-9_]*")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
@@ -105,15 +107,79 @@ def snapshot(repo, ref):
     return releases, withdrawals
 
 
-def check(repo, head, base=None):
+def authorize_public(repo, base, head, releases):
+    # Bind the complete proposed tree to a signed, single-parent commit on
+    # the trusted tip. Author strings, branch names and PR descriptions carry
+    # no publication authority.
+    parents = git(repo, "rev-list", "--parents", "-n1", head).decode().split()
+    if parents != [head, base]:
+        raise ValueError("public submissions must be one signed commit based on the current index tip")
+    headers = git(repo, "cat-file", "commit", head).split(b"\n\n", 1)[0].splitlines()
+    signatures = [line.split(b" ", 1) for line in headers if line.startswith((b"gpgsig ", b"gpgsig-sha256 "))]
+    if (not signatures or len({key for key, _ in signatures}) != len(signatures)
+            or any(value != b"-----BEGIN SSH SIGNATURE-----" for _, value in signatures)):
+        raise ValueError("public submission needs an SSH-signed commit")
+    for url, _, _ in releases.values():
+        try:
+            parsed = urlsplit(url)
+            # urllib validates an explicit port only when this property is read.
+            _ = parsed.port
+        except ValueError as error:
+            raise ValueError("invalid public HTTPS Git URL") from error
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+                or any(c in url for c in "?#\\")):
+            raise ValueError("public package source requires a credential-free HTTPS Git URL")
+    paths = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head).decode().split("\0")
+    authorities = set()
+    for path in filter(None, paths):
+        parts = path.split("/")
+        if len(parts) == 3 and parts[0] in ("packages", "yanked"):
+            authorities.add(parts[1])
+        elif len(parts) == 2 and parts[0] == "publishers" and parts[1].endswith(".allowed"):
+            name = parts[1][:-8]
+            if name != "_registry" and (not NAME.fullmatch(name) or name in RESERVED):
+                raise ValueError(f"invalid publisher policy path: {path}")
+            row = git(repo, "ls-tree", "-z", head, "--", path)
+            if row or name == "_registry":
+                if not row.startswith(b"100644 blob ") or not git(repo, "cat-file", "blob", f"{head}:{path}").strip():
+                    raise ValueError(f"expected a nonempty regular signer policy: {path}")
+            authorities.add("_registry")
+        else:
+            raise ValueError(f"public submission cannot change {path}")
+    if not authorities or ("_registry" in authorities and len(authorities) != 1):
+        raise ValueError("separate publisher grants from release submissions")
+    for authority in sorted(authorities):
+        policy = f"publishers/{authority}.allowed"
+        tree = git(repo, "ls-tree", "-z", base, "--", policy)
+        if not tree.startswith(b"100644 blob "):
+            raise ValueError(f"missing trusted publisher policy for {authority}")
+        signers = git(repo, "cat-file", "blob", f"{base}:{policy}")
+        with TemporaryDirectory() as directory:
+            trusted = Path(directory) / "allowed_signers"
+            trusted.write_bytes(signers)
+            try:
+                git(repo, "-c", "gpg.format=ssh", "-c", "gpg.ssh.program=ssh-keygen",
+                    "-c", f"gpg.ssh.allowedSignersFile={trusted}", "-c", "gpg.minTrustLevel=fully",
+                    "verify-commit", head)
+            except ValueError as error:
+                raise ValueError(f"signature not authorized for {authority}") from error
+
+
+def check(repo, head, base=None, public=False):
+    if public and not base:
+        raise ValueError("public review requires the trusted base revision")
+    head = git(repo, "rev-parse", "--verify", "--end-of-options", head + "^{commit}").decode().strip()
     releases, withdrawals = snapshot(repo, head)
     if base is not None:
+        base = git(repo, "rev-parse", "--verify", "--end-of-options", base + "^{commit}").decode().strip()
         before, yanked = snapshot(repo, base)
         for (name, version), identity in before.items():
             if releases.get((name, version)) != identity:
                 raise ValueError(f"immutable release removed or retargeted: {name}@{version}")
         for name, version in sorted(yanked - withdrawals):
             raise ValueError(f"withdrawal removed: {name}@{version}")
+        if public:
+            authorize_public(repo, base, head, releases)
     return len(releases), len(withdrawals)
 
 
@@ -122,9 +188,10 @@ if __name__ == "__main__":
     parser.add_argument("--repo", type=Path, default=Path("."))
     parser.add_argument("--head", default="HEAD", help="proposed Git revision")
     parser.add_argument("--base", help="trusted revision containing previously published releases")
+    parser.add_argument("--public", action="store_true", help="verify publisher authority against the trusted base")
     args = parser.parse_args()
     try:
-        count, withdrawn = check(args.repo, args.head, args.base)
+        count, withdrawn = check(args.repo, args.head, args.base, args.public)
     except (ValueError, OSError) as exc:
         print(f"registry check: {exc}", file=sys.stderr)
         sys.exit(1)

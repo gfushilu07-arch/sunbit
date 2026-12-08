@@ -1192,6 +1192,7 @@ inline Node *VarDecl::Cp1(Inliner &inl) const {
     c->isglobal = isglobal;
     c->byref = byref;
     c->inline_arg = inline_arg;
+    c->unpackhandles = unpackhandles;
     c->names = names;
     c->type = type;
     for (auto i : inits) c->inits.push_back(inl.Cp(i));

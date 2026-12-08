@@ -304,6 +304,19 @@ inline void ResolveTypeNames(Ast &ast) {
         t->aliasuse = firstalias;
     }
 
+    // Nominal handles are resolved (including aliases). An ordinary record
+    // of handles can transfer one obligation and unpack it in a single bind.
+    for (auto st : ast.structs) {
+        if (st->isroot || !st->generics.empty() || st->fields.size() < 2) continue;
+        if (!std::any_of(st->fields.begin(), st->fields.end(), [](const Field &f) { return IsOwnedHandle(f.type); })) continue;
+        st->handlebundle = std::all_of(st->fields.begin(), st->fields.end(), [](const Field &f) {
+            auto t = f.type;
+            return !f.ispad && !f.defaultval && t && !t->lq && (IsOwnedHandle(t) || t->kind == TY_BOOL ||
+                   t->kind == TY_FLT || (IsIntT(t) && !t->ix));
+        });
+    }
+    for (auto t : ast.alltypes) if (IsHandleBundle(t)) t->lq = false;
+
     // Variant lookup runs last, when every ADT name is resolved.
     for (auto t : ast.alltypes) {
         if (t->kind != TY_VARIANT) continue;

@@ -56,7 +56,7 @@ def main():
         vsix = Path("vscode", "sunbit-language.vsix")
         assert (staged / vsix).read_bytes() == (ROOT / vsix).read_bytes()
         assert list((staged / "vscode").glob("*.vsix")) == [staged / vsix]
-        for rel in ("stdlib/os.goose", "examples/logq/query.goose", "examples/logq/input.goose",
+        for rel in ("docs/design/sunbit-host-bundles-and-package-scopes.md", "stdlib/os.goose", "examples/logq/query.goose", "examples/logq/input.goose",
                     "examples/logq/bit.project", "examples/logq/bit.lock",
                     "examples/packidx/bit.project", "examples/packidx/bit.lock",
                     "examples/packidx/packindex/packindex.goose", "examples/filescan/main.goose",
@@ -66,7 +66,7 @@ def main():
             for filename in ("README.md", "main.goose", "bit.project", "bit.lock"):
                 rel = Path("examples", name, filename)
                 assert (staged / rel).read_bytes() == (ROOT / rel).read_bytes(), rel
-        for name in ("setup_pack_projects.py", "check_registry.py", "registry-review.yml"):
+        for name in ("setup_pack_projects.py", "check_registry.py", "registry-review.yml", "public_registry_pre_receive.py"):
             rel = Path("scripts", name)
             assert (staged / rel).read_bytes() == (ROOT / rel).read_bytes(), rel
 

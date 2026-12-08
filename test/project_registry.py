@@ -156,6 +156,87 @@ def check(bit, work):
     run(fresh, "lock")
     chosen, = json.loads((fresh / "bit.lock").read_bytes())["packages"]
     assert (chosen["version"], chosen["objectFormat"], chosen["commit"]) == ("1.0.1", "sha256", next_oid)
+    def add_versions(versions):
+        for version in versions:
+            (record.parent / (version + ".json")).write_text(json.dumps({**next_record, "version": version}) + "\n")
+        git(index, "add", "packages")
+        git(index, "commit", "-qm", "publish compatible and incompatible releases")
+
+    def requirement(version):
+        (fresh / "bit.project").write_text(config.replace("format = 2", "format = 3").replace(VERSION, version))
+
+    def selected():
+        return json.loads((fresh / "bit.lock").read_bytes())["packages"][0]["version"]
+
+    large = "18446744073709551616"
+    add_versions(["0.0.4", "0.0.5", "0.1.2", "0.1.10", "0.2.0", "1.1.9", "1.1.10", "1.10.0",
+                  "2.0.0", f"{large}.0.2", f"{large}.0.10"])
+    for req, expected in [(f"^{large}.0.0", f"{large}.0.10"), ("^0.0.4", "0.0.4"), ("^0.1.0", "0.1.10"), ("~1.1.0", "1.1.10"),
+                          ("^1.0.0", "1.10.0")]:
+        requirement(req)
+        run(fresh, "lock", "--update", "packindex")
+        assert selected() == expected
+    pinned = (fresh / "bit.lock").read_bytes()
+    withdrawn_versions = [f"1.30.{i}" for i in range(12)]
+    add_versions(["1.20.0", *withdrawn_versions])
+    for version in withdrawn_versions:
+        (marker.parent / (version + ".json")).write_text(json.dumps(dict(name="packindex", version=version)))
+    git(index, "add", "yanked")
+    git(index, "commit", "-qm", "withdraw the newest matches")
+    run(fresh, "lock", "--offline", offline=True)
+    assert (fresh / "bit.lock").read_bytes() == pinned
+    run(fresh, "lock", "--update", "packindex")
+    assert selected() == "1.20.0"
+    last_good = (fresh / "bit.lock").read_bytes()
+    requirement("~9.0.0")
+    run(fresh, "lock", error=b"no active release of packindex satisfies ~9.0.0")
+    assert (fresh / "bit.lock").read_bytes() == last_good
+    requirement("^1.0.0")
+    git(second, "commit", "--allow-empty", "-qm", "incompatible source requirement")
+    wrong = git(second, "rev-parse", "HEAD")
+    (fresh / "main.goose").write_text(code.replace("import packindex;", f'import packindex from "{second.as_uri()}@{wrong}";'))
+    run(fresh, "lock", error=b"conflicting commits for packindex")
+    assert (fresh / "bit.lock").read_bytes() == last_good
+    scoped = projects / "test-only-release"
+    scoped.mkdir()
+    scoped_manifest = config.replace("format = 2", "format = 3").replace(VERSION, "~1.1.0")
+    (scoped / "bit.project").write_text(scoped_manifest + '\ntest_packages = ["packindex"];\n')
+    (scoped / "main.goose").write_text("fn main() {}\n")
+    (scoped / "tests").mkdir()
+    (scoped / "tests/index_test.goose").write_text("import packindex;\nfn main() {}\n")
+    run(scoped, "lock", "--update", "packindex")
+    scoped_bytes = (scoped / "bit.lock").read_bytes()
+    scoped_graphs = json.loads(scoped_bytes)
+    assert scoped_graphs["application"]["packages"] == [] and scoped_graphs["testPackages"] == ["packindex"]
+    assert scoped_graphs["tests"]["packages"][0]["version"] == "1.1.10"
+    scoped_entry = scoped / "main.goose"
+    (scoped / "bit.project").write_text(scoped_manifest)
+    scoped_entry.write_text("import packindex;\nfn main() {}\n")
+    run(scoped, "lock", "--offline", offline=True)
+    assert json.loads((scoped / "bit.lock").read_bytes())["packages"] == scoped_graphs["tests"]["packages"]
+    (scoped / "bit.project").write_text(scoped_manifest + '\ntest_packages = ["packindex"];\n')
+    scoped_entry.write_text("fn main() {}\n")
+    run(scoped, "lock", "--offline", offline=True)
+    assert (scoped / "bit.lock").read_bytes() == scoped_bytes
+    # Updating only the production package must not silently change an existing
+    # test dependency whose manifest requirement no longer fits its lock.
+    selective = projects / "selective"
+    selective.mkdir()
+    (library / "appdep.goose").write_text("namespace appdep;\n")
+    git(library, "add", "appdep.goose")
+    git(library, "commit", "-qm", "add application dependency")
+    (selective / "main.goose").write_text("import appdep;\nfn main() {}\n")
+    selective_config = scoped_manifest + (f'\ngit = [["appdep", "{library.as_uri()}", "HEAD"]];\n'
+                                           'test_packages = ["packindex"];\n')
+    config_file = selective / "bit.project"
+    config_file.write_text(selective_config)
+    run(selective, "lock")
+    saved = (selective / "bit.lock").read_bytes()
+    config_file.write_text(selective_config.replace("~1.1.0", "~0.1.0"))
+    run(selective, "lock", "--update", "appdep", error=b"include --update packindex")
+    assert (selective / "bit.lock").read_bytes() == saved
+    run(selective, "lock", "--update", "appdep", "--update", "packindex")
+    assert json.loads((selective / "bit.lock").read_bytes())["tests"]["packages"][0]["version"] == "0.1.10"
     # Git can store case-colliding paths even on a case-insensitive working tree.
     blob = git(index, "rev-parse", "HEAD:packages/packindex/1.0.0.json")
     git(index, "update-index", "--add", "--cacheinfo", f"100644,{blob},packages/Packindex/1.0.0.json")
@@ -167,6 +248,11 @@ def check(bit, work):
     review(withdrawn)
     # A locked fetch into a new, empty cache needs only the source Git repository.
     index.rename(projects / "index unavailable")
+    shutil.move(projects / "caches" / scoped.name, work / "previous test cache")
+    run(scoped, "build", "--locked", "--offline", "-o", work / "production-only", offline=True)
+    run(scoped, "fetch", "--locked")
+    assert run(scoped, "test", "--locked", "--offline", offline=True).stdout.splitlines()[-1] == b"1 passed, 0 failed"
+    assert (scoped / "bit.lock").read_bytes() == scoped_bytes
     shutil.move(projects / "caches" / root.name, work / "original cache")
     run(root, "fetch", "--locked")
     library.rename(projects / "source unavailable")

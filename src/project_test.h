@@ -1,4 +1,4 @@
-// Application integration tests use normal compiler workers and the application's lock.
+// Application integration tests run compiler workers against the project's locked test scope.
 #pragma once
 
 namespace goose {
@@ -85,6 +85,9 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
         vector<string> check { exe, "check" };
         check.insert(check.end(), options.begin(), options.end());
         if (invoke(check) != 0) return 1;
+        auto project = ReadProject(manifest);
+        ProjectResolution test_lock(project, ProjectResolution::TestLock);
+        test_lock.Read();
 
         auto entries = ProjectTestsIn(root);
         if (!selected.empty()) {

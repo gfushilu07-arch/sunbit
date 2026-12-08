@@ -41,7 +41,32 @@ struct ProjectLock {
         j.EndArray();
     }
 
-    string Encode() const {
+    // A package can be reached through different modules in the two scopes.
+    // Preserve both sets of outgoing edges while enforcing one source per name.
+    void Include(const ProjectLock &other) {
+        roots.insert(other.roots.begin(), other.roots.end());
+        for (auto &[key, node] : other.packages) {
+            auto [it, inserted] = packages.emplace(key, node);
+            if (inserted) continue;
+            auto &existing = it->second;
+            if (existing.SourceIdentity() != node.SourceIdentity())
+                throw CompileError { cat("conflicting application and test sources for ", key) };
+            existing.requires_packages.insert(node.requires_packages.begin(), node.requires_packages.end());
+        }
+    }
+
+    string Encode(const ProjectLock *tests = nullptr, const set<string> &test_names = {}) const {
+        if (tests) {
+            auto application = Encode(), test = tests->Encode();
+            application.pop_back();
+            test.pop_back();
+            JsonOut names;
+            names.BeginArray();
+            for (auto &name : test_names) names.Str(name);
+            names.EndArray();
+            return cat("{\n  \"format\": 3,\n  \"testPackages\": ", names.s, ",\n  \"application\": ", application,
+                       ",\n  \"tests\": ", test, "\n}\n");
+        }
         JsonOut project, rootlist;
         project.BeginObject();
         project.Member("name", name);
@@ -80,18 +105,17 @@ struct ProjectLock {
         return out + "]\n}\n";
     }
 
-    void Save(const string &lockfile, const optional<string> &original) const {
+    void Save(const string &lockfile, const optional<string> &original, const ProjectLock *tests = nullptr,
+              const set<string> &test_names = {}) const {
         if (ReadFileSnapshot(lockfile) != original)
             throw CompileError { cat(lockfile, " changed during dependency resolution: retry bit lock") };
-        auto contents = Encode();
+        auto contents = Encode(tests, test_names);
         if (original && contents == *original) return;
         if (!sunbit_write_file_atomic(lockfile.c_str(), contents.data(), contents.size()))
             throw CompileError { cat("could not atomically write ", lockfile) };
     }
 
-    static ProjectLock Decode(const string &contents) {
-        if (contents.find('\0') != string::npos) throw CompileError { "NUL in lock file" };
-        auto doc = ParseJson(contents);
+    static ProjectLock Decode(const Json &doc, ProjectLock *tests = nullptr, set<string> *test_names = nullptr) {
         auto keys = [](const Json &o, const set<string> &required) {
             set<string> found;
             for (auto &[key, v] : o.obj)
@@ -140,6 +164,22 @@ struct ProjectLock {
             }
             return edges;
         };
+        auto tag = doc.Get("format");
+        if (tag && tag->kind == Json::NUMBER && tag->num == 3 && tests && test_names) {
+            keys(doc, { "format", "testPackages", "application", "tests" });
+            auto application = Decode(*doc.Get("application"));
+            *tests = Decode(*doc.Get("tests"));
+            for (auto &value : array(doc, "testPackages")) {
+                auto name = text(value);
+                if (!test_names->insert(name).second || !tests->roots.contains(LockRequirement { name }) ||
+                    application.packages.contains(name)) throw CompileError { cat("invalid test-only root: ", name) };
+            }
+            if (application.name != tests->name || application.entry != tests->entry || test_names->empty())
+                throw CompileError { "invalid test graph identity or empty test roots" };
+            auto combined = application;
+            combined.Include(*tests);
+            return application;
+        }
         keys(doc, { "format", "project", "roots", "packages" });
         auto &format = *doc.Get("format");
         if (format.kind != Json::NUMBER || (format.num != 1 && format.num != 2)) throw CompileError { "unsupported lock format" };
@@ -201,7 +241,10 @@ struct ProjectResolution {
     enum Mode { WriteLock, UseLock, TestLock };
     const ProjectManifest &project;
     Mode mode;
-    ProjectLock previous, current;
+    ProjectLock previous, current, previous_tests;
+    set<string> previous_test_names;
+    set<string> test_imports;  // Names a test file can import directly.
+    const ProjectLock *application_inputs = nullptr;  // Fresh application declarations while resolving test roots.
     set<string> updates;
     map<string, RegistrySnapshot> indexes;
     string lockfile;
@@ -211,6 +254,14 @@ struct ProjectResolution {
         lockfile = cat(DirOf(project.path), "bit.lock");
         current.name = project.name;
         current.entry = Relative(project.entry);
+    }
+
+    bool IncludesTestPackages() const { return mode == TestLock || application_inputs; }
+
+    // The application and tests share one selected revision. Keep all requested
+    // names for selective-update checks even after the first graph resolves one.
+    bool Updating(const string &name) const {
+        return updates.count(name) && !(application_inputs && application_inputs->packages.contains(name));
     }
 
     string Relative(const string &path) const {
@@ -228,16 +279,30 @@ struct ProjectResolution {
             if (mode != WriteLock) throw CompileError { cat("missing ", lockfile, ": run bit lock") };
             return;
         }
-        try { previous = ProjectLock::Decode(*contents); }
+        try {
+            if (contents->find('\0') != string::npos) throw CompileError { "NUL in lock file" };
+            previous = ProjectLock::Decode(ParseJson(*contents), &previous_tests, &previous_test_names);
+        }
         catch (CompileError &e) { throw CompileError { cat(lockfile, ": ", e.msg) }; }
         if (mode == WriteLock) original = std::move(contents);
         if (mode != WriteLock && (previous.name != current.name || previous.entry != current.entry))
             Stale("project name or entry");
+        if (mode == TestLock) {
+            VerifyTestRoots();
+            test_imports = previous_test_names;
+            for (auto &edge : previous.roots) test_imports.insert(edge.name);
+            previous.Include(previous_tests);
+        }
+    }
+
+    void VerifyTestRoots() const {
+        if (previous_test_names != project.test_packages) Stale("test_packages changed; run bit lock");
     }
 
     [[noreturn]] void Stale(const string &what) const {
         if (mode == TestLock)
-            throw CompileError { cat("test dependency outside the application lock: ", what) };
+            throw CompileError { cat(project.test_packages.empty() ? "test dependency outside the application lock: "
+                                                                    : "test dependency outside the locked application and test graphs: ", what) };
         throw CompileError { cat(lockfile, " is stale (", what, "): run bit lock") };
     }
 
@@ -259,44 +324,49 @@ struct ProjectResolution {
             Stale("reachable packages or import requirements changed");
     }
 
-    void Write(const Ast &ast) const {
+    void CheckUpdates(const ProjectLock &graph) const {
         for (auto &name : updates) {
-            auto node = current.packages.find(name);
-            if (node == current.packages.end())
+            auto node = graph.packages.find(name);
+            if (node == graph.packages.end())
                 throw CompileError { cat("cannot update ", name, ": no reachable package with that name") };
             if (node->second.url.empty())
                 throw CompileError { cat("cannot update ", name, ": a path package uses the working tree") };
         }
+    }
+
+    void VerifyInputs(const Ast &ast, const string &synthetic = {}) const {
         auto verify = [&](const string &path, const string &snapshot) {
             string contents;
             if (!LoadSource(path, contents) || contents != snapshot)
                 throw CompileError { cat("source changed during bit lock: ", path, ". Retry bit lock") };
         };
         verify(project.path, project.contents);
-        for (auto &[path, source] : ast.sources) verify(path, *source);
-        current.Save(lockfile, original);
+        for (auto &[path, source] : ast.sources)
+            if (path != synthetic) verify(path, *source);
     }
 
     PackageSource SelectRelease(const string &name, const ProjectPackage &declaration) {
         auto old = previous.packages.find(name);
         bool same = old != previous.packages.end() && old->second.registry == declaration.registry &&
-                    old->second.version == declaration.version;
+                    MatchesRelease(declaration.version, old->second.version);
         auto &node = current.packages[name];
         node.registry = declaration.registry;
-        node.version = declaration.version;
-        if (same && !updates.count(name)) {
+        if (same && !Updating(name)) {
+            node.version = old->second.version;
             node.index_commit = old->second.index_commit;
             node.commit = old->second.commit;
             return GitPackageSource(old->second.url, node.commit);
         }
         if (mode != WriteLock) Stale(name);
-        if (!updates.empty() && !updates.count(name) && old != previous.packages.end())
+        if (!updates.empty() && !Updating(name) && old != previous.packages.end())
             throw CompileError { cat("the source of ", name, " also changed: include --update ", name) };
         auto index = indexes.find(node.registry);
         if (index == indexes.end())
             index = indexes.emplace(node.registry, RegistrySnapshot::Fetch(node.registry)).first;
+        node.version = index->second.SelectVersion(name, declaration.version);
         auto source = index->second.Release(name, node.version);
-        if (same && (source.url != old->second.url || source.ref != old->second.commit))
+        if (old != previous.packages.end() && old->second.registry == node.registry && old->second.version == node.version &&
+            (source.url != old->second.url || source.ref != old->second.commit))
             throw CompileError { cat("registry changed the immutable release ", name, "@", node.version) };
         node.index_commit = index->second.commit;
         node.commit = source.ref;
@@ -317,21 +387,25 @@ struct ProjectResolution {
         node.url = s.url;
         node.ref = s.ref;
         if (!node.registry.empty()) return LockedGitRoot(s, name, node.commit, cachekey);
-        if (!updates.count(name) && old != previous.packages.end() &&
+        if (!Updating(name) && old != previous.packages.end() &&
             old->second.url == s.url && old->second.ref == s.ref)
             node.commit = old->second.commit;
         else {
             if (mode != WriteLock) Stale(name);
-            if (!updates.empty() && !updates.count(name) && old != previous.packages.end())
+            if (!updates.empty() && !Updating(name) && old != previous.packages.end())
                 throw CompileError { cat("the source of ", name, " also changed: include --update ", name) };
             node.commit = ResolveGitCommit(s);
         }
         return LockedGitRoot(s, name, node.commit, cachekey);
     }
 
-    void Edge(const string &from, const string &to, const PackageSource *request) {
+    void Edge(const string &from, const string &to, const PackageSource *request, bool from_program) {
         auto target = current.packages.find(to);
         if (target == current.packages.end()) return;  // A toolchain-provided module.
+        // Resolving a standard library module can also record a graph root.
+        // Only a production root or an explicit test grant authorizes source
+        // in the test program to import that package directly.
+        if (mode == TestLock && from_program && !test_imports.contains(to)) Stale(cat("direct import ", to));
         auto parent = current.packages.find(from);
         LockRequirement edge { to };
         if (parent == current.packages.end()) {
@@ -358,13 +432,13 @@ struct ProjectResolution {
         auto old = previous.packages.find(name);
         auto consumer = previous.packages.find(parent);
         LockRequirement edge { name, "", request.url, request.ref };
-        if (!updates.count(name) && old != previous.packages.end() && old->second.commit == target->second.commit &&
+        if (!Updating(name) && old != previous.packages.end() && old->second.commit == target->second.commit &&
             (parent.empty() ? previous.roots.count(edge) :
              consumer != previous.packages.end() && consumer->second.requires_packages.count(edge))) return;
         if (mode != WriteLock) Stale(cat("new ref ", request.ref, " for ", name));
         if (ResolveGitCommit(request) != target->second.commit) {
             auto why = cat("conflicting commits for ", name, " at ", request.ref, " and ", target->second.ref);
-            if (!updates.empty() && !updates.count(name)) Append(why, ": also check --update ", name);
+            if (!updates.empty() && !Updating(name)) Append(why, ": also check --update ", name);
             throw CompileError { why };
         }
     }

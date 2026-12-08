@@ -197,6 +197,8 @@ def check_filecopy(exe, base, cc, *, jit=True, extra=()):
                 raise RuntimeError("refused target changed")
             instrument(FIXTURES / "file_write_bounds.goose")
             injected("bounds", [], "+w -w", stdout=b"true Known { 0 }\n" * 4 + b"Completed { 0 }\n")
+            instrument(REPO / "test/stdlib/host_handle_bundle.goose")
+            injected("bundle", [], "+a -a +a +b -b -a +a +b -b -a", stdout=b"-2\n7\n2\n")
             (root / "bounds").unlink()
             instrument(FIXTURES / "file_write_progress.goose")
             denied = f"failure {-errno.EACCES} ErrorKind.PermissionDenied"

@@ -89,6 +89,17 @@ def check(bit, work):
                     "contentChanges": [{"text": unlocked}]}, request=False)
         assert not definition(test_uri, unlocked)
         assert any(reason in d["message"] for d in client.published[test_uri.lower()]), client.published
+        manifest.write_text(config.replace("format = 1", "format = 3") + 'test_packages = ["extra"];\n', encoding="utf-8")
+        lock()
+        changed()
+        changed(lockfile)
+        assert definition(test_uri, unlocked)["uri"] == uri_of(work / "extra/extra.goose")
+        assert not client.published[test_uri.lower()] and run_test().returncode == 0
+        manifest.write_text(config, encoding="utf-8")
+        lock()
+        changed()
+        changed(lockfile)
+        assert not definition(test_uri, unlocked)
         client.send("textDocument/didChange", {"textDocument": {"uri": test_uri, "version": 3},
                     "contentChanges": [{"text": test_source}]}, request=False)
         points_to("first")
@@ -136,7 +147,7 @@ def check(bit, work):
             {"uri": uri_of(added), "type": 1}]}, request=False)
         points_to("missing")
 
-        manifest.write_text(config.replace("format = 1", "format = 3"), encoding="utf-8")
+        manifest.write_text(config.replace("format = 1", "format = 99"), encoding="utf-8")
         changed()
         assert not definition()
         assert any("format" in d["message"] for d in client.published[manifest_uri.lower()])

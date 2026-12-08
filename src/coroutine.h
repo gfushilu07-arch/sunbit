@@ -80,6 +80,9 @@ struct CoroutineLowering {
         plan.input = input = source->sf->receivetype ? tc.Subst(source->sf->receivetype) : nullptr;
         if (input) CheckStored(input, line);
         plan.step = step = Result(source->sf->rets);
+        for (size_t i = 0; i < source->argtypes.size(); ++i)
+            if (IsHandleBundle(source->argtypes[i]))
+                tc.Error(source->sf->params[i].line, "unpack resource fields before passing them to a cold coroutine");
         auto ctor = Function({}, ast.Intern(cat("#create", ast.structs.size())), frame);
         plan.constructor = ctor;
         ctor->corosource = source->sf;
@@ -109,6 +112,7 @@ struct CoroutineLowering {
     }
 
     void CheckStored(TypeExpr *t, Line at) {
+        if (IsHandleBundle(t)) tc.Error(at, "unpack resource fields before storing them in a coroutine frame");
         if (tc.ClassOf(t) != SC_FIXED || !tc.IsFlat(t))
             tc.Error(at, "a value stored across a suspension must be fixed-size and contain no borrow");
     }

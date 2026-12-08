@@ -962,6 +962,16 @@ inline void VarDecl::CgStmt(CodeGen &cg) {
     // Multi-name binding from one call: wire the call's channels straight
     // into the locals.
     if (names.size() > 1 && inits.size() == 1) {
+        if (unpackhandles) {
+            auto bundle = cg.GenLocNow(inits[0]);
+            for (size_t i = 0; i < defs.size(); ++i) {
+                auto d = defs[i];
+                auto local = cg.LocalName(d);
+                cg.FixedLocal(d->type, local, cg.LoadLoc(cg.FieldLocAt(bundle, (int)i), d->type, line), !inline_arg);
+                cg.vnames[d] = local;
+            }
+            return;
+        }
         auto c = Is<Call>(inits[0]);
         assert(c);
         vector<Dst> dsts;

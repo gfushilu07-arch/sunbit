@@ -61,6 +61,40 @@ struct RegistrySnapshot {
         return record;
     }
 
+    string SelectVersion(const string &name, const string &requirement) const {
+        if (ReleaseVersion(requirement)) return requirement;
+        auto packages = cat("packages/", name, "/"), yanked = cat("yanked/", name, "/");
+        auto rows = RunGit(ProjectGit(), { "--no-replace-objects", "-C", dir, "ls-tree", "-z",
+                                           commit, "--", packages, yanked });
+        vector<string> versions;
+        unordered_set<string> withdrawn;
+        for (size_t start = 0; start < rows.size();) {
+            auto end = rows.find('\0', start);
+            if (end == string::npos) throw CompileError { "incomplete registry tree listing" };
+            string_view row(rows.data() + start, end - start);
+            start = end + 1;
+            auto tab = row.find('\t');
+            if (tab == string_view::npos) throw CompileError { "invalid registry tree entry" };
+            auto path = row.substr(tab + 1);
+            bool withdrawal = path.starts_with(yanked);
+            if ((!withdrawal && !path.starts_with(packages)) || !path.ends_with(".json")) continue;
+            auto prefix = withdrawal ? yanked.size() : packages.size();
+            auto version = string(path.substr(prefix, path.size() - prefix - 5));
+            if (!ReleaseVersion(version) || !MatchesRelease(requirement, version)) continue;
+            if (withdrawal) {
+                if (!row.starts_with("100644 blob ") && !row.starts_with("100755 blob "))
+                    throw CompileError { cat("expected an ordinary registry file: ", path) };
+                withdrawn.insert(std::move(version));
+            } else versions.push_back(std::move(version));
+        }
+        string best;
+        for (auto &version : versions)
+            if (!withdrawn.contains(version) && (best.empty() || CompareReleaseVersions(version, best) > 0))
+                best = std::move(version);
+        if (!best.empty()) return best;
+        throw CompileError { cat("no active release of ", name, " satisfies ", requirement, " at ", commit) };
+    }
+
     PackageSource Release(const string &name, const string &version) const {
         auto suffix = cat(name, "/", version, ".json");
         if (!Entry("yanked/" + suffix).empty())

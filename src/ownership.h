@@ -53,6 +53,11 @@ inline void TypeCheck::CheckResourceUses() {
             visit(y->value, IsOwnedFrame(y->value->exprtype) ? AwaitOperand : Ordinary);
             return;
         }
+        if (auto lit = Is<StructLit>(n); lit && IsHandleBundle(t)) {
+            for (size_t i = 0; i < lit->inits.size(); ++i)
+                visit(lit->inits[i].val, IsOwnedHandle(lit->sinst->ftypes[lit->fieldindices[i]]) ? Consume : Ordinary);
+            return;
+        }
         if (auto c = Is<Call>(n)) {
             auto sf = c->spec ? c->spec->sf : nullptr;
             if (application && ChannelFunction(sf, "bounded") && use != EndpointPair)
@@ -130,6 +135,10 @@ inline void TypeCheck::CheckResourceUses() {
             return;
         }
         if (auto vd = Is<VarDecl>(n)) {
+            if (vd->unpackhandles) {
+                visit(vd->inits.front(), Consume);
+                return;
+            }
             if (vd->defs.size() == 2 && vd->inits.size() == 1) {
                 auto pair = Is<Call>(vd->inits.front());
                 if (pair && pair->spec && ChannelFunction(pair->spec->sf, "bounded")) {

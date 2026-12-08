@@ -676,6 +676,7 @@ inline void TypeCheck::ResolveMemberLValue(LVal &lv, Dot *d) {
     if (IsTaskReady(lv.type) && !ast.IsTaskModule(d->line.fileidx))
         Error(d, "readiness ticket fields are private to the task executor");
     auto t = lv.type;
+    if (IsHandleBundle(t)) Error(d, "unpack all resource fields together with let names = take bundle");
     if (IsNetHandle(t) && !ast.IsNetModule(d->line.fileidx)) Error(d, "the representation of a network handle is private");
     if (IsChannelEnd(t) && !ast.IsChannelModule(d->line.fileidx))
         Error(d, "the representation of a channel endpoint is private");
