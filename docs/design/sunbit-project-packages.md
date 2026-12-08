@@ -168,6 +168,8 @@ Go 1.25 的 `go test -list` 支持按名称列举顶层测试。Catch2 3.8.1 支
 
 回归分别列举编译有错的测试和会修改锁文件的测试，验证列举只需要发现入口。2026-12-08 在 macOS arm64、macOS x64（Rosetta）、Linux x64（WSL2 Ubuntu）和 Windows x64（MSVC）从源码构建并通过工程测试验收。用例覆盖中文带空格的路径在 JIT 与原生后端的单项重跑，以及列举时的重复项、未知路径、缺锁、过期锁和输出失败。[工程测试验收](../../test/project_test_cli.py)
 
+列举分两步完成。驱动先发现并选定入口，复核清单和锁的快照后才输出第一条路径。旧实现在预检期间发生换锁时，会同时返回错误和已经失效的列表。POSIX 回归在真实的应用检查成功后替换锁内容，验证退出码、诊断和空 stdout。这沿用了 Cargo 1.90 元数据查询先取得完整结果再输出的做法，实际执行测试时仍逐项报告进度。[Cargo 元数据命令](https://github.com/rust-lang/cargo/blob/rust-1.90.0/src/bin/cargo/commands/metadata.rs)
+
 ### 查询锁定依赖及其来源
 
 `bit deps [--project FILE] [--why PACKAGE] [--locked] [--offline]` 读取清单和同目录的一份 `bit.lock` 快照。沿用格式 1、2 的解码和图校验，并核对项目名称与入口。命令展示上次成功锁定的结果，所以即使入口源码、工作树、Git 仓库和缓存都已移走，仍可查询。检查当前源码与锁是否一致用 `bit check --locked`。

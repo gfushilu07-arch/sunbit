@@ -94,13 +94,19 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
             }
             entries.assign(selected.begin(), selected.end());
         }
+        auto check_snapshot = [&] {
+            if (ReadFileSnapshot(manifest) != manifest_before || ReadFileSnapshot(lockfile) != lock_before)
+                throw CompileError { "manifest or lock changed during bit test: rerun the suite" };
+        };
+        if (list) {
+            check_snapshot();
+            for (const auto &name : entries) puts(ProjectTestDisplay(cat("tests/", name)).c_str());
+            FlushProjectTestReport();
+            return 0;
+        }
         size_t failed = 0;
         for (const auto &name : entries) {
             auto path = ProjectTestDisplay(cat("tests/", name));
-            if (list) {
-                puts(path.c_str());
-                continue;
-            }
             bool native = backend == "--native";
             vector<string> command { exe, native ? "--sunbit-test-native" : "--sunbit-test-jit", name };
             command.insert(command.end(), options.begin(), options.end());
@@ -124,9 +130,8 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
             } else printf("ok %s\n", path.c_str());
             FlushProjectTestReport();
         }
-        if (ReadFileSnapshot(manifest) != manifest_before || ReadFileSnapshot(lockfile) != lock_before)
-            throw CompileError { "manifest or lock changed during bit test: rerun the suite" };
-        if (!list) printf("%zu passed, %zu failed\n", entries.size() - failed, failed);
+        check_snapshot();
+        printf("%zu passed, %zu failed\n", entries.size() - failed, failed);
         FlushProjectTestReport();
         return failed ? 1 : 0;
     } catch (const CompileError &e) {

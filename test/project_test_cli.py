@@ -1,6 +1,7 @@
 """Run application tests in locked projects with both compiler backends."""
 import argparse
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -63,6 +64,19 @@ def check(bit, work):
         'import logic;\nimport .helper;\nimport os;\nfn main() {\n'
         '    assert(logic::value() == helper::expected());\n    assert(file_exists("bit.project"));\n}\n')
     if os.name != "nt":
+        # Use the normal bit alias dispatch to interpose on the preflight worker.
+        # Publish a valid, reformatted lock after check succeeds, before discovery.
+        driver = work / "compiler"
+        shutil.copy2(bit, driver)
+        worker = work / "bit"
+        worker.write_text('#!/bin/sh\n[ "$1" = check ] || exit 99\n"$REAL_BIT" "$@" || exit 1\nprintf "\\n" >> bit.lock\n')
+        worker.chmod(0o755)
+        result = subprocess.run([worker, "test", "--list", "--offline"], executable=driver,
+                                cwd=project, env={**env, "REAL_BIT": str(bit)}, capture_output=True, timeout=120)
+        assert lock.read_bytes() == original + b"\n"
+        assert result.returncode == 1 and b"manifest or lock changed" in result.stderr and not result.stdout, result
+        lock.write_bytes(original)
+
         unusual = tests / "line\nbreak_test.goose"
         unusual.write_text("fn main() { exit(7); }\n")
         assert suite("--list", "tests/" + unusual.name).stdout.splitlines() == [br'"tests/line\nbreak_test.goose"']
