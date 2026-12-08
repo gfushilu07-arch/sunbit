@@ -1,6 +1,6 @@
 # Sunbit 同步 Goose 052dc6ff 的实施方案
 
-2026-12-08，待评审。已确定的产品决策是 **v1 前直接用 `linear` 取代 `own`**。升级后的工具链拒绝旧的类型限定写法，仓库内的标准库、样例和测试在同一候选版本完成迁移。下文关于消费、借用和协程的处理是本次集成建议。现行编译器的行为仍以 [Sunbit 规范](../../sunbit-spec.md) 为准。
+2026-12-08，已进入集成。已确定的产品决策是 **v1 前直接用 `linear` 取代 `own`**。升级后的工具链拒绝旧的类型限定写法，仓库内的标准库、样例和测试在同一候选版本完成迁移。下文关于消费、借用和协程的处理是本次集成建议。现行编译器的行为仍以 [Sunbit 规范](../../sunbit-spec.md) 为准。
 
 ## 固定版本与更新范围
 
@@ -26,7 +26,7 @@ Goose §5.5 将消费义务记在类型和控制流上，字段可置空；§7.1
 
 ## 开发顺序与验收
 
-- [ ] **1．建立两份可重跑的基线。** 从包含上述 Sunbit 起点的提交建立 `codex/goose-052dc6ff` 集成分支。在分开的构建目录构建原 Sunbit 和固定版 Goose。分别记录 Sunbit 的文件复制、TCP、帧大小、旧锁工程结果，以及 Goose 连接表和手动协程样例的输出与退出码。对 5 个冲突测试逐个记录两边断言和已修复的缺陷，尤其是 `fixed_assignment_defer` 的旧值可见性。在开始合并前就能用各自的编译器重现这些结果。
+- [x] **1．建立两份可重跑的基线。** 从包含上述 Sunbit 起点的提交建立 `codex/goose-052dc6ff` 集成分支。在分开的构建目录构建原 Sunbit 和固定版 Goose。分别记录 Sunbit 的文件复制、TCP、帧大小、旧锁工程结果，以及 Goose 连接表和手动协程样例的输出与退出码。对 5 个冲突测试逐个记录两边断言和已修复的缺陷，尤其是 `fixed_assignment_defer` 的旧值可见性。在开始合并前就能用各自的编译器重现这些结果。
 - [ ] **2．合并完整上游并恢复工具链构建。** 在集成分支合并目标 SHA，保留双亲历史。先协调 `CMakeLists.txt`、`src/ast.h`、`src/clone.h`、解析、类型检查、C 生成和驱动之间的接口，审计上游自动纳入的源码。验证 `bit version`、最小程序的 `bit check/run/build` 和兼容驱动 `goose`。核对 `src/blessed.txt` 中 gfx/audio/ui 从 v2 到 v5 的联动、CI 的内建库配置、JIT 调试栈与 macOS 共享库安装名。运行时改动用本次构建重新生成 `src/runtime_inline.h`。本阶段构建成功即可进入语义集成。
 - [ ] **3．统一线性检查并迁移源码。** 以 Goose 的 `src/typecheck_linear.h` 跟踪普通线性值，整合 Sunbit `src/ownership.h` 的名义身份、显式转移和延迟清理。明确每条消费由哪个阶段记账。同步迁移 `stdlib/file.goose`、`io.goose`、`net.goose`、`channel.goose`、泛型实参、示例、夹具和 Python 中内嵌的源码。核对 formatter、dump/round-trip、LSP 签名及诊断；用 `python tree-sitter/build.py --check` 从语法源重建并验证解析器。给旧限定写法留一个应拒绝的用例，历史版本说明可继续引用旧拼写。以上表五类操作的正反例复核，特别检查普通整数、引用或自定义类型伪造宿主资源的路径。
 - [ ] **4．整合协程并复审编译器回归。** 对照上游 `src/typecheck_coro.h`、`src/codegen_coro.h` 与 Sunbit `src/coroutine.h`，让每个函数只进入一种帧生成流程。对上游 `test/coroutines/` 的用例逐项记录原样通过、等价改写通过，或因哪条 Sunbit 规范应当拒绝。重跑 Sunbit 带 Reader 的帧、递归等待、格式化顺序、`defer`、TCP 和文件取消用例，比较 JIT 和原生的 `-O0/-O2`。在同一 ABI 下重测帧字节数。复核两边重叠的类型、生命周期及优化修复，在原断言通过后移除相应的已知失败标记。[Sunbit 帧测量](../../../bench/coroutine_counter/frame-sizes.md) · [原生 I/O 验收](../../../test/filecopy_cli.py)
@@ -46,3 +46,15 @@ python3 test/project_test_cli.py --exe build-upgrade/bit
 ```
 
 源码基线应无新增意外失败，资源反例须在预期位置拒绝。应用验收按原有断言核对输出和关闭次数。四平台使用工作流配置的编译器、后端和产物路径，结果随候选记录。[测试指南](../../testing.md) · [CI](../../../.github/workflows/ci.yml) · [候选工作流](../../../.github/workflows/release.yml)
+
+## 集成基线实测 · macOS arm64
+
+使用两份固定提交的源码分别构建 Debug 编译器，并为每个编译器指定同一修订的标准库。Goose 的 `samples/33_linear_handles.goose`、`34_coro_patrol.goose` 和 `35_coro_server.goose` 均退出 0，输出分别为 8、22、19 行，与上游 expected 文件逐字节比较。连接表最终有 0 个活连接。Sunbit 的 filecopy 和 TCP 驱动验收通过，21 个帧布局中 copy 为 24,823 B、reuse 为 4,907 B。logq 和 packidx 均从原锁离线重建，前者计数 1，后者返回与 Git 相同的偏移，锁字节一致。
+
+| 冲突夹具 | Sunbit 起点 | 固定版 Goose |
+| --- | --- | --- |
+| fixed_assignment_defer | -O2 输出 7，最终断言 42 | 同一结果 |
+| cycle_temporary_literal_argument | 拒绝变量大小元素的临时数组转切片 | 对 Sunbit 保留的夹具给出相同拒绝 |
+| nonreturning_call_destination | 拒绝 Pair 赋给 i64 | 对 Sunbit 夹具检查成功，须保留 Sunbit 检查 |
+| named_result_field_link_conversion | 断言自引用及空可选根，通过 | 上游版验证元素间链接和命名返回，输出 3 2 2 2，保留两种覆盖 |
+| relative_shadowed_function_view | 同名内层值不延长外层引用，通过 | 对 Sunbit 夹具报告外层 saved 仍被使用，须保留精确绑定 |
