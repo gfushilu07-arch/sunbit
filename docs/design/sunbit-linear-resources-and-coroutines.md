@@ -189,3 +189,17 @@ Go 1.25 的系统调用错误可匹配通用权限、存在与缺失错误，同
 | 拒绝读取源文件 | `PermissionDenied` | 13 | 4048 |
 
 Windows 上从本次源码用 MSVC 19.44 构建编译器，权限用例在临时文件设置拒绝读取的 ACL，并以关闭备份特权的测试子进程执行。macOS 使用无读权限的临时文件。两端均运行 TinyCC JIT 和原生 `-O0/-O2`，以及注入短写、取消、关闭失败的驱动用例。[复验入口](../../test/filecopy_cli.py)
+
+### 同步 Goose 时采用 linear · 2026-12-08
+
+维护者已确定 v1 前直接迁移到 `linear`，升级后的编译器拒绝类型限定符 `own`。下表给出其余语义的评审建议。分支、实施顺序、源码迁移和跨平台验收见[同步 Goose 052dc6ff 的实施方案](../superpowers/plans/2026-12-08-goose-upgrade.md)。
+
+比较 Sunbit `ffd5a36e` 与 Goose 当日 `master` 的 `052dc6ff`。共同基线为 `f31704ff`，此后双方分别增加 123 和 122 个提交。`git merge-tree --write-tree --name-only --no-messages ffd5a36e 052dc6ff` 报告 35 个冲突路径，涉及类型与控制流检查、代码生成、Tree-sitter 和构建。上游在这一段历史中实现了线性句柄，也独立实现了手动协程，两者仍标为实验功能。[上游改名提交](https://github.com/aardappel/goose/commit/6932c759) · [固定版本规范 §5.5、§7.16](https://github.com/aardappel/goose/blob/052dc6ff8d749decc0346ee1bb73dc2772385115/docs/goose_spec.md)
+
+| 用户操作 | Goose 的规则 | 建议 Sunbit 的处理 |
+| --- | --- | --- |
+| 把句柄交给关闭函数 | 声明为 `linear` 的形参消费实参，可写 `close(c)`。从可置空的位置取走值用 `take(place)`，换入新值并取得旧值用 `replace(place, v)`。 | 文件关闭形参迁为 `linear Reader`，调用方继续显式移交具名句柄 `close(take r)`。文件读取的短借用形参拟从 `const own Reader&` 迁为 `const Reader&`，用拒绝逃逸和重复消费的用例核对。 |
+| 从函数取得文件或错误 | 上游禁止线性枚举载荷。允许的线性结构体字段有可验证的空状态，如 `linear Conn?` 或 `linear u8[:]`。 | 保留 `Opened reader`、`Created writer` 的结果匹配和线性义务。试验普通字段时先用上游连接表示例，并为文件句柄单独验证合法空状态及不可伪造性。 |
+| 暂停、恢复或关闭文件协程 | 在 `yield` 处，外围块不能有待执行的 `defer`，作用域内不能仍持有线性值。 | 保留 Sunbit 登记关闭后携带 Reader 跨暂停的能力。取消时应执行有效清理，每个已领取的句柄只关闭一次。 |
+
+建议按固定提交建立集成分支，先将上游的池、字段、移动与借用样例同 Sunbit 现有的文件、任务和 TCP 正反例并列，再移植编译器。关键回归包括借用后仍能关闭、双重消费被拒绝、打开失败、短写、暂停和取消。最后用原锁离线重建现有应用，运行 JIT 与原生 `-O0/-O2` 并复验四个平台的候选归档。通过后再更新兼容基线和迁移说明。本次评估执行了源码比较和 Git 合并预演，尚无集成构建结果。[Goose 连接表](https://github.com/aardappel/goose/blob/052dc6ff8d749decc0346ee1bb73dc2772385115/samples/33_linear_handles.goose) · [Sunbit 手动帧与 Reader](../../test/codegen/coroutine_owned_reader.goose) · [文件复制与清理](../../test/filecopy_cli.py)
