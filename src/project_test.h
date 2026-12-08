@@ -7,6 +7,19 @@ inline bool ProjectTestName(string_view name) {
     return name.ends_with("_test.goose") && name.find_first_of("/\\") == string_view::npos;
 }
 
+inline string ProjectTestDisplay(string path) {
+    if (none_of(path.begin(), path.end(), [](unsigned char c) { return c < 32 || c == 127; }))
+        return path;
+    string quoted;
+    EscapeString(quoted, path, '"');
+    return quoted;
+}
+
+inline void FlushProjectTestReport() {
+    if (fflush(stdout) == EOF || ferror(stdout))
+        throw CompileError { "cannot write test report to stdout" };
+}
+
 inline vector<string> ProjectTestsIn(const string &root) {
     vector<string> names;
     auto dir = filesystem::path(root) / "tests";
@@ -19,7 +32,7 @@ inline vector<string> ProjectTestsIn(const string &root) {
         auto name = item.path().filename().string();
         if (!name.ends_with("_test.goose")) continue;
         if (!ProjectTestName(name))
-            throw CompileError { cat("test entry contains a literal backslash: ", name) };
+            throw CompileError { cat("test entry contains a literal backslash: ", ProjectTestDisplay(name)) };
         names.push_back(std::move(name));
     }
     sort(names.begin(), names.end());
@@ -43,12 +56,12 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
             if (entry.starts_with("./")) entry.remove_prefix(2);
             constexpr string_view prefix = "tests/";
             if (!entry.starts_with(prefix) || !ProjectTestName(entry.substr(prefix.size()))) {
-                fprintf(stderr, "bit test: expected tests/NAME_test.goose, got '%s'\n", arg.c_str());
+                fprintf(stderr, "bit test: expected tests/NAME_test.goose, got '%s'\n", ProjectTestDisplay(arg).c_str());
                 return 1;
             }
             selected.emplace(entry.substr(prefix.size()));
         } else {
-            fprintf(stderr, "bit test: invalid or conflicting argument %s (see bit help test)\n", arg.c_str());
+            fprintf(stderr, "bit test: invalid or conflicting argument %s (see bit help test)\n", ProjectTestDisplay(arg).c_str());
             return 1;
         }
     }
@@ -76,7 +89,7 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
         if (!selected.empty()) {
             for (const auto &name : selected) {
                 if (!binary_search(entries.begin(), entries.end(), name))
-                    throw CompileError { cat("test entry not found: tests/", name) };
+                    throw CompileError { cat("test entry not found: ", ProjectTestDisplay(cat("tests/", name))) };
             }
             entries.assign(selected.begin(), selected.end());
         }
@@ -99,15 +112,17 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
             }
             auto code = invoke(command);
             if (native && code == 0) code = invoke({ binary });
+            auto path = ProjectTestDisplay(cat("tests/", name));
             if (code != 0) {
                 ++failed;
-                printf("FAIL tests/%s (exit %d)\n", name.c_str(), code);
-            } else printf("ok tests/%s\n", name.c_str());
-            fflush(stdout);
+                printf("FAIL %s (exit %d)\n", path.c_str(), code);
+            } else printf("ok %s\n", path.c_str());
+            FlushProjectTestReport();
         }
         if (ReadFileSnapshot(manifest) != manifest_before || ReadFileSnapshot(lockfile) != lock_before)
             throw CompileError { "manifest or lock changed during bit test: rerun the suite" };
         printf("%zu passed, %zu failed\n", entries.size() - failed, failed);
+        FlushProjectTestReport();
         return failed ? 1 : 0;
     } catch (const CompileError &e) {
         fprintf(stderr, "bit test: %s\n", e.msg.c_str());

@@ -97,6 +97,9 @@ filename containing a literal backslash produces a discovery error.
 
 An assertion reports its Sunbit source file and line. Program output and
 diagnostics go to stderr. Per-entry results and the final counts go to stdout.
+Paths containing ASCII control characters appear as quoted Sunbit string
+literals so that each result fits on one line. Pass the actual filename to
+rerun such a test. A write error on stdout fails the command.
 A compile error or nonzero program exit fails that entry and the runner
 continues. The command exits 1 on failure and 0 when all tests pass. A valid
 project with no tests reports `0 passed, 0 failed`. Tests share the application

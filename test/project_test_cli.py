@@ -1,6 +1,7 @@
 """Run application tests in locked projects with both compiler backends."""
 import argparse
 import os
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -17,7 +18,14 @@ def check(bit, work):
         return run([bit, "test", "--locked", "--offline", "--project", manifest, *flags],
                    cwd=work, env=env, code=code)
 
+    def check_unwritable_report(*args):
+        with manifest.open("rb") as readonly:
+            result = subprocess.run([bit, "test", "--offline", *args], cwd=project, env=env,
+                                    stdout=readonly, stderr=subprocess.PIPE, timeout=120)
+        assert result.returncode == 1 and b"cannot write test report to stdout" in result.stderr, result
+
     assert suite().stdout.splitlines() == [b"0 passed, 0 failed"]
+    check_unwritable_report()
     assert b"test entry not found: tests/missing_test.goose" in suite("tests/missing_test.goose", code=1).stderr
     (project / "bit.lock").unlink()
     assert b"bit.lock" in suite(code=1).stderr
@@ -53,6 +61,13 @@ def check(bit, work):
         'import logic;\nimport .helper;\nimport os;\nfn main() {\n'
         '    assert(logic::value() == helper::expected());\n    assert(file_exists("bit.project"));\n}\n')
     if os.name != "nt":
+        unusual = tests / "line\nbreak_test.goose"
+        unusual.write_text("fn main() { exit(7); }\n")
+        result = suite("tests/" + unusual.name, code=1)
+        assert result.stdout.splitlines() == [br'FAIL "tests/line\nbreak_test.goose" (exit 7)', b"0 passed, 1 failed"], result
+        unusual.unlink()
+        assert suite("tests/" + unusual.name, code=1).stderr.splitlines() == [
+            br'bit test: test entry not found: "tests/line\nbreak_test.goose"']
         unusable = tests / r"bad\name_test.goose"
         unusable.write_text("invalid")
         denied = suite(code=1)
@@ -61,6 +76,7 @@ def check(bit, work):
         (tests / "linked_test.goose").symlink_to(tests / "nested" / "unselected_test.goose")
         assert b"test entry not found: tests/linked_test.goose" in suite("tests/linked_test.goose", code=1).stderr
     (tests / "directory_test.goose").mkdir()
+    check_unwritable_report("tests/simple_test.goose")
     assert b"test entry not found: tests/directory_test.goose" in suite("tests/directory_test.goose", code=1).stderr
     for path in ("tests/nested/unselected_test.goose", "tests/helper.goose", "../tests/simple_test.goose",
                  str(tests / "simple_test.goose")):
