@@ -248,7 +248,7 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         run: >-
           python test/release_project.py --assets dist
-          --platform ${{ matrix.platform }} --version "${VERSION}"
+          --platform ${{ matrix.platform }} --version "${VERSION}" --require-threaded-jit
         shell: bash
 
   release:

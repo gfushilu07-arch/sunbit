@@ -268,3 +268,13 @@ python3 test/release_project.py --assets downloads/snapshot-da4dbf1 --platform m
 ```sh
 python3 test/release_project.py --assets downloads/snapshot-80ce965 --platform macos-arm64 --version snapshot-80ce965
 ```
+
+## 解包后的多线程工程验收
+
+候选工作流从同一批八个下载件运行以下命令。复验历史候选时沿用该版本上方记录的命令。验收按工作流要求的能力运行，失败时直接报告具体命令与退出码。[候选工作流](../../.github/workflows/release.yml) · [解包验收](../../test/release_project.py)
+
+```sh
+python3 test/release_project.py --assets "$downloads" --platform "$target" --version "$version" --require-threaded-jit
+```
+
+脚本在临时目录创建独立工程和空缓存。它先核对归档内的标准库模块和目标平台的 TinyCC 支持文件，再给 JIT 设置空的工具搜索目录。在这个环境中，`bit run --locked --offline` 通过队列把 41 交给工作线程。主线程收到 42 后返回，仍等待下一条消息的工作线程随进程退出。第二次运行由工作线程打印 37 并调用 `exit(37)`。`bit test --jit` 分别选择成功和失败的测试文件，核对各自的报告、子程序退出码和测试命令退出码。随后故意尝试原生构建，核对指定 C 编译器缺失的诊断。线程运行的时限为 30 秒，超时报告保留 stdout 和 stderr 的末尾。最后在有 C 编译器的独立环境构建同一入口，检查原生产物的架构、两种输出与退出码，以及工程锁的原始字节。[线程退出设计](jit_backend.md#threads)

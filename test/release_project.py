@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import tarfile
 import tempfile
@@ -39,8 +40,36 @@ def check_assets(assets, version):
     return checked
 
 
-def run(argv, cwd, env, expected_code=0):
-    result = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, timeout=180)
+def run(argv, cwd, env, expected_code=0, timeout=180):
+    # bit test launches another bit. Kill the whole invocation on timeout so
+    # a blocked test worker cannot outlive the temporary package.
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        with subprocess.Popen(argv, cwd=cwd, env=env, stdout=out, stderr=err,
+                              start_new_session=os.name != "nt") as process:
+            try:
+                process.wait(timeout)
+            except subprocess.TimeoutExpired as expired:
+                try:
+                    if os.name == "nt":
+                        taskkill = Path(os.environ["SystemRoot"]) / "System32/taskkill.exe"
+                        subprocess.run([taskkill, "/F", "/T", "/PID", str(process.pid)],
+                                       capture_output=True, timeout=10, check=True)
+                    else:
+                        os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                except (OSError, subprocess.SubprocessError) as error:
+                    expired.add_note(f"could not terminate the process tree: {error}")
+                finally:
+                    process.kill()
+                    process.wait()
+                for name, stream in (("stdout", out), ("stderr", err)):
+                    stream.seek(max(0, stream.seek(0, os.SEEK_END) - 4096))
+                    expired.add_note(f"{name} tail: {stream.read()!r}")
+                raise
+        out.seek(0)
+        err.seek(0)
+        result = subprocess.CompletedProcess(argv, process.returncode, out.read(), err.read())
     if result.returncode != expected_code:
         raise RuntimeError(f"{argv}: exit {result.returncode}\n{result.stdout!r}\n{result.stderr!r}")
     return result
@@ -66,7 +95,78 @@ def check_selected_archive(app, assets, work, name, env):
     print(f"sumcheck --only: {name} OK; damaged copy FAILED (exit 1)", flush=True)
 
 
-def exercise(package, work, assets, target, version, digests):
+def check_threaded_project(bit, work, env, target):
+    # Developer builds can also resolve these files in their original build
+    # tree. An incomplete download must fail even on the machine that built it.
+    support = "tcclib/lib/libtcc1.a" if target == "windows-x64" else "tcclib/libtcc1.a"
+    for member in ("stdlib/os.goose", "stdlib/std.goose", "tcclib/include/tccdefs.h", support):
+        if not (bit.parent / member).is_file():
+            raise ValueError(f"threaded project: missing packaged file {member}")
+    project = work / "workers"
+    empty_path = work / "empty tool path"
+    empty_path.mkdir()
+    cache = work / "thread cache"
+    cache.mkdir()
+    jit_env = {**env, "SUNBIT_HOME": str(cache), "GOOSE_HOME": str(cache),
+               "PATH": str(empty_path), "GOOSE_CC": str(empty_path / "missing-cc")}
+    run([bit, "init", project], work, jit_env)
+    lock = project / "bit.lock"
+    original = lock.read_bytes()
+    handshake = """\
+struct Reply { value: i64 }
+thread_fn worker() {
+    qput(Reply { value: qget<i64>() + 1 });
+    qget<i64>();
+}
+fn answer() -> i64 {
+    thread_spawn(worker);
+    qput(41);
+    return qget<Reply>().value;
+}
+"""
+    stop = "thread_fn stop() { print(37); exit(37); }\n"
+    (project / "main.goose").write_text("import os;\n" + handshake + stop + """\
+fn main() {
+    if args().len > 1 { thread_wait(thread_spawn(stop)); } else { print(answer()); }
+}
+""", encoding="utf-8")
+    tests = project / "tests"
+    tests.mkdir()
+    passing = "tests/queue_test.goose"
+    failing = "tests/exit_test.goose"
+    (project / passing).write_text(handshake + "fn main() { assert(answer() == 42); }\n", encoding="utf-8")
+    (project / failing).write_text("thread_fn stop() { exit(37); }\n"
+                                   "fn main() { thread_wait(thread_spawn(stop)); }\n", encoding="utf-8")
+    flags = ["--locked", "--offline"]
+    def expect(command, environment, code, lines):
+        result = run(command, project, environment, expected_code=code, timeout=30)
+        if result.stdout.splitlines() != lines or result.stderr:
+            raise ValueError(f"threaded project: {result}")
+
+    command = [bit, "run", *flags]
+    expect(command, jit_env, 0, [b"42"])
+    expect([*command, "--", "worker-exit"], jit_env, 37, [b"37"])
+    suite = [bit, "test", *flags, "--jit"]
+    expect([*suite, passing], jit_env, 0, [f"ok {passing}".encode(), b"1 passed, 0 failed"])
+    expect([*suite, failing], jit_env, 1, [f"FAIL {failing} (exit 37)".encode(), b"0 passed, 1 failed"])
+    # Run the negative control after the cold-cache JIT invocations.
+    refused = run([bit, "build", *flags], project, jit_env, expected_code=1)
+    if b"missing-cc" not in refused.stderr:
+        raise ValueError(f"expected a missing C compiler diagnostic: {refused}")
+
+    binary = work / ("workers-native" + bit.suffix)
+    run([bit, "build", *flags, "-o", binary], project, env)
+    check_release_target(binary, target)
+    native_env = standalone_environment()
+    expect([binary], native_env, 0, [b"42"])
+    expect([binary, "worker-exit"], native_env, 37, [b"37"])
+    if lock.read_bytes() != original:
+        raise ValueError("threaded project lock changed during offline acceptance")
+    print("Threaded project: no-CC JIT and native printed 42 (exit 0) and 37 (exit 37); "
+          "selected JIT tests reported pass and exit 37", flush=True)
+
+
+def exercise(package, work, assets, target, version, digests, require_threaded_jit):
     suffix = ".exe" if target == "windows-x64" else ""
     bit = package / ("bit" + suffix)
     check_release_target(bit, target)
@@ -83,6 +183,8 @@ def exercise(package, work, assets, target, version, digests):
     if not identity.startswith(f"Sunbit {version} ("):
         raise ValueError(f"expected Sunbit {version}, got {identity}")
     print(identity, flush=True)
+    if require_threaded_jit:
+        check_threaded_project(bit, work, env, target)
     project = work / "hello"
     run([bit, "init", project], work, env)
     lock = project / "bit.lock"
@@ -168,6 +270,8 @@ def main():
     parser.add_argument("--assets", required=True, type=Path)
     parser.add_argument("--platform", required=True, choices=RELEASE_TARGETS)
     parser.add_argument("--version", required=True)
+    parser.add_argument("--require-threaded-jit", action="store_true",
+                        help="require the compiler-free threaded project contract in this candidate")
     args = parser.parse_args()
     assets = args.assets.resolve()
     digests = check_assets(assets, args.version)
@@ -181,7 +285,7 @@ def main():
             with tarfile.open(archive) as src:
                 src.extractall(work, filter="data")
         package = work / f"sunbit-{args.version}-{args.platform}"
-        exercise(package, work, assets, args.platform, args.version, digests)
+        exercise(package, work, assets, args.platform, args.version, digests, args.require_threaded_jit)
 
 
 if __name__ == "__main__":
