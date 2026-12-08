@@ -1,17 +1,27 @@
 # Sunbit 语言规范入口与兼容基线
 
-2026-11-30，首个预览版的开发基线。语言名为 **Sunbit**，工具链命令名为 **`bit`**。本次锁定的 Goose 提交是 `f31704ffd3770f1d68c7359ff1f3b7c52c88f32b`。比较行为时使用这个提交的规范、编译器、运行时、标准库和测试。[固定版本规范](https://github.com/aardappel/goose/blob/f31704ffd3770f1d68c7359ff1f3b7c52c88f32b/docs/goose_spec.md) · [工作区规范](goose_spec.md)
+Sunbit 是基于 Goose 开发的独立系统语言，工具链命令为 **`bit`**。2026-12-08 起，上游比较基线为 `052dc6ff8d749decc0346ee1bb73dc2772385115`。工作区采用 Goose 的线性类型和池，并沿用 Sunbit 的宿主资源与协程契约。历史记录中的 `f31704ff` 指 2026-11-30 建立的首个预览基线。[固定版 Goose 规范](https://github.com/aardappel/goose/blob/052dc6ff8d749decc0346ee1bb73dc2772385115/docs/goose_spec.md) · [工作区规范](goose_spec.md) · [升级实施与验证](superpowers/plans/2026-12-08-goose-upgrade.md)
+
+## 从旧资源签名迁移
+
+| 用途 | 升级前 | 当前写法 |
+| --- | --- | --- |
+| 消费打开的文件 | `fn finish(r: own file::Reader)` | `fn finish(r: linear file::Reader)`，调用方写 `finish(take r)` |
+| 标准库短借用 | `const own Reader&` | `const Reader&`，读取后仍可用原变量执行关闭 |
+| 普通池句柄 | 上个快照使用池的原有接口 | 对线性字段用 `take(slot.conn)` 取出，或用 `replace(slot.conn, v)` 换入并取得旧值 |
+
+新编译器在旧限定符处报错。源码先迁移消费形参、返回类型、别名和泛型实参，再用 `bit check --locked --offline` 检查。短借用限于标准库认可的 API。普通用户结构体仍不能持有文件或网络原生句柄。为 Reader 或 Writer 登记关闭后可以跨越暂停点。对一般线性值，可在协程内用一个同步块完成取得、使用和消费。[可运行的文件例子](../test/stdlib/file_reader.goose) · [上游连接表](../samples/33_linear_handles.goose) · [同步块与协程用例](../test/codegen/coroutine_resume.goose)
+
+旧锁固定了含 `own` 的 Git 依赖时，在依赖仓库迁移并提交源码，将工程的来源指向该修订或已更新的分支，然后执行 `bit lock --update 包名`。审阅新锁，再运行 `bit test --locked --offline`。对于 `logq`、`packidx` 这类源码可直接通过检查的工程，原清单和原锁可直接离线重建。需要回退时，请同时恢复旧源码、原锁及原候选包随附的标准库。[工程与包](packages.md) · [上一版候选](https://github.com/gfushilu07-arch/sunbit/actions/runs/48005915321)
 
 ## 继承条款与差异
 
-| 范围 | 基线和预览版开发约定 |
+| 范围 | Sunbit 的约定 |
 | --- | --- |
-| 源码与类型 | 以 Goose v4 草案的 §1–8 为比较依据，包括求值顺序、数据布局、引用、赋值、函数特化及 `defer`。既有 `.goose` 程序和源码包是兼容测试输入。 |
-| 存储、引用与执行 | §9–11 描述引用的有效期、全程序编译和带类型消息的线程。§11.3 的动态栈明确标为未来设计。已知实现缺陷按下表追踪。 |
-| 标准库与原生边界 | §12、§7.10–7.11 和附录 C 分别规定内建操作、C 互操作和 C 后端的表示。标准库随基线提交取用，源码包解析遵循已有的[包模型](packages.md)。 |
-| 已采纳的 Sunbit 差异 | 项目名和命令名已确定。这一基线尚无单独采纳的语言语义变更。`bit` 与兼容入口 `goose` 运行同一编译器。预览版的版本和缓存目录由入口名决定。`bit` 使用 `SUNBIT_HOME`，默认 `~/.sunbit`。 |
-
-附录和设计笔记沿用各自的规范性标记。解释实现限制时同时查阅[实现说明](implementation.md#10-where-the-compiler-is-more-conservative-than-the-specification)。后续采纳语义差异时，在此记录适用版本、对应条款、受影响的既有程序及回归用例，以便继续对照上游。
+| 源码与类型 | 以 Goose 的 §1–8 比较求值顺序、数据布局、线性类型、引用和函数特化。对已知不会返回的调用，Sunbit 仍按声明检查结果类型。 |
+| 存储与执行 | 采用 §9–11 的引用有效期、全程序编译和带类型消息的线程。数组改变表示时，按实际相对引用检查将要移除的长度头。 |
+| 线性资源与协程 | 池的取得和释放遵循 Goose §5.5。宿主资源要求显式移交。手动帧使用 `yields`、`receives` 和 `coro::resume`。异步任务沿用 Sunbit 的取消和清理规则。 |
+| 工具与包 | `bit` 和兼容入口 `goose` 使用同一编译器。`bit` 使用 `SUNBIT_HOME`，默认缓存为 `~/.sunbit`。工程依赖按锁文件解析。 |
 
 ## 工程模式预览的兼容范围与升级 · 2026-12-03
 
@@ -100,9 +110,9 @@ Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调
 
 `let outcome, failures = task::run_report(op());` 返回 `Outcome<R>` 和 `task::Failure[>..]`。可选参数依次为子任务数量上限、是否使用虚拟时钟以及递归等待的帧数上限。每条记录含 `sequence`、`code` 及三个源码位置 `created`、`suspended`、`failed`，位置各含文件名和行号。根任务序号为 0，尚无等待的位置为空文件名和第 0 行。同一失败沿 await 链或父组传播只记一次，同轮已提交的独立失败按任务创建顺序排列。组清理结束后可在调用方遍历记录。[标准库](../stdlib/task.goose) · [完整示例](../test/codegen/async_failure_report.goose)
 
-## 已知失败与修复顺序
+## 首个预览基线的已知失败与修复顺序
 
-按固定提交的夹具首行计数，共 **19** 个：11 个应拒绝却被接受，5 个合法程序在类型检查阶段遭拒，2 个合法程序在 C 生成阶段报错，1 个程序在特定优化级别产生错误输出。同一夹具可以在多个后端或优化级别各记录一次 XFAIL。表中条款是正确行为的依据，分级是 Sunbit 对候选包的处置建议。[上游测试判定规则](testing.md#known-fixture-failures)
+按初始提交 `f31704ff` 的夹具首行计数，共 **19** 个：11 个应拒绝却被接受，5 个合法程序在类型检查阶段遭拒，2 个合法程序在 C 生成阶段报错，1 个程序在特定优化级别产生错误输出。同一夹具可以在多个后端或优化级别各记录一次 XFAIL。表中条款是正确行为的依据，分级是 Sunbit 对候选包的处置建议。[上游测试判定规则](testing.md#known-fixture-failures)
 
 | 处置 | 上游夹具 | 条款 | 应有行为与上游基线偏差 |
 | --- | --- | --- | --- |
@@ -162,7 +172,7 @@ python3 -u test/run_tests.py --exe build/goose --profile baseline --cc native --
 
 ## 0.1.0-dev.1 的类型检查与标准库契约
 
-一个可达调用即使已知会终止执行，初始化标注类型的变量时仍须满足声明的结果类型。直接转发多返回值时逐项检查。此前通过检查的 `Pair` 到 `i64` 的隐式赋值现在会在调用处报错，源码应修正接收类型或函数签名。合法的整数拓宽和所有分支都显式返回的控制表达式继续通过。规则沿用 Goose §7.3。调研时对照 Rust 1.90 取调用签名输出类型的实现，以及 Zig 0.15.2 的显式 `noreturn` 类型。本轮复用既有可达性分析和类型转换规则。[单结果负例](../test/errors_tc/nonreturning_call_destination.goose) · [多结果负例](../test/errors_tc/nonreturning_forwarded_results.goose) · [合法控制流与拓宽](../test/typing/diverging_values.goose) · [rustc 调用检查](https://github.com/rust-lang/rust/blob/1.90.0/compiler/rustc_hir_typeck/src/callee.rs) · [Zig noreturn](https://ziglang.org/documentation/0.15.2/#noreturn)
+一个可达调用即使已知会终止执行，初始化标注类型的变量时仍须满足声明的结果类型。直接转发多返回值时逐项检查。此前通过检查的 `Pair` 到 `i64` 的隐式赋值现在会在调用处报错，源码应修正接收类型或函数签名。合法的整数拓宽和所有分支都显式返回的控制表达式继续通过。该规则是 Sunbit 相对 Goose `052dc6ff` §7.3 的差异。调研时对照 Rust 1.90 取调用签名输出类型的实现，以及 Zig 0.15.2 的显式 `noreturn` 类型。本轮复用既有可达性分析和类型转换规则。[单结果负例](../test/errors_tc/nonreturning_call_destination.goose) · [多结果负例](../test/errors_tc/nonreturning_forwarded_results.goose) · [合法控制流与拓宽](../test/typing/diverging_values.goose) · [rustc 调用检查](https://github.com/rust-lang/rust/blob/1.90.0/compiler/rustc_hir_typeck/src/callee.rs) · [Zig noreturn](https://ziglang.org/documentation/0.15.2/#noreturn)
 
 标准库 `os` 新增 `read_line_status(out)`，读到一行返回 1，正常读完返回 0，读取失败返回 -1。失败时保留调用前缓冲区的内容。`flush_stdout_checked()` 让程序在退出前检查写出和刷新结果。沿用现有 C 运行时和行缓冲，无新增依赖。已有 `read_line`、`flush_stdout` 调用可继续使用。采用新接口的项目需使用此版本或更新的工具链重新构建。设计参考 Go 1.25 的 Scanner 将读取错误与 EOF 区分的做法，以及 Loris Cro 对 Zig 缓冲与刷新的讨论。[Sunbit 标准库](stdlib.md) · [Go Scanner](https://github.com/golang/go/blob/go1.25.0/src/bufio/scan.go) · [Zig I/O 设计说明](https://kristoff.it/blog/zig-new-async-io/)
 

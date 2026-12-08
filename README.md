@@ -1,7 +1,11 @@
 # Sunbit
 
 Sunbit is an independent systems language based on Goose. Its compiler command
-is `bit`. The development preview accepts `.goose` sources.
+is `bit`. The development preview accepts `.goose` sources. In source builds
+based on Goose `052dc6ff`, consuming file and network parameters use `linear`.
+For example, declare `r: linear file::Reader` and close it with
+`file::close(take r)`. Earlier previews used the `own` qualifier.
+[Resource signatures and project migration](docs/sunbit-spec.md#从旧资源签名迁移)
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
