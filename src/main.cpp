@@ -949,7 +949,7 @@ Options:
   --offline             Read local metadata only (always in effect).
 )";
     if (sunbit_driver && topic == "test") return
-R"(usage: bit test [--project FILE] [--locked] [--offline] [--jit | --native] [TEST_FILE ...]
+R"(usage: bit test [--project FILE] [--locked] [--offline] [--jit | --native] [--list] [TEST_FILE ...]
 
 Check the application, then run each tests/*_test.goose entry in its own process.
 Tests run from the manifest directory. A failed entry does not stop the others.
@@ -957,6 +957,7 @@ Pass paths such as tests/parser_test.goose to run only those entries.
 Paths are relative to the manifest. Each selected file runs once in filename order.
 
 Options:
+  --list                List selected paths without compiling or running the tests.
   --project FILE        Read this manifest (default ./bit.project).
   --locked              Require the application lock (the default).
   --offline             Use only packages already available locally.

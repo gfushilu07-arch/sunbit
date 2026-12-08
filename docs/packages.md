@@ -86,6 +86,11 @@ directory even when you use `--project` elsewhere. The runner checks that
 every requested entry was discovered before starting any of them, then runs
 each selected file once in filename order. Omit the paths to run the whole suite.
 
+Run `bit test --list --offline` to see the discovered paths, one per line.
+You can use the same file arguments to preview a selection. Listing checks
+the application and its lock, then prints the paths without compiling or
+executing the test programs. An empty suite produces empty output.
+
 The runner checks the application first, then runs regular `*_test.goose`
 files in filename order. Each gets its own process and the manifest directory
 as its working directory. Plain imports can use modules next to the application

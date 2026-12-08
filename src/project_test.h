@@ -42,12 +42,13 @@ inline vector<string> ProjectTestsIn(const string &root) {
 inline int RunProjectTests(const string &exe, const vector<string> &args) {
     string manifest, backend;
     set<string> selected;
-    bool offline = false;
+    bool offline = false, list = false;
     for (size_t i = 0; i < args.size(); ++i) {
         const auto &arg = args[i];
         if (arg == "--project" && manifest.empty() && i + 1 < args.size() &&
             !args[i + 1].empty() && args[i + 1].front() != '-') manifest = args[++i];
         else if (arg == "--offline") offline = true;
+        else if (arg == "--list") list = true;
         else if (arg == "--locked") continue;
         else if ((arg == "--native" || arg == "--jit") && (backend.empty() || backend == arg)) backend = arg;
         else if (!arg.starts_with("-")) {
@@ -95,6 +96,11 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
         }
         size_t failed = 0;
         for (const auto &name : entries) {
+            auto path = ProjectTestDisplay(cat("tests/", name));
+            if (list) {
+                puts(path.c_str());
+                continue;
+            }
             bool native = backend == "--native";
             vector<string> command { exe, native ? "--sunbit-test-native" : "--sunbit-test-jit", name };
             command.insert(command.end(), options.begin(), options.end());
@@ -112,7 +118,6 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
             }
             auto code = invoke(command);
             if (native && code == 0) code = invoke({ binary });
-            auto path = ProjectTestDisplay(cat("tests/", name));
             if (code != 0) {
                 ++failed;
                 printf("FAIL %s (exit %d)\n", path.c_str(), code);
@@ -121,7 +126,7 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
         }
         if (ReadFileSnapshot(manifest) != manifest_before || ReadFileSnapshot(lockfile) != lock_before)
             throw CompileError { "manifest or lock changed during bit test: rerun the suite" };
-        printf("%zu passed, %zu failed\n", entries.size() - failed, failed);
+        if (!list) printf("%zu passed, %zu failed\n", entries.size() - failed, failed);
         FlushProjectTestReport();
         return failed ? 1 : 0;
     } catch (const CompileError &e) {
