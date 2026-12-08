@@ -4932,6 +4932,10 @@ introduces the dynamic-stack-block machinery this needs.)
 
 ## 12. Builtins, the standard library, and what v1 leaves out
 
+In Sunbit, a manual coroutine is driven by the standard library's
+`coro::resume`. Completion carries the result in `Done`. See the
+[Sunbit coroutine contract](sunbit-spec.md#上游基线以外的工作区语义).
+
 The language's own functions:
 
 | Builtin | Meaning |
@@ -4944,7 +4948,6 @@ The language's own functions:
 | `copy(x) -> T` | a fresh copy of the stored value `x` names (§4.1) |
 | `default<T>() -> T` | the value a fixed-size `T` has before anything is written to it (§4.2) |
 | `take(place) -> T`, `replace(place, v) -> T` | the linear value a place holds, which is left empty or holding `v` (§5.5) |
-| `resume(frame) -> Y, bool`, `resume(frame, x) -> Y, bool`, `result(frame) -> R` | run a coroutine's frame to its next yield or its end, giving the yielded value and whether it yielded; the results of a finished one (§7.16) |
 | `hardware_threads() -> i64`, `thread_spawn(worker, args…) -> i64`, `thread_spawn_contained(worker, args…) -> i64`, `thread_wait(id) -> bool`, `thread_wait(id, msg) -> bool` | workers (§11.2) |
 | `qput(v) -> bool`, `qget<T>() -> T`, `qget<T>(ms) -> T, bool`, `qpoll<T>() -> T, bool` | the typed queues (§11.2) |
 | `qlimit<T>(n)` | a queue's limit of messages (§11.2) |

@@ -15,3 +15,5 @@ fn main() {
 // lsp: definition 4:24 -> 3:12
 // lsp: hover 9:38 "input: linear file::Reader"
 // lsp: definition 9:38 -> 9:16
+// lsp: signature 4:18 "fn file::close(reader: linear file::Reader) -> i64" 0
+// lsp: signature 9:35 "fn consume(reader: linear file::Reader)" 0

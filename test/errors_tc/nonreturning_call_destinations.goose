@@ -1,5 +1,5 @@
-// all-levels: a call that does not return fits any destination, whatever result type it
-// declares, and nothing is stored there (§7.3).
+// error: expected a value of type i64, got Pair
+// Sunbit checks the declared result even if the callee has no normal exit.
 struct Pair { x: i64, y: i64 }
 struct Big { v: i64[64] }
 enum Shape { Dot, Box }

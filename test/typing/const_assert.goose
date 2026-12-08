@@ -25,6 +25,7 @@ fn small<T>() -> i64 {
 }
 
 fn main() {
+    const assert holds_linear<linear u64> && !holds_linear<u64>, "qualified integer handle";
     var p = Plain { n: 1 };
     var c = Conn { id: 1, input: null };
     var pc = Pair<Conn> { a: Conn { id: 2, input: null }, b: Conn { id: 3, input: null } };

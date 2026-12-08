@@ -257,14 +257,16 @@ inline bool TypeCheck::ConstQueryValue(ConstQuery *q) {
         auto t = Subst(raw);
         // Validation reports an unknown name before it could pass as a generic.
         // Comparing an owner type introduces neither a reference nor a copy.
-        if (t->kind != TY_FN) ValidateType(t, q->line, IsResource(t) ? VT_LOCAL : VT_POINTEE);
+        if (t->kind != TY_FN)
+            ValidateType(t, q->line, (t->lq || IsResource(t)) ? VT_LOCAL : VT_POINTEE);
         if (HasGenerics(t)) Error(q, cat(what, " requires concrete types, got ", TypeStr(t)));
         ts[i] = t;
     }
     // Whether a value of the type carries an obligation, or has a part that
     // does (docs/design/ownership.md 4.1): what a copy of it, or storage
     // reused under it, would lose track of.
-    if (q->query == Q_HOLDS_LINEAR) return ts[0]->kind != TY_FN && (IsResource(ts[0]) || HoldsLinear(ts[0]));
+    if (q->query == Q_HOLDS_LINEAR)
+        return ts[0]->kind != TY_FN && (IsResource(ts[0]) || HoldsLinear(ts[0]));
     return TypeEq(ts[0], ts[1]);
 }
 

@@ -490,7 +490,9 @@ def find_ccs():
             if clpath.exists():
                 cl = str(clpath)
         if cl:
-            ver = _version_of(_first_line([cl], stderr_too=True))
+            banner = _first_line([cl], stderr_too=True)
+            match = re.search(r"[0-9]+(?:\.[0-9]+){2,}", banner)
+            ver = match.group() if match else "unknown"
             # 19.51 copies a large one-value fill as a memset of the value's
             # low byte: DescribeToolchain in src/toolchain.h has the details.
             quirks = ("/d2ssa-patterns-intrinsic-",) if ver.startswith("19.51.") else ()

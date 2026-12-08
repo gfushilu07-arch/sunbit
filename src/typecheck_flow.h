@@ -2257,9 +2257,8 @@ inline void TypeCheck::CheckFor(ForLoop *x) {
     auto head = SaveFlow();
     auto sc = CheckLoopPasses(x, head, [&] {
         if (pathopt && !pathopt->narrowed)
-            Error(x->iter, cat("optional value must be narrowed (if/guard/assert) before use: "
-                               "the loop reads ", pathopt->name, " again before every "
-                               "iteration, and its body may rebind it (§6.5)"));
+            Error(x->iter, cat("optional value must be narrowed when the for loop reads ",
+                               pathopt->name, " for its next iteration (§3.8, §6.5)"));
         if (readback) {
             auto slotread = SlotReadable(elemtype);
             auto rb = ReadBackRoot(elemtype, seqprov, seqprov.byteview,

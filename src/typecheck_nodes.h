@@ -780,6 +780,9 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
             }
             continue;
         }
+        if (tc.reachable && local->linear && local->lin.state != LS_CONSUMED &&
+            local->lin.state != LS_EMPTY)
+            tc.Error(this, cat("cannot suspend while ", local->name, " holds a linear value"));
         if (tc.CoroutineStaticSlice(local->type, local->ref)) continue;
         if (local->type && (tc.ClassOf(local->type) != SC_FIXED || !tc.IsFlat(local->type)))
             tc.Error(this, cat("cannot suspend while ", local->name, " is in scope: its type ",

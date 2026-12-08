@@ -26,7 +26,20 @@ fn show(step: coro::Step<i64, i64>) {
     }
 }
 
+trusted fn acquire_id() -> linear u64 { return 9; }
+trusted fn release_id(h: linear u64) { assert(h == 9); }
+
+coro fn scoped_handle() yields i64 {
+    { let h = acquire_id(); release_id(h); }
+    yield 1;
+}
+
 fn main() {
+    var scoped = scoped_handle();
+    match coro::resume(scoped) {
+        Yield y => assert(y.value == 1),
+        Done => assert(false),
+    }
     var a = count_to(2);
     var b = count_to(0);
     print("constructed");

@@ -3464,14 +3464,15 @@ inline void TypeCheck::CheckStmts(Block *b) {
 // A later expression can read v directly or through a named function it
 // calls or passes (§5.1, §7.6). Use source bindings even for an operand
 // whose specialization has not been checked yet.
-inline bool TypeCheck::MentionsName(Node *n, VarDef *v, set<SFunction *> &seen) {
+inline bool TypeCheck::MentionsName(Node *n, string_view name, const Node *declaration,
+                                    set<SFunction *> &seen) {
     if (!n) return false;
     auto body = [&](SFunction *sf) {
-        return sf->body && seen.insert(sf).second && MentionsName(sf->body, v, seen);
+        return sf->body && seen.insert(sf).second && MentionsName(sf->body, name, declaration, seen);
     };
     if (auto id = Is<Ident>(n)) {
-        if (id->name == v->name && (!v->declaration || !id->lexicalbinding ||
-                                    v->declaration == id->lexicalbinding))
+        if (id->name == name && (!declaration || !id->lexicalbinding ||
+                                 declaration == id->lexicalbinding))
             return true;
         auto fd = Is<FnDecl>(id->lexicalbinding);
         if (!fd) return false;
@@ -3502,7 +3503,7 @@ inline bool TypeCheck::MentionsName(Node *n, VarDef *v, set<SFunction *> &seen) 
         }
     }
     auto hit = false;
-    n->Children([&](Node *ch) { hit = hit || MentionsName(ch, v, seen); });
+    n->Children([&](Node *ch) { hit = hit || MentionsName(ch, name, declaration, seen); });
     return hit;
 }
 
@@ -3606,7 +3607,28 @@ inline bool TypeCheck::UsedAfter(VarDef *v) {
     set<SFunction *> seen;
     auto vframe = FrameOfScope(Depth(v) - 1);
     auto mentions = [&](Node *n, int fi) {
-        return NamesFrame(fi, vframe) && MentionsName(n, v, seen);
+        if (NamesFrame(fi, vframe) && MentionsName(n, v, seen)) return true;
+        auto checkenv = [&](FnSpec *env) {
+            for (; env; env = env->lexparent) {
+                for (auto &[fname, fb] : env->fnvals) {
+                    if (!NamesFrame(LexFrame(fb), vframe)) continue;
+                    set<SFunction *> fseen;
+                    if (!MentionsName(n, fname, nullptr, fseen)) continue;
+                    if (fb.fv && MentionsName(fb.fv->body, v, seen)) return true;
+                    if (fb.named && fb.named->body && seen.insert(fb.named).second &&
+                        MentionsName(fb.named->body, v, seen))
+                        return true;
+                    if (fb.set)
+                        for (auto sf : *fb.set)
+                            if (sf->body && seen.insert(sf).second &&
+                                MentionsName(sf->body, v, seen))
+                                return true;
+                }
+            }
+            return false;
+        };
+        return checkenv(frames[fi].lexspec) ||
+               (frames[fi].spec != frames[fi].lexspec && checkenv(frames[fi].spec));
     };
     auto later = false;
     LaterOperands([&](Node *n, int fi) { later = later || mentions(n, fi); });

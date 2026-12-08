@@ -16,6 +16,7 @@ struct SourceBinder {
         const Node *variable = nullptr;
         bool implicit = false;
         Call *supplier = nullptr;
+        size_t forwardindex = SIZE_MAX;
     };
     vector<Binding> bindings;
     int next = 0;
@@ -62,7 +63,8 @@ struct SourceBinder {
 
     Binding Find(string_view name, bool type = false) {
         for (auto i = bindings.rbegin(); i != bindings.rend(); ++i)
-            if (i->name == name && (!type || i->type)) return *i;
+            if (i->name == name && (!type || i->type) &&
+                (i->forwardindex == SIZE_MAX || i->forwardindex < forward)) return *i;
         return { name, 0, false, false };
     }
     // Runtime variables/functions hide expression and accessor uses, but
@@ -208,6 +210,10 @@ struct SourceBinder {
                     auto &last = lastoverload[fd->sf->name];
                     fd->previousoverload = last;
                     last = fd;
+                    // A sibling is visible inside a named body, even if a const-for
+                    // parameter outside this block has the same name.
+                    bindings.push_back({ fd->sf->name, 0, false, false, fd, false, nullptr,
+                                         functions.size() });
                     functions.push_back({ fd, false });
                 }
             }
@@ -217,7 +223,7 @@ struct SourceBinder {
                 if (auto vd = Is<VarDecl>(st)) for (auto name : vd->names) Hide(name, false, vd);
                 if (auto fd = Is<FnDecl>(st)) {
                     functions[nextfn++].reached = true;
-                    Hide(fd->sf->name, false, Find(fd->sf->name).variable);
+                    Hide(fd->sf->name, false, fd);
                 }
             }
             Walk(b->tail);
@@ -256,9 +262,9 @@ struct SourceBinder {
             id->lexicalbinding = binding.variable ? binding.variable : FunctionBinding(id->name);
         }
         if (auto d = Is<Dot>(n)) {
+            if (d->enumtype) { Type(d->enumtype); return; }
             auto b = Find(d->name);
             if (b.accessor) n->expansionbinding = b.id;
-            Type(d->enumtype);
         }
         if (auto sl = Is<StructLit>(n)) { Type(sl->type); Inits(sl->inits); return; }
         if (auto vd = Is<VarDecl>(n)) {
@@ -267,12 +273,9 @@ struct SourceBinder {
             for (size_t i = 0; i < vd->inits.size(); ++i) {
                 Walk(vd->inits[i]);
                 // CheckVarDecl installs each ordinary binding after its
-                // initializer. Keep the existing const-for substitutions.
-                if (i + 1 < vd->inits.size() && i < vd->names.size()) {
-                    auto binding = Find(vd->names[i]);
-                    binding.variable = vd;
-                    bindings.push_back(binding);
-                }
+                // initializer, hiding even an outer const-for parameter.
+                if (i + 1 < vd->inits.size() && i < vd->names.size())
+                    Hide(vd->names[i], false, vd);
             }
             return;
         }

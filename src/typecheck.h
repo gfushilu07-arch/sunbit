@@ -391,7 +391,10 @@ struct TypeCheck {
     void ExpandInitializers(vector<FieldInit> &inits);
     void ExpandArms(vector<MatchArm> &arms);
     bool IsValuelessTail(const Node *n);
-    bool MentionsName(Node *n, VarDef *v, set<SFunction *> &seen);
+    bool MentionsName(Node *n, string_view name, const Node *declaration, set<SFunction *> &seen);
+    bool MentionsName(Node *n, VarDef *v, set<SFunction *> &seen) {
+        return MentionsName(n, v->name, v->declaration, seen);
+    }
     bool EscapingContinue(Node *n);
     bool UsedAfter(VarDef *v);
 
@@ -1285,7 +1288,7 @@ struct TypeCheck {
     SizeClass ClassOf(TypeExpr *t);
     bool IsFlat(TypeExpr *t);
     bool CoroutineStaticSlice(TypeExpr *t) {
-        return t && t->kind == TY_SLICE && t->cq && IsFlat(t->sub);
+        return t && t->kind == TY_SLICE && !t->lq && t->cq && IsFlat(t->sub);
     }
     bool CoroutineStaticSlice(TypeExpr *t, const Roots &roots) {
         return CoroutineStaticSlice(t) && !roots.unknown && !roots.None() && roots.OnlyStatic();
