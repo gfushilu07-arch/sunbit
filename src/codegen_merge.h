@@ -256,6 +256,11 @@ inline void CodeGen::MergeSpecs() {
     };
     droplines(protos);
     droplines(data);
+    erase_if(returnchannels, [&](const auto &field) {
+        bool drop = false;
+        scan(field.second, [&](size_t, size_t, int v, int, bool) { drop = !keep(v); });
+        return drop;
+    });
     // Nor does the debug map list a function the C no longer has.
     if (!mapfns.empty()) {
         unordered_set<string> gone;

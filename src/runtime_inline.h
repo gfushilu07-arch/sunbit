@@ -1101,7 +1101,29 @@ GS_API void gs_qlimit(gs_queue *q, int64_t n, const char *file, int line);
 GS_API void gs_qfree(gs_queue *q);
 
 )GSRT"
+R"GSRT(#if defined(GS_HOSTED_JIT) || (defined(GS_EMBEDDED_JIT) && GS_NEED_THREADS)
+/* This layout is shared by the host C compiler and the generated unit.
+   The embedding runtime supplies the actual native TLS, including on Windows. */
+typedef struct {
+    gs_stack *stacks;
+    int64_t count;
+    void *globals;
+    int entry_state;
+} gs_jit_thread_state;
+extern gs_jit_thread_state *gs_jit_current_thread(void);
+#endif
+
+)GSRT"
 R"GSRT(#ifndef GS_RUNTIME_OBJECT
+
+)GSRT"
+R"GSRT(#if defined(GS_EMBEDDED_JIT) && GS_NEED_THREADS
+#define gs_stks (gs_jit_current_thread()->stacks)
+#define gs_nstks (gs_jit_current_thread()->count)
+#define gs_gl (gs_jit_current_thread()->globals)
+#define gs_entry_state (gs_jit_current_thread()->entry_state)
+#else
+static GS_TLS int gs_entry_state;
 
 )GSRT"
 R"GSRT(/* The current thread program's stack block: every stack the compiler
@@ -1117,6 +1139,7 @@ R"GSRT(/* The current program instance's globals (goose_spec.md 11.1), a struct 
    at spawn like the arguments (11.2). No global is shared between program
    instances; the only C statics a program shares are read-only ones. */
 static GS_TLS void *gs_gl;
+#endif
 
 )GSRT"
 R"GSRT(/* The aligned allocators the chunks come from. Windows: the CRT's
@@ -3290,9 +3313,8 @@ R"GSRT(GS_API void gs_rt_start(int argc, char **argv, int utf8_args, uint64_t re
 
 )GSRT"
 R"GSRT(/* The inverse, on main's thread: its regions and registry, then the fault
-   handling and the arguments. gs_rt_stop (runtime_threads.h) adds the
-   thread programs' part; the JIT host calls this directly, since a program
-   it runs may return from main with workers still running (jit_runtime.c). */
+   handling and the arguments. gs_rt_stop (runtime_threads.h) releases the
+   program's thread records before releasing main's storage. */
 static void gs_rt_release(void) {
     gs_release_regions();
     gs_fault_uninstall();

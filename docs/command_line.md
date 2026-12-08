@@ -90,11 +90,11 @@ the code given to `exit(code)`, and 1 when the program fails a check or
 calls `abort` (`goose runtime error: ...` on stderr). A program that does
 not compile also exits with 1, after its errors.
 
-What a run cannot do, a build can:
+A source run supports workers, queues and contained aborts. For example,
+`bit run samples/23_mandelbrot_threads.goose` runs the worker pool in the
+compiler process. Each worker gets its own data stacks and globals snapshot.
 
-* A program that starts threads must be built. TinyCC cannot place the
-  thread-local storage that each worker's data stacks are kept in, so
-  `goose run` refuses it.
+Other backend differences:
 * TinyCC does not optimize, so a run is for trying things out, and
   timing is done on a build.
 * An `extern fn` that binds a C library function resolves in a run only

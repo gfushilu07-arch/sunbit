@@ -30,7 +30,7 @@ fn main() {
 RUNS = 20
 
 
-def check_exit_race(exe, base):
+def check_exit_race(exe, base, jit=False):
     """Raises RuntimeError on a failure."""
     base = Path(base).resolve()
     base.mkdir(parents=True, exist_ok=True)
@@ -43,11 +43,14 @@ def check_exit_race(exe, base):
                            capture_output=True, text=True, errors="replace", timeout=300)
         if r.returncode != 0:
             raise RuntimeError(f"exit race: goose build:\n{r.stdout}{r.stderr}")
-        for i in range(RUNS):
-            with open(root / "out.txt", "wb") as out, open(root / "err.txt", "wb") as err:
-                code = subprocess.run([str(app)], cwd=root, stdout=out, stderr=err,
-                                      timeout=60).returncode
-            text = tc.decode((root / "err.txt").read_bytes())
-            if code != 7 or "exiting" not in text:
-                raise RuntimeError(f"exit race: run {i + 1} of {RUNS} ended with {code}, "
-                                   f"not 7:\n{text}")
+        commands = [[str(app)]]
+        if jit:
+            commands.append([str(exe), "--jit", str(source)])
+        for cmd in commands:
+            for i in range(RUNS):
+                with open(root / "out.txt", "wb") as out, open(root / "err.txt", "wb") as err:
+                    code = subprocess.run(cmd, cwd=root, stdout=out, stderr=err, timeout=60).returncode
+                text = tc.decode((root / "err.txt").read_bytes())
+                if code != 7 or "exiting" not in text:
+                    raise RuntimeError(f"exit race: {cmd[0]} run {i + 1} of {RUNS} ended with {code}, "
+                                       f"expected 7 and the exit message:\n{text}")

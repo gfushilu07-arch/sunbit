@@ -141,7 +141,7 @@ def main():
         """Everything done with one sample, its two runs one after the other:
         a sample may write a file in this directory. Returns what it printed,
         its failures, and the names of the samples skipped."""
-        lines, failures, jitskips, nativeskips = [], 0, [], []
+        lines, failures, nativeskips = [], 0, []
         say = lines.append
         # The number prefix orders the files for reading; outputs, data and
         # headers go by the bare name.
@@ -162,7 +162,7 @@ def main():
         # compiled in; the compiler would otherwise build the package.
         if any(not native[m] for m in modules):
             nativeskips.append(f.name)
-            return lines, failures, jitskips, nativeskips
+            return lines, failures, nativeskips
         if jit:
             # Same source, same expected output, no C file and no external
             # compiler: the sample built and run inside the compiler process.
@@ -170,9 +170,7 @@ def main():
                 code, out, err = tc.run_capture([exe] + gargs + ["--jit", str(f), "--"] + progargs,
                                                 cwd=sample_dir,
                                                 stdin_path=infile if infile.exists() else None)
-            if code != 0 and tc.JIT_UNSUPPORTED in err:
-                jitskips.append(f.name)
-            elif any(tc.native_unavailable(m, err) for m in modules):
+            if any(tc.native_unavailable(m, err) for m in modules):
                 nativeskips.append(f.name)
             elif code != 0 or tc.sanitizer_failure(err):
                 say("\n".join(err.splitlines()[:3]))
@@ -191,13 +189,13 @@ def main():
         if code != 0:
             say((out + err).rstrip("\n"))
             say(f"FAIL sample-compile {f.name}")
-            return lines, failures + 1, jitskips, nativeskips
+            return lines, failures + 1, nativeskips
         if not cc:
             say(f"ok   sample-check {f.name}")
-            return lines, failures, jitskips, nativeskips
+            return lines, failures, nativeskips
         if any(not native[m] for m in modules):
             nativeskips.append(f.name)
-            return lines, failures, jitskips, nativeskips
+            return lines, failures, nativeskips
         if args.profile == "baseline":
             # Built as a user builds: the compiler finds the C compiler, the
             # runtime object and the packages' link inputs itself.
@@ -212,7 +210,7 @@ def main():
         if not ok:
             say("\n".join(log.splitlines()[:8]))
             say(f"FAIL sample-cc {f.name}")
-            return lines, failures + 1, jitskips, nativeskips
+            return lines, failures + 1, nativeskips
         outfile, errfile = gendir / f"{name}.out", gendir / f"{name}.err"
         with gpu(modules):
             code, out, err = tc.run_capture([efile] + progargs, cwd=sample_dir,
@@ -221,23 +219,23 @@ def main():
         tc.write_text(errfile, err)
         if "gfx" in modules and tc.GFX_NO_DEVICE in err:
             nativeskips.append(f.name)
-            return lines, failures, jitskips, nativeskips
+            return lines, failures, nativeskips
         if code != 0 or tc.sanitizer_failure(err):
             say("\n".join(err.splitlines()[:3]))
             say(f"FAIL sample-run {f.name} (exit {code})")
-            return lines, failures + 1, jitskips, nativeskips
+            return lines, failures + 1, nativeskips
         got = normalized(outfile)
         if args.bless:
             tc.write_text(expfile, got)
             say(f"ok   sample-blessed {f.name}")
-            return lines, failures, jitskips, nativeskips
+            return lines, failures, nativeskips
         want = normalized(expfile)
         if got != want:
             say(f"FAIL sample-expected {f.name}")
             say(f"--- got:\n{got}\n--- want:\n{want}")
-            return lines, failures + 1, jitskips, nativeskips
+            return lines, failures + 1, nativeskips
         say(f"ok   sample {f.name}")
-        return lines, failures, jitskips, nativeskips
+        return lines, failures, nativeskips
 
     # Each sample's lines print as soon as it and the samples before it are
     # done, in the same order whatever the number of jobs.
@@ -246,21 +244,18 @@ def main():
         results = pool.map(sample, files)
     else:
         results = map(sample, files)
-    failures, jitskips, nativeskips = 0, [], []
-    for lines, fails, jskips, nskips in results:
+    failures, nativeskips = 0, []
+    for lines, fails, nskips in results:
         if lines:
             print("\n".join(lines), flush=True)
         failures += fails
-        jitskips += jskips
         nativeskips += nskips
 
-    if jitskips:
-        print("skip JIT for sample(s) the backend cannot run yet: " + ", ".join(jitskips))
     if nativeskips:
         print("skip audio, gfx, physics or ui sample(s) (no layer for them, or no GPU device): " +
               ", ".join(sorted(set(nativeskips))))
     if args.require_gpu:
-        skipped = sorted(name for name in set(jitskips + nativeskips) if "gfx" in imports[name])
+        skipped = sorted(name for name in set(nativeskips) if "gfx" in imports[name])
         if skipped:
             print("FAIL required GPU sample(s) skipped: " + ", ".join(skipped))
             failures += len(skipped)

@@ -117,9 +117,33 @@ def check(bit, work):
     spaced.unlink()
 
     threaded = tests / "worker_test.goose"
-    threaded.write_text("thread_fn worker() {}\nfn main() { thread_wait(thread_spawn(worker)); }\n")
-    assert b"JIT mode does not support threads" in suite("--jit", code=1).stderr
-    assert suite("--native").stdout.splitlines()[-1] == b"3 passed, 0 failed"
+    threaded.write_text("thread_fn worker() { qput(42); }\n"
+                        "fn main() { let id = thread_spawn(worker); assert(qget<i64>() == 42); thread_wait(id); }\n")
+    for backend in ("--jit", "--native"):
+        assert suite(backend).stdout.splitlines()[-1] == b"3 passed, 0 failed"
+    no_cc = {**env, "PATH": str(work / "empty-path"), "GOOSE_CC": str(work / "missing-compiler")}
+    assert run([bit, "test", "--jit", "--offline", "tests/worker_test.goose"],
+               cwd=project, env=no_cc).stdout.splitlines()[-1] == b"1 passed, 0 failed"
+    json_run = [bit, "run", "--diagnostics", "json", threaded]
+    assert run(json_run, cwd=work, env=no_cc).stdout.splitlines() == [b"[]"]
+    # The exiting worker owns the final status and the driver's output trailer.
+    threaded.write_text("thread_fn worker() { print(123); exit(37); }\n"
+                        "fn main() { thread_wait(thread_spawn(worker)); }\n")
+    assert run([bit, "run", threaded], cwd=work, env=no_cc, code=37).stdout.splitlines() == [b"123"]
+    assert run(json_run, cwd=work, env=no_cc, code=37).stdout.splitlines() == [b"123", b"[]"]
+    # With a live worker at main return, preserve actual compile warnings too.
+    threaded.write_text("thread_fn wait_forever() { qput(true); qget<i64>(); }\n"
+                        "fn main() { thread_spawn(wait_forever); print(qget<bool>()); }\n")
+    diags = run([bit, "check", "--diagnostics", "json", threaded], cwd=work, env=no_cc).stdout
+    assert any(d["severity"] == "warning" for d in json.loads(diags))
+    assert run(json_run, cwd=work, env=no_cc).stdout.splitlines() == [b"true", *diags.splitlines()]
+    # A detached worker may still be writing when the driver emits its trailer.
+    threaded.write_text('thread_fn writer() { print("ready"); qput(true); '
+                        'for i in 10000 { print(i); } }\n'
+                        'fn main() { thread_spawn(writer); qget<bool>(); }\n')
+    for _ in range(5):
+        lines = run(json_run, cwd=work, env=no_cc).stdout.splitlines()
+        assert lines[0] == b"ready" and lines[-1] == b"[]" and lines.count(b"[]") == 1
     threaded.unlink()
 
     # An inline declaration in the application is still a locked direct import

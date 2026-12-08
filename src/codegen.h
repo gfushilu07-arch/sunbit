@@ -655,6 +655,7 @@ struct CodeGen {
     // channels' names, which is where MergeSpecs reads it.
     unordered_map<FnSpec *, int> fromids;
     set<FnSpec *> fromemitted;
+    vector<pair<string, string>> returnchannels;  // C type/declarator prefix and channel name.
 
     bool IsPoolParam(FnSpec *sp, size_t i);
     // The bytes of one unit of a pool's freelist, which its count counts: a
@@ -1517,7 +1518,7 @@ struct CodeGen {
     void GenFromReturn(Return *r);
 
     void EnsureFromChannels(FnSpec *t);
-    string FromChannels(FnSpec *t, const string &tid);
+    vector<pair<string, string>> FromChannels(FnSpec *t, const string &tid);
 
     // ------------------------------------------------------------------
     // Calls. Returns one entry per return value: a C expression for fixed
@@ -1782,7 +1783,7 @@ struct CodeGen {
         FindSplitRootParams();
         // Zero means "no long-distance return in flight", which is also the
         // state every propagating function's ordinary exit leaves behind.
-        if (!fromids.empty()) data += "static GS_TLS int32_t gs_rf;\n";
+        if (!fromids.empty()) returnchannels.emplace_back("int32_t ", "gs_rf");
         EmitGlobalDecls();
         // Prototypes for every live specialization, then their bodies.
         for (auto sp : livespecs) {
@@ -1803,7 +1804,24 @@ struct CodeGen {
         if (usesthreads) predefs = "#define GS_NEED_THREADS 1\n";
         // The instance block: with workers each thread reaches its own
         // through gs_gl; without them there is only main's.
-        Append(data, "typedef struct {\n", gblock.empty() ? "    uint8_t gs_none;\n" : gblock,
+        if (gblock.empty()) gblock = "    uint8_t gs_none;\n";
+        if (!returnchannels.empty()) {
+            // Store JIT channels in this thread's zero-initialized globals
+            // instance. They never occur in the globals copied at spawn.
+            if (usesthreads) {
+                gblock += "#ifdef GS_EMBEDDED_JIT\n";
+                data += "#ifdef GS_EMBEDDED_JIT\n";
+                for (auto &[type, name] : returnchannels) {
+                    Append(gblock, "    ", type, "channel_", name, ";\n");
+                    Append(data, "#define ", name, " (GS_GL->channel_", name, ")\n");
+                }
+                gblock += "#endif\n";
+                data += "#else\n";
+            }
+            for (auto &[type, name] : returnchannels) Append(data, "static GS_TLS ", type, name, ";\n");
+            if (usesthreads) data += "#endif\n";
+        }
+        Append(data, "typedef struct {\n", gblock,
                "} gs_globals_t;\nstatic gs_globals_t gs_globals_main;\n",
                usesthreads ? "#define GS_GL ((gs_globals_t *)gs_gl)\n"
                            : "#define GS_GL (&gs_globals_main)\n");

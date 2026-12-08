@@ -1047,12 +1047,6 @@ inline void CodeGen::InitGlobalStack(VarDef *d) {
 
 inline void CodeGen::EmitProgramInit() {
     Append(data, "static int gs_program_initialized;\n");
-    // What an export's wrapper admits a call on (§7.11): 0 on a thread other
-    // than the one the program started on, 1 there while no Goose code runs,
-    // 2 while Goose code runs on the thread. Only 1 does: the export enters
-    // at gs_sp 0, over stacks whose tops running Goose code may hold in
-    // locals, and on a worker's block it may not even have its stacks.
-    Append(data, "static GS_TLS int gs_entry_state;\n");
     // Every function is emitted by now, so the counts are final: the main
     // program's stacks, and the most regions it and any one worker hold.
     // The worker thunks follow, each opening its program's block.
@@ -1101,12 +1095,11 @@ inline void CodeGen::EmitProgramInit() {
     for (auto &q : qnames) Append(code, "    gs_qinit(&", q, ");\n");
     Append(code, "    gs_entry_state = 2;\n    gs_gl = &gs_globals_main;\n    gs_init_globals();\n");
     Append(code, "    gs_program_initialized = 1;\n}\n\n");
-    // A C host starts the program here: its globals, then fn main() if there
-    // is one, which may call the exports and can hold the host's own setup.
-    // It ends the program with goose_exit, which gives back what the start
-    // took (the data stack regions, the queues, the runtime's handling of
-    // faults), so that goose_init can start a program in the process again:
-    // this one, or another build of it that a host reloads.
+    // Only used after no worker can access this program's queues or image.
+    string release = "    gs_aligned_free(gs_stks); gs_stks = NULL; gs_nstks = 0;\n";
+    for (auto &q : qnames) Append(release, "    gs_qfree(&", q, ");\n");
+    Append(code, "#ifdef GS_EMBEDDED_JIT\nvoid gs_jit_cleanup(void) {\n", release, "}\n#endif\n");
+    // A C host can call goose_exit and then start the same program again.
     if (library) {
         auto hostexport = sharedlibrary
             ? "#ifdef _WIN32\n__declspec(dllexport)\n#endif\n" : "";
@@ -1117,12 +1110,8 @@ inline void CodeGen::EmitProgramInit() {
         Append(code, hostexport, "void goose_exit(void) {\n"
                      "    if (!gs_program_initialized) return;\n"
                      "    gs_entry_state = 0;\n"
-                     "    gs_rt_stop();\n"
-                     "    gs_aligned_free(gs_stks);\n"
-                     "    gs_stks = NULL;\n"
-                     "    gs_nstks = 0;\n");
-        for (auto &q : qnames) Append(code, "    gs_qfree(&", q, ");\n");
-        Append(code, "    gs_program_initialized = 0;\n}\n\n");
+                     "    gs_rt_stop();\n", release,
+                     "    gs_program_initialized = 0;\n}\n\n");
     }
 }
 

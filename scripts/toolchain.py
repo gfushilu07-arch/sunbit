@@ -88,11 +88,6 @@ def find_goose(explicit=None):
     sys.exit("no goose binary under build/ -- build it first, or pass --exe")
 
 
-# The compiler's own wording for a program the TinyCC backend cannot run yet.
-# The runners report those as skips rather than failures, so the coverage
-# returns by itself once the backend grows the feature.
-JIT_UNSUPPORTED = "JIT mode does not support"
-
 # What the compiler says when a program needs a C compiler (a native part
 # to build) and the machine has none it can find: a skip, like a layer
 # that was not built in.

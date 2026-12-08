@@ -10,8 +10,9 @@
 
 static jmp_buf gs_jit_jump;
 static int gs_jit_status;
+static int gs_jit_threaded;
+static const char *gs_jit_exit_diags;
 static const char *gs_jit_resource_dir;
-static void gs_jit_exit(int code);
 static void gs_jit_trace(void);
 
 #define GS_SEPARATE_RUNTIME 1
@@ -20,6 +21,7 @@ static void gs_jit_trace(void);
 #define GS_HOSTED_JIT 1
 #define GS_JIT_RESOURCE_DIR gs_jit_resource_dir
 #include "runtime/runtime.h"
+static GS_NORETURN void gs_jit_exit(int code);
 #include "runtime/runtime_impl.h"
 #include "runtime/runtime_threads.h"
 #include "runtime/runtime_ext.h"
@@ -38,7 +40,31 @@ int sunbit_write_file_atomic(const char *path, const char *data, size_t size) {
     return gs_os_write_file_atomic(file, bytes);
 }
 
-static void gs_jit_exit(int code) {
+static GS_TLS gs_jit_thread_state gs_jit_local;
+gs_jit_thread_state *gs_jit_current_thread(void) { return &gs_jit_local; }
+
+/* A detached worker may still be executing the relocated image. The CLI
+   owns this process: preserve executable exit semantics without jumping to
+   another thread or unloading its code underneath it. */
+static GS_NORETURN void gs_jit_process_exit(int code) {
+    if (!gs_end_first()) gs_park();
+    fflush(NULL);
+    if (*gs_jit_exit_diags) {
+        /* Keep stdout locked through _Exit: a detached worker may still
+           print, and the JSON array must be the last output of the CLI. */
+#ifdef _WIN32
+        _lock_file(stdout);
+#else
+        flockfile(stdout);
+#endif
+        fputs(gs_jit_exit_diags, stdout);
+        fflush(stdout);
+    }
+    _Exit(code);
+}
+
+static GS_NORETURN void gs_jit_exit(int code) {
+    if (gs_jit_threaded) gs_jit_process_exit(code);
     gs_task_leave();  /* This program can exit while its root executor is running. */
     gs_jit_status = code;
     longjmp(gs_jit_jump, 1);
@@ -105,6 +131,7 @@ static void gs_jit_trace(void) {
 
 #define GS_JIT_SYMBOL(f) { #f, (const void *)f },
 static const GooseJitSymbol gs_jit_symbols[] = {
+    GS_JIT_SYMBOL(gs_jit_current_thread)
     GS_JIT_SYMBOL(gs_uv_backend_token)
     GS_JIT_SYMBOL(gs_uv_file_errno)
 #include "jit_symbols.inc"
@@ -192,18 +219,27 @@ static const GooseJitSymbol gs_jit_symbols[] = {
 const GooseJitSymbol *goose_jit_symbols(void) { return gs_jit_symbols; }
 
 int goose_jit_run(int (*entry)(int, char **), void (*cleanup)(void),
-                  int argc, char **argv, const char *resource_dir, void *walk) {
+                  int argc, char **argv, const char *resource_dir, void *walk,
+                  int threaded, const char *exit_diags) {
+    gs_jit_threaded = threaded;
+    gs_jit_exit_diags = exit_diags;
     gs_jit_resource_dir = resource_dir;
     gs_jit_walk = (int (*)(gs_jit_frame *, const char *, va_list))walk;
     gs_thread_cap = INT64_MAX;
     gs_jit_status = 0;
     if (!setjmp(gs_jit_jump)) gs_jit_status = entry(argc, argv);
+    if (threaded) {
+        gs_mutex_lock(&gs_threads_mutex);
+        int live = gs_threads != NULL;
+        gs_mutex_unlock(&gs_threads_mutex);
+        if (live) gs_jit_process_exit(gs_jit_status);
+    }
     fflush(NULL);
-    /* Main's regions and fault handling, then the program's stack block.
-       Workers the program left running are the process's to end, as a
-       built program's are (spec 11.2). */
-    gs_rt_release();
+    gs_rt_stop();
     cleanup();
+    memset(&gs_jit_local, 0, sizeof gs_jit_local);
+    gs_jit_threaded = 0;
+    gs_jit_exit_diags = NULL;
     gs_jit_resource_dir = NULL;
     gs_jit_walk = NULL;
     return gs_jit_status;

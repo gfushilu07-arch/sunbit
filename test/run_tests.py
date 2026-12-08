@@ -19,8 +19,7 @@ that stable roundtripping preserved the original program's behavior.
 A compiler built with the TinyCC backend runs the same programs a second way,
 in JIT mode: no C file and no external compiler, the generated C built and run
 inside the compiler process. Those runs are compared with the same blessed
-outputs. A first-line `no-jit` marker leaves a test out of them, and a program
-the backend refuses outright is counted as a skip, not a failure.
+outputs. A first-line `no-jit` marker leaves a test out of them.
 
 The language reference's examples (docs/reference.md) are checked by
 scripts/check_doc_examples.py, a process of its own like the samples' runner:
@@ -989,12 +988,6 @@ class Runner:
             runs, bad = {}, False
             for ol in jitlevels:
                 code, out, err = gen[ol]
-                # A refusal is the backend saying the program needs something
-                # it does not have yet, which is a gap to report, not a failure
-                # of this test.
-                if code != 0 and tc.JIT_UNSUPPORTED in err:
-                    res.jitskips.append(f.name)
-                    return
                 if any(tc.native_unavailable(m, err) for m in modules) or \
                         (code != 0 and (tc.NO_TOOLCHAIN in err or tc.NO_CMAKE in err)):
                     res.nativeskips.append(f.name)
@@ -1517,9 +1510,8 @@ def main():
     extra = tc.SANITIZER_FLAGS if args.profile == "sanitize" else ()
     if args.profile == "sanitize":
         tc.use_sanitizer_suppressions()
-    # Not under the sanitizers: the program runs inside the compiler process and
-    # is not itself instrumented, and its runtime allocations are still held
-    # when the compiler exits, which LeakSanitizer reports against the compiler.
+    # The sanitizer profile checks instrumented native code. TinyCC emits
+    # uninstrumented machine code inside the compiler process.
     jit = not args.no_jit and args.profile != "sanitize"
     r = Runner(exe, args.jobs, args.verbose)
     r.gpulock = threading.BoundedSemaphore(args.gpu_jobs) if args.gpu_jobs else None
@@ -3095,7 +3087,7 @@ def main():
     def exit_race():
         from exit_race import check_exit_race
         try:
-            check_exit_race(exe, gendir)
+            check_exit_race(exe, gendir, jit=jit)
             r.ok("exit race: threads exiting at once end with their code")
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
             r.fail("exit race", str(e))
@@ -3214,7 +3206,7 @@ def main():
         def jit_skips():
             skipped = [name for f in tests for name in fixtures[f].result().jitskips]
             if skipped:
-                r.say(f"skip {len(skipped)} JIT test(s) the backend cannot run yet: "
+                r.say(f"skip {len(skipped)} JIT test(s) marked no-jit: "
                       + ", ".join(sorted(set(skipped))))
         r.show_later(jit_skips)
 

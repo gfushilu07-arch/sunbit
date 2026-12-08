@@ -2047,6 +2047,7 @@ int Main(int argc, char **argv) {
     vector<string> includes;
     // What a JIT run compiles and starts, once the compile produced it.
     string program;
+    bool jitthreads = false;
     // The program's Ast outlives the compile: a build and a JIT run read
     // its packages, for the native parts the program needs (native.h).
     unique_ptr<Ast> astp;
@@ -2227,9 +2228,6 @@ int Main(int argc, char **argv) {
             for (auto &inc : includes)
                 Append(out, "#include \"", ForwardSlashes(IncludePath(inc, outfile, embedded)), "\"\n");
             out += cg.result;
-            if (embedded)
-                Append(out, "\nvoid gs_jit_cleanup(void) { gs_aligned_free(gs_stks); gs_stks = NULL; "
-                            "gs_nstks = 0; }\n");
             // -g's #line directives hand the C back to the C file
             // after each function, by the name it is compiled under.
             if (debuginfo) {
@@ -2263,12 +2261,7 @@ int Main(int argc, char **argv) {
             if (stats) fprintf(msgs, "wrote %s (%d bytes)\n", headername.c_str(), (int)header.size());
         }
         if (jit && !nocgen) {
-            // TinyCC's in-memory runner rejects a thread-local section, and
-            // the runtime keeps each worker's data stacks in one.
-            if (cg.usesthreads)
-                throw CompileError { "JIT mode does not support threads yet (TinyCC cannot "
-                                     "place thread-local storage in an in-memory run); "
-                                     "compile with -o and a C compiler instead" };
+            jitthreads = cg.usesthreads;
             program = assemble(true, true);
         }
         return 0;
@@ -2377,7 +2370,9 @@ int Main(int argc, char **argv) {
             // The program shares this process, so its exit code becomes ours
             // and whatever it wrote is already on the same streams.
             fflush(msgs);
-            return RunJit(jit, filename, progargs);
+            // A worker can end the process before the driver gets control back.
+            auto exitdiags = jitthreads && jsondiag ? DiagnosticsJson(found, astp.get()) : string();
+            return RunJit(jit, filename, progargs, jitthreads, exitdiags.c_str());
         };
         auto code = 0;
         try {

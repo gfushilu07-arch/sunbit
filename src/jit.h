@@ -155,7 +155,8 @@ inline TCCState *CompileJit(const string &csrc, const string &libpath,
 // Calls the main of a program CompileJit compiled, returning what it returned
 // or exited with, and frees it. `progargs` become the program's argv after
 // argv[0].
-inline int RunJit(TCCState *s, const string &progname, const vector<string> &progargs) {
+inline int RunJit(TCCState *s, const string &progname, const vector<string> &progargs,
+                  bool threaded, const char *exitdiags) {
     auto fail = [&](const char *what) {
         tcc_delete(s);
         throw CompileError { cat("libtcc: ", what) };
@@ -181,7 +182,7 @@ inline int RunJit(TCCState *s, const string &progname, const vector<string> &pro
     // Defined only under -g (CompileJit), for an abort's backtrace.
     auto walk = tcc_get_symbol(s, "_tcc_backtrace");
     auto code = goose_jit_run(entry, cleanup, (int)argv.size() - 1, argv.data(),
-                              resource_dir.c_str(), walk);
+                              resource_dir.c_str(), walk, threaded, exitdiags);
     tcc_delete(s);
     return code;
 }

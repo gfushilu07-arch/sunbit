@@ -6584,8 +6584,9 @@ itself. Both define `GS_RUNTIME_VERSION`, a hash of the runtime's text,
 which is appended to the name of `gs_rt_start`, so a program written by
 another version of the compiler fails to link. `--standalone` writes
 everything into one unit, with everything the runtime defines made static. A
-JIT run compiles this form, because TinyCC builds one unit in memory and
-could not place the runtime object's thread-local storage there. Keeping the
+JIT run links the generated unit to the native runtime in the compiler.
+The unit accesses each worker's stack block and globals through a host TLS
+accessor. Keeping the
 platform's headers (`windows.h` above all) and the runtime's own functions
 out of the program's unit makes MSVC compile a test program about 60 ms
 faster. That is a third of a small program's compile time, not counting the
@@ -7536,8 +7537,6 @@ refuses outright:
 * `from_bytes` rejects element types with relative references into fields of
   elements, and fixed or limited destination arrays
   (`docs/design/serialization.md` §7).
-* The JIT backend refuses programs that use workers or queues
-  (`docs/design/jit_backend.md`).
 
 ---
 

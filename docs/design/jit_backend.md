@@ -6,6 +6,7 @@
 - [What it is](#what-it-is)
 - [How it is built](#how-it-is-built)
 - [Testing](#testing)
+- [Threads](#threads)
 - [Follow-up work](#follow-up-work)
 
 </details>
@@ -30,7 +31,7 @@ runtime opens the library when the program starts, under this backend as in
 a built program. Only a package or program with C of its own to compile
 needs one.
 
-Both modes generate identical C for the program. JIT and default `-o` output
+Both backends use the same generated functions. JIT and default `-o` output
 declare most of the runtime extern, keeping the inline helpers in the
 generated unit. AOT links the runtime object produced by `--emit-runtime`
 (`docs/implementation.md` §7); JIT binds those functions to the runtime built
@@ -103,6 +104,61 @@ Microsoft C runtime that TinyCC links against, whereas C99 asks for two
 exponent digits. Both bugs made a Goose value's text representation depend on
 the backend, contrary to the language's requirements.
 
+## Threads
+
+Sunbit uses the native runtime already linked into `bit` for in-process
+workers. The CLI runs the same §11.2 program with
+`bit run` and `bit build`, including contained aborts, worker-local globals
+and process exit with workers still alive.
+
+1. Expose the generated code's stack block, stack count, globals pointer and
+   export-entry state through one host function returning native thread-local
+   storage. Keep fault handling, alternate stacks and the executor's TLS in
+   their existing native implementations. Leave the single-thread code path
+   and the AOT TLS representation intact.
+2. Store a threaded JIT program's typed long-distance return channels in the
+   current globals instance. Initialize workers with zeroed channels and copy
+   only the language globals selected by the existing spawn analysis.
+3. On normal completion with joined workers, release queues, stack storage
+   and runtime thread records before unloading the generated code. An explicit
+   process exit, an uncontained abort in a threaded program, or a main return
+   with live workers ends the CLI process with the guest's status.
+   With `--diagnostics json`, the driver prepares its diagnostic array before
+   starting workers. The thread ending the process writes that array once
+   after the guest output. When the run returns, the driver writes it as usual.
+4. Compare both optimization levels against native execution. Exercise real
+   queues, snapshots, nested workers, contained failures, fatal worker exits,
+   a worker left blocked at main return, and a project with no external C
+   compiler available.
+
+The vendored [TinyCC 0fb54300 loader](https://github.com/TinyCC/tinycc/blob/0fb54300b56512754221d80adda85ddb9815bceb/tccrun.c#L388-L389)
+rejects nonempty TLS sections in memory. [LLVM compiler-rt 20.1.8](https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/compiler-rt/lib/builtins/emutls.c)
+implements per-thread access behind an ordinary function call for arbitrary
+variables. Sunbit controls the generated fields and their lifetimes, so one
+fixed host context and the existing globals block suffice. No general TLS
+loader or new dependency is required.
+
+To exercise this path, run `bit run samples/23_mandelbrot_threads.goose`.
+The sample compares its parallel result with a serial render. The
+[return-channel regression](../../test/threads/thread_return_channels.goose)
+forces two workers to overlap while returning from the same function, and
+the [main-exit regression](../../test/threads/thread_main_leaves_worker.goose)
+leaves one worker waiting on an empty queue. The [project CLI test](../../test/project_test_cli.py)
+runs the same thread program through `bit test --jit` with an empty tool
+search path and a missing C compiler. The [baseline suite](../testing.md)
+also races the main thread and eight workers calling `exit(7)`.
+
+On 2026-12-08, nine thread fixtures were compared with their native builds
+at `-O0` and `-O2` on Windows x64 (MSVC), Linux x64 (Ubuntu under WSL),
+macOS arm64, and macOS x64 (Rosetta, with both binaries verified as x86_64).
+All 18 comparisons per target agreed on output and exit status. Debug runs
+also checked a worker's fatal diagnostic and a successful nonlocal return.
+The pure Sunbit JIT runs used an unavailable `GOOSE_CC` and an empty tool
+search path. On each target the project CLI checks passed, and all 20 JIT
+and 20 native concurrent exits returned 7. The full macOS arm64 baseline
+passed 6,856 checks in 19 groups, including 1,173 TinyCC runs. The
+threaded Mandelbrot and worker-snapshot samples both ran in JIT mode.
+
 ## Follow-up work
 
 Remaining limitations and possible improvements, roughly ordered by their
@@ -116,29 +172,6 @@ entry/exit path. Its staged standard-header aliases expose only the C
 declarations used by Goose, so arbitrary C depending on additional libc
 functions or SDK headers needs an explicit interface.
 
-### Threads
-
-A program that spawns a worker or uses a queue (§11.2) is refused under this
-backend. TinyCC's in-memory runner rejects any section with `SHF_TLS`
-(`tccrun.c`: *thread-local storage not supported with -run*), and the runtime
-puts each thread program's globals pointer in thread-local storage whenever
-`GS_NEED_THREADS` is set. The native runtime's TLS is supported by its host
-compiler, but the generated unit still needs TinyCC TLS support. The test
-runner reports the skipped fixtures and sample.
-
-Possible directions:
-
-* **Emulate thread-local storage in the runtime under `__TINYC__`**, over
-  `TlsAlloc`/`TlsGetValue` on Windows and `pthread_key_create`/
-  `pthread_getspecific` elsewhere. This is self-contained, perhaps thirty
-  lines, but it turns every access to the globals pointer into a call. Also,
-  the fault handler reads the region registry and the thread's stack bounds,
-  and `pthread_getspecific` is not formally async-signal-safe there. Measure
-  the cost on the benchmarks before committing to it.
-* **Teach TinyCC's runner to allocate a thread-local block.** This would address the limitation in
-  TinyCC itself and would require upstream work.
-* **Leave it refused.** The diagnostic already says to compile with `-o`.
-
 ### Native math
 
 The embedded JIT binds math functions from the host C runtime, including
@@ -148,11 +181,10 @@ native and JIT backends without a `no-jit` marker.
 
 ### The sanitizer profile
 
-The JIT runs are skipped under ASan/UBSan. The program itself is not
-instrumented. The hosted runtime releases its regions and generated
-stack-pointer array after normal return or Goose exit/abort, but this path
-has not been validated under sanitizers. The compiled path has sanitizer
-coverage.
+The ASan/UBSan profile exercises native builds. TinyCC emits uninstrumented
+machine code. Sanitizer coverage of the host's JIT cleanup after the last
+worker returns remains a separate test. A threaded process exit uses the
+process teardown described under [Threads](#threads).
 
 ### Backtraces and bounds checking
 
@@ -190,13 +222,6 @@ its innermost 64. A fault inside a leaf C function of the host's, such as
 `memcpy`, loses the innermost Goose frame: its return address is in a
 register, not in a frame record. On Windows, where the host's C keeps no
 frame pointers, a fault in any of it can lose the frames after it.
-
-### macOS
-
-The build follows TinyCC's per-target object lists and CI builds it on all
-three platforms, but the macOS path has not been run here. Apple silicon is
-the least exercised of the three: it needs Mach-O output, and a JIT that has
-to ask the kernel for writable-then-executable memory.
 
 ### Compilation is not cached
 

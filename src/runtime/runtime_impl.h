@@ -1729,9 +1729,8 @@ GS_API void gs_rt_start(int argc, char **argv, int utf8_args, uint64_t reserve, 
 }
 
 /* The inverse, on main's thread: its regions and registry, then the fault
-   handling and the arguments. gs_rt_stop (runtime_threads.h) adds the
-   thread programs' part; the JIT host calls this directly, since a program
-   it runs may return from main with workers still running (jit_runtime.c). */
+   handling and the arguments. gs_rt_stop (runtime_threads.h) releases the
+   program's thread records before releasing main's storage. */
 static void gs_rt_release(void) {
     gs_release_regions();
     gs_fault_uninstall();

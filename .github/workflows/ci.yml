@@ -155,9 +155,7 @@ jobs:
 
       # No builtin packages: this is the build that takes the no-gfx and
       # no-physics paths, where those tests still typecheck and generate C.
-      # The sanitizer profile does not
-      # run the JIT, whose program is uninstrumented and outlives its own
-      # allocations.
+      # The sanitizer profile exercises instrumented native programs.
 
       # Instrument the C++ compiler as well as the C it emits. -O1 keeps
       # useful sanitizer stacks and compiler build time modest.

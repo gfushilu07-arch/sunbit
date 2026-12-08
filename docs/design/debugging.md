@@ -77,8 +77,9 @@ each editor. Its natvis half stays worth having if Visual Studio users ask.
 hooks the code generator inserts, is the only way to debug under the JIT
 and the only way to get Goose-syntax watch expressions with calls. It
 costs a debugger's worth of code (stopping, stepping, frames, a value
-printer, an expression compiler, a protocol server), it cannot see into C,
-and it cannot debug programs with threads under the JIT. It is the option
+printer, an expression compiler, a protocol server) and exposes Goose code
+only. Debugging workers would also require per-thread stop and inspect hooks
+(§5.5). It is the option
 to revisit if debugging without a C toolchain turns out to matter to many
 users, and C's map, value printer and tests carry over to it.
 
@@ -459,10 +460,7 @@ expression compiler cannot load code into another process, so expressions
 in a built program would be limited to what can be interpreted: names,
 fields, indexing.
 
-The JIT refuses programs that start threads (TinyCC cannot place
-thread-local storage; [jit_backend.md](jit_backend.md#threads)), so
-JIT-only B cannot debug any program with a worker until that is solved.
-With threads, each worker needs its own frame stack, and "pause" has to
+Worker programs run under the JIT. To debug them with option B, each worker needs its own frame stack, and "pause" has to
 stop every thread at its next site; a worker blocked in C (a queue, a
 read) reaches no site, and the debugger has to report it as running.
 
@@ -671,7 +669,7 @@ Windows yet.
 |---|---|---|---|
 | Runs the program: breakpoints, steps, threads | the native debugger | `lldb-dap` | the compiler, through hooks in the generated C |
 | Needs a C compiler and a debugger | yes | yes, and `lldb-dap` | no, under the JIT |
-| Programs with threads | yes | yes | not under the JIT until it has thread-local storage; built programs only with B's own stop-the-world |
+| Programs with threads | yes | yes | requires B to stop and inspect workers in both JIT and built programs |
 | Editors | every DAP client, configured per editor, plus Visual Studio | every DAP client, running one command | every DAP client, running one command |
 | Microsoft's debugger | yes, in VS Code and Visual Studio | no | not involved |
 | Breakpoints and steps | by line | by line, past the compiler's code and through `return … from` | by line and column |

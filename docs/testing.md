@@ -285,12 +285,10 @@ the program reports about its own readbacks, and decodes the screenshots the
 program saves (under the package's `build/gfx-window/`) to check them for
 detail and compare them across runs.
 
-The TinyCC runs are skipped under the sanitizers, because there the program
-runs uninstrumented inside an instrumented compiler and still holds its
-runtime allocations when that compiler exits. A test the backend cannot run
-yet is reported as a skip, not a failure: either because the compiler
-refuses the program (`JIT mode does not support`) or because the test's
-first line says `no-jit`. Prefer portable assertions to skipping a backend;
+The sanitizer profile exercises native programs. TinyCC emits uninstrumented
+machine code. An explicit `no-jit` marker on
+a fixture's first line skips its in-process run. Worker and typed queue
+fixtures run against both backends. Prefer portable assertions to skipping a backend;
 the math tests allow small rounding differences in transcendental results.
 See `docs/design/jit_backend.md` for the backend's remaining limitations and
 possible solutions.

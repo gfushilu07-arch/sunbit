@@ -660,8 +660,9 @@ build/goose samples/01_tour.goose
 Or build an executable, which is written beside the source. The compiler
 finds a C compiler on the machine (`goose toolchain` shows which one) and
 links the generated C with the runtime and any native modules the program
-uses, including graphics. Programs that use threads must be built this way,
-since TinyCC cannot place thread-local storage.
+uses, including graphics. Both backends support worker threads and typed
+queues. For example, `bit run samples/23_mandelbrot_threads.goose` renders
+rows in parallel using the packaged compiler alone.
 
 ```bash
 build/goose build samples/01_tour.goose && samples/01_tour

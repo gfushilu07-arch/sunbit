@@ -1010,7 +1010,27 @@ GS_API void gs_qlimit(gs_queue *q, int64_t n, const char *file, int line);
    use it (goose_exit); gs_qinit makes it again. */
 GS_API void gs_qfree(gs_queue *q);
 
+#if defined(GS_HOSTED_JIT) || (defined(GS_EMBEDDED_JIT) && GS_NEED_THREADS)
+/* This layout is shared by the host C compiler and the generated unit.
+   The embedding runtime supplies the actual native TLS, including on Windows. */
+typedef struct {
+    gs_stack *stacks;
+    int64_t count;
+    void *globals;
+    int entry_state;
+} gs_jit_thread_state;
+extern gs_jit_thread_state *gs_jit_current_thread(void);
+#endif
+
 #ifndef GS_RUNTIME_OBJECT
+
+#if defined(GS_EMBEDDED_JIT) && GS_NEED_THREADS
+#define gs_stks (gs_jit_current_thread()->stacks)
+#define gs_nstks (gs_jit_current_thread()->count)
+#define gs_gl (gs_jit_current_thread()->globals)
+#define gs_entry_state (gs_jit_current_thread()->entry_state)
+#else
+static GS_TLS int gs_entry_state;
 
 /* The current thread program's stack block: every stack the compiler
    counted for it, reserved as the program starts (gs_stack_block).
@@ -1024,6 +1044,7 @@ static GS_TLS int64_t gs_nstks;
    at spawn like the arguments (11.2). No global is shared between program
    instances; the only C statics a program shares are read-only ones. */
 static GS_TLS void *gs_gl;
+#endif
 
 /* The aligned allocators the chunks come from. Windows: the CRT's
    _aligned_malloc, whose base _aligned_free takes back -- msvcrt exports

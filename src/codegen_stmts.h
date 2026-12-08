@@ -1185,24 +1185,24 @@ inline void CodeGen::GenFromReturn(Return *r) {
 inline void CodeGen::EnsureFromChannels(FnSpec *t) {
     if (fromemitted.count(t)) return;
     fromemitted.insert(t);
-    data += FromChannels(t, cat(fromids[t]));
+    auto fields = FromChannels(t, cat(fromids[t]));
+    returnchannels.insert(returnchannels.end(), fields.begin(), fields.end());
 }
 
 // The declarations of target t's channels, its number spelled tid.
-inline string CodeGen::FromChannels(FnSpec *t, const string &tid) {
-    string decls;
+inline vector<pair<string, string>> CodeGen::FromChannels(FnSpec *t, const string &tid) {
+    vector<pair<string, string>> decls;
     auto &rets = t->rets;
-    for (size_t i = 0; i < rets.size(); i++) {
+    for (size_t i = 0; i < rets.size(); ++i) {
+        auto suffix = cat(tid, "_", i);
         if (IsFix(rets[i])) {
-            Append(decls, "static GS_TLS ", CT(rets[i]), NeedsResultLocation(rets[i]) ? " *" : " ",
-                   "gs_lret_", tid, "_", i, ";\n");
+            decls.emplace_back(CT(rets[i]) + (NeedsResultLocation(rets[i]) ? " *" : " "), "gs_lret_" + suffix);
             continue;
         }
-        Append(decls, "static GS_TLS gs_stack *gs_fdst_", tid, "_", i, ";\n");
-        Append(decls, "static GS_TLS uint8_t *gs_fval_", tid, "_", i, ";\n");
+        decls.emplace_back("gs_stack *", "gs_fdst_" + suffix);
+        decls.emplace_back("uint8_t *", "gs_fval_" + suffix);
         if (IsResz(rets[i]))
-            Append(decls, "static GS_TLS ", IsFrameObj(rets[i]) ? CT(rets[i]) : string("int64_t"),
-                   " gs_lret_", tid, "_", i, ";\n");
+            decls.emplace_back((IsFrameObj(rets[i]) ? CT(rets[i]) : string("int64_t")) + " ", "gs_lret_" + suffix);
     }
     return decls;
 }
