@@ -2,7 +2,7 @@ import channel;
 import task;
 import time;
 
-async fn one(tx: own channel::Sender<i64>, n: i64) {
+async fn one(tx: linear channel::Sender<i64>, n: i64) {
     defer channel::close(take tx);
     match await channel::send(tx, n) {
         Sent => {},
@@ -10,7 +10,7 @@ async fn one(tx: own channel::Sender<i64>, n: i64) {
     }
 }
 
-async fn producers(tx: own channel::Sender<i64>) {
+async fn producers(tx: linear channel::Sender<i64>) {
     defer channel::close(take tx);
     async scope group {
         group.spawn(one(channel::clone(tx), 10));
@@ -35,7 +35,7 @@ async fn drain() -> i64 {
     }
 }
 
-async fn abandoned(rx: own channel::Receiver<i64>) {
+async fn abandoned(rx: linear channel::Receiver<i64>) {
     defer channel::close(take rx);
     defer print("abandoned receiver cleaned");
     match await channel::recv(rx) {
@@ -72,7 +72,7 @@ async fn cold() -> i64 {
     }
 }
 
-async fn blocked_writer(tx: own channel::Sender<i64>) {
+async fn blocked_writer(tx: linear channel::Sender<i64>) {
     defer channel::close(take tx);
     let first = await channel::send(tx, 20);
     let pending = await channel::send(tx, 22);
@@ -96,7 +96,7 @@ async fn cancel_writer() -> i64 {
     }
 }
 
-async fn delayed(tx: own channel::Sender<i64>) {
+async fn delayed(tx: linear channel::Sender<i64>) {
     defer channel::close(take tx);
     await time::sleep_ms(4);
     let sent = await channel::send(tx, 8);

@@ -18,6 +18,7 @@
 #include "typecheck_exprs.h"
 #include "typecheck_expansion.h"
 #include "typecheck_flow.h"
+#include "typecheck_linear.h"
 #include "typecheck_calls.h"
 #include "typecheck_builtins.h"
 #include "typecheck_nodes.h"
@@ -619,15 +620,15 @@ void ParseProgram(Ast &ast, const string &rootpath, const vector<string> &stdlib
     for (size_t p = 0; p < ast.packages.size(); p++) {
         auto &pkg = ast.packages[p];
         for (auto &d : pkg.dylibs) {
-            auto declared = false;
+            auto found = false;
             for (auto sf : ast.functions)
                 if (sf->dylib == d.name && (p == 0 || ast.filepkg[sf->line.fileidx] == (int)p))
-                    declared = true;
-            for (size_t q = 1; q < ast.packages.size() && !declared; q++)
+                    found = true;
+            for (size_t q = 1; q < ast.packages.size() && !found; q++)
                 if ((p == 0 || q == p) && !ast.packages[q].stdlib && ast.packages[q].builtin < 0 &&
                     !ast.packages[q].root.empty() && scannedlibs(q).count(d.name))
-                    declared = true;
-            if (!declared)
+                    found = true;
+            if (!found)
                 throw CompileError { cat(pkg.sidecar, ": dylibs maps ", d.name, ", which no "
                                          "extern block ", p == 0 ? "in the program" : "of the package",
                                          " names") };
@@ -831,8 +832,8 @@ constexpr const char *DEBUGOPTION =
 R"(  --debug               Overflow, range and tag checks that name the source
                         line they fail on.
   -g, --debug-info      --debug, and the C built for a debugger: #line
-                        directives, a debug map, and -O0 unless an -O is
-                        given.
+                        directives, a debug map, -O0 unless an -O is given,
+                        and under goose run the Goose frames of a failure.
 )";
 
 // The help on a command or topic, `goose help` or `goose --help`'s for ""
@@ -2317,7 +2318,7 @@ int Main(int argc, char **argv) {
             // thread has only `ulimit -s`.
             TCCState *jit = nullptr;
             RunOnCompilerStack([&]() -> int {
-                jit = CompileJit(program, JitLibPath(DirOf(exe)), symbols);
+                jit = CompileJit(program, JitLibPath(DirOf(exe)), symbols, debuginfo);
                 return 0;
             });
             // The program shares this process, so its exit code becomes ours

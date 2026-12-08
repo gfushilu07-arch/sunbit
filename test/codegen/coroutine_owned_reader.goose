@@ -1,7 +1,7 @@
 import os;
 import file;
 
-coro fn lines(input: own file::Reader, id: i64) yields i64 -> i64 {
+coro fn lines(input: linear file::Reader, id: i64) yields i64 -> i64 {
     defer file::close(take input);
     defer print("outer ", id);
     yield 1;
@@ -54,13 +54,13 @@ coro fn acquire(id: u64) yields i64 {
     }
 }
 
-coro fn pair(a: own file::Reader, b: own file::Reader) yields i64 {
+coro fn pair(a: linear file::Reader, b: linear file::Reader) yields i64 {
     defer file::close(take b);
     defer file::close(take a);
     yield 9;
 }
 
-fn argument(r: own file::Reader, sequence: i64) -> own file::Reader {
+fn argument(r: linear file::Reader, sequence: i64) -> linear file::Reader {
     print("arg ", sequence);
     return take r;
 }

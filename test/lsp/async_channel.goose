@@ -8,13 +8,13 @@ async fn endpoints() {
 }
 fn main() { print(task::run(endpoints())); }
 
-// lsp: hover 6:25 "tx: own channel::Sender<i64>"
+// lsp: hover 6:25 "tx: linear channel::Sender<i64>"
 // lsp: definition 6:25 -> 5:9
 
-// lsp: hover 7:25 "rx: own channel::Receiver<i64>"
+// lsp: hover 7:25 "rx: linear channel::Receiver<i64>"
 // lsp: definition 7:25 -> 5:13
 
-async fn owned(rx: own channel::Receiver<own file::Reader>) {
+async fn owned(rx: linear channel::Receiver<linear file::Reader>) {
     defer channel::close(take rx);
     let result = await channel::recv(rx);
     match take result {
@@ -23,5 +23,5 @@ async fn owned(rx: own channel::Receiver<own file::Reader>) {
     }
 }
 
-// lsp: hover 21:42 "input: own file::Reader"
+// lsp: hover 21:42 "input: linear file::Reader"
 // lsp: definition 21:42 -> 21:14

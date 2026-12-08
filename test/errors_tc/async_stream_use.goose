@@ -34,7 +34,7 @@ async fn twice() {
 }
 
 // error: resource r has no cleanup if stream fails
-async fn admission(r: own file::Reader) {
+async fn admission(r: linear file::Reader) {
     async scope g { g.stream(values()); file::close(take r); }
 }
 

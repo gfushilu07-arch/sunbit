@@ -6,7 +6,7 @@ import time;
 
 var path: u8[>..] = "gs_async_offsets_";
 
-async fn probe(reader: own file::Reader) -> i64 {
+async fn probe(reader: linear file::Reader) -> i64 {
     defer file::close(take reader);
     match await io::read_at(reader, 3, 2) {
         Data chunk => print("offset ", chunk.len, " ", chunk.bytes[0], " ", chunk.bytes[1]),
@@ -32,7 +32,7 @@ async fn probe(reader: own file::Reader) -> i64 {
     return headbyte;
 }
 
-async fn expire(reader: own file::Reader) -> i64 {
+async fn expire(reader: linear file::Reader) -> i64 {
     defer file::close(take reader);
     async scope g until time::after_ms(1) {
         match await io::read_at(reader, 0) {

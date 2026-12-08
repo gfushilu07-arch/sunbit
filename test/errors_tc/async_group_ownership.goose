@@ -35,7 +35,7 @@ fn carry(g: task::Group) {}
 async fn wait_ticket() { await task::Wait.Ticket { id: 12 }; }
 
 // error: resource r has no cleanup if spawn fails
-async fn close_after_admission(r: own file::Reader) {
+async fn close_after_admission(r: linear file::Reader) {
     async scope g {
         g.spawn(item());
         file::close(take r);
@@ -43,7 +43,7 @@ async fn close_after_admission(r: own file::Reader) {
 }
 
 // error: resource after_break leaves its scope without being consumed
-async fn close_after_break(after_break: own file::Reader) {
+async fn close_after_break(after_break: linear file::Reader) {
     loop {
         async scope g { g.cancel(); break; }
     }
@@ -51,14 +51,14 @@ async fn close_after_break(after_break: own file::Reader) {
 }
 
 // error: resource after_continue leaves its scope without being consumed
-async fn close_after_continue(after_continue: own file::Reader) {
+async fn close_after_continue(after_continue: linear file::Reader) {
     for i in 2 { async scope g { g.cancel(); continue; } }
     file::close(take after_continue);
 }
 
-fn finish(r: own file::Reader, n: i64) { file::close(take r); }
+fn finish(r: linear file::Reader, n: i64) { file::close(take r); }
 // error: evaluate this possibly nonlocal call before transferring the resource
-async fn in_transit(r: own file::Reader) {
+async fn in_transit(r: linear file::Reader) {
     async scope g { finish(take r, { g.spawn(item()); 42 }); }
 }
 

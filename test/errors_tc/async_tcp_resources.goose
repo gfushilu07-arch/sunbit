@@ -1,15 +1,15 @@
 import net;
 import task;
-type Connection = own net::Socket;
+type Connection = linear net::Socket;
 
-async fn detached(socket: own net::Socket) {
+async fn detached(socket: linear net::Socket) {
     defer net::close(take socket);
     // error: a network operation must be awaited by its owner
     let saved = net::read_some(socket);
     task::discard(take saved);
 }
 
-async fn missing(listener: own net::Listener) {
+async fn missing(listener: linear net::Listener) {
     // error: network handle listener has no registered close at yield
     await task::checkpoint();
     net::close(take listener);

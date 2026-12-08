@@ -396,6 +396,10 @@ inline Node *ConstQuery::Clone1(Ast &ast) const {
     return q;
 }
 
+inline Node *ConstAssert::Clone1(Ast &ast) const {
+    return ast.New<ConstAssert>(line, cond->Clone(ast), (StrLit *)msg->Clone(ast));
+}
+
 inline Node *ConstIf::Clone1(Ast &ast) const {
     auto ci = ast.New<ConstIf>(line);
     ci->armfragments = armfragments;
@@ -438,12 +442,21 @@ inline TypeExpr *Ast::CloneExpansionType(TypeExpr *t) {
             if (!a->type) return invalid(cat("const for binding ", t->named->name, " is not a type"));
             if (!t->named->args.empty()) return invalid("const for type binding takes no type arguments");
             auto b = a->type;
+            auto cq = t->cq || b->cq;
             if (t->named->varmode) {
                 if (b->kind != TY_ENUM) return invalid("variable mode requires an ADT type");
+                if (b->enu->varmode) return invalid("type is already variable-mode");
                 b = EnumOf(b->enu->en, b->enu->args, true, t->line);
             }
-            return t->cq ? ConstOf(b) : b;
+            if (cq) b = ConstOf(b);
+            return t->lq ? LinearOf(b) : b;
         }
+    }
+    switch (t->kind) {
+        case TY_GENERIC: case TY_UNRESOLVED: case TY_STRUCT: case TY_ENUM:
+        case TY_ARRAY: case TY_SLICE: case TY_REF: case TY_VARIANT: case TY_FN:
+            break;
+        default: return t;
     }
     // Copy compound templates: sizes and nested type arguments can depend
     // on this entry even when their outer kind does not.
@@ -472,11 +485,14 @@ inline TypeExpr *Ast::CloneExpansionType(TypeExpr *t) {
             n->ref->sub = CloneExpansionType(t->ref->sub); break;
         case TY_VARIANT:
             n->var = NewDetail<TypeVariant>(); *n->var = *t->var;
-            n->var->adt = CloneExpansionType(t->var->adt); break;
+            n->var->adt = CloneExpansionType(t->var->adt);
+            if (!n->var->variant && n->var->adt->kind == TY_ENUM)
+                n->var->variant = n->var->adt->enu->en->FindVariant(n->var->name);
+            break;
         case TY_FN:
             n->fn = NewDetail<TypeFn>(); *n->fn = *t->fn;
             args(n->fn->args); args(n->fn->rets); break;
-        default: return t;
+        default: break;
     }
     return n;
 }
@@ -510,6 +526,8 @@ inline void ConstFor::Children(const function<void(Node *)> &f) const {
 }
 
 inline void ConstQuery::Children(const function<void(Node *)> &) const {}
+
+inline void ConstAssert::Children(const function<void(Node *)> &f) const { f(cond); }
 
 inline void ConstIf::Children(const function<void(Node *)> &f) const {
     for (auto &br : branches) {
@@ -686,13 +704,15 @@ inline bool MayReachLocal(Node *n, const VarDef *v) {
         if (!m || found) return;
         if (auto id = Is<Ident>(m); id && id->vdef) {
             auto d = id->vdef;
-            if (d == v) found = true;
-            else if (!d->isglobal && !d->isparam && d->type) {
-                auto refs = d->type->kind == TY_REF || d->type->kind == TY_SLICE;
-                if ((refs && (!d->refrootknown || d->ref.alts.empty() || reaches(d->ref))) ||
-                    reaches(d->contents))
-                    found = true;
-            }
+            auto checkdef = [&](const VarDef *x) {
+                if (x == v) return true;
+                if (x->isglobal || x->isparam || !x->type) return false;
+                auto refs = x->type->kind == TY_REF || x->type->kind == TY_SLICE;
+                return (refs && (!x->refrootknown || x->ref.alts.empty() || reaches(x->ref))) ||
+                       reaches(x->contents);
+            };
+            if (checkdef(d)) found = true;
+            for (auto c : d->components) if (c && checkdef(c)) found = true;
         }
         RunChildren(m, walk);
     };
@@ -714,7 +734,8 @@ struct NamedResultStop {
     Node *at = nullptr;           // The value or return that stood in the way.
 };
 inline const VarDef *NamedResultOf(Block *fnbody, SFunction *target, size_t nrets,
-                                   size_t resultidx, NamedResultStop *ns = nullptr) {
+                                   size_t resultidx, NamedResultStop *ns = nullptr,
+                                   bool all_returns = false) {
     // Only bindings BindLocal places: a multi-name receive wires a call's
     // channels into locals of its own, which are not at a return destination.
     set<const VarDef *> toplocals;
@@ -733,7 +754,8 @@ inline const VarDef *NamedResultOf(Block *fnbody, SFunction *target, size_t nret
     auto consider = [&](Node *val) {
         auto id = Is<Ident>(val);
         if (!id || !id->vdef || !toplocals.count(id->vdef)) {
-            others.push_back(val);
+            if (all_returns) stopped("not every return gives it", val);
+            else others.push_back(val);
             return;
         }
         if (cand && cand != id->vdef)
@@ -742,7 +764,7 @@ inline const VarDef *NamedResultOf(Block *fnbody, SFunction *target, size_t nret
     };
     function<void(Node *)> walk = [&](Node *n) {
         if (!n) return;
-        if (auto r = Is<Return>(n); r && r->target == target) {
+        if (auto r = Is<Return>(n); r && (r->target == target || (all_returns && !r->target))) {
             if (r->vals.size() != nrets) stopped("a return forwards several results of a call", r);
             else consider(r->vals[resultidx]);
         }

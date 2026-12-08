@@ -97,7 +97,7 @@ def check(bin_dir, root, *, unpacked):
         return proc.stdout
 
     version = run([bit, "version"])
-    assert version.startswith("Sunbit ") and "Goose baseline f31704ff" in version, version
+    assert version.startswith("Sunbit ") and "Goose baseline 052dc6ff" in version, version
     assert run([bit, "--version"]) == version
     assert run([goose, "version"]).startswith("goose ")
     for command, variable, default in ((bit, "SUNBIT_HOME", ".sunbit"), (goose, "GOOSE_HOME", ".goose")):

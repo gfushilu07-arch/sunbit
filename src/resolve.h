@@ -121,20 +121,28 @@ inline void ResolveTypeNames(Ast &ast) {
     // Classify every parsed name that is not an alias use. A name's detail
     // may be shared with a `const` copy of its node (Ast::ConstOf), which is
     // classified on its own, so the arguments are copied out of it.
+    // Qualifying a parsed type can copy its TypeExpr. The shared TypeName
+    // identifies the source occurrence, including its unqualified intermediate.
+    unordered_set<TypeName *> qualifiedhandles;
     for (auto t : ast.alltypes) {
-        if (t->kind == TY_GENERIC && t->named->owned)
-            ErrorAt(t, t->named, "own requires a standard library resource type");
+        if (t->kind == TY_UNRESOLVED && t->lq) qualifiedhandles.insert(t->named);
+        if (IsPlainRef(t) && t->cq && !t->lq && t->ref->sub->kind == TY_UNRESOLVED)
+            qualifiedhandles.insert(t->ref->sub->named);
+    }
+    for (auto t : ast.alltypes) {
         if (t->kind != TY_UNRESOLVED) continue;
         auto nm = t->named;
         auto s = ast.LookupStruct(nm->name, nm->ns);
-        if (nm->owned && !(s && (s->filehandle || s->channelend || s->netresource)) && !ast.LookupAlias(nm->name, nm->ns))
-            ErrorAt(t, nm, "own requires a standard library resource type");
-        if (s && s->netresource && !nm->owned && !ast.IsNetModule(t->line.fileidx))
-            ErrorAt(t, nm, "write own for the network handle type");
-        if (s && s->channelend && !nm->owned && !ast.IsChannelModule(t->line.fileidx))
-            ErrorAt(t, nm, cat("write own ", s->qname, " for the channel endpoint type"));
-        if (s && s->filehandle && !nm->owned && !ast.IsFileModule(t->line.fileidx))
-            ErrorAt(t, nm, cat("write own ", s->qname, " for the file ownership type"));
+        if (s && (s->filehandle || s->channelend || s->netresource)) {
+            // These nominal resources already carry their obligation in their
+            // type identity. The resource checker also accounts for cancellation.
+            bool internal = (s->filehandle && ast.IsFileModule(t->line.fileidx)) ||
+                            (s->channelend && ast.IsChannelModule(t->line.fileidx)) ||
+                            (s->netresource && ast.IsNetModule(t->line.fileidx));
+            if (!internal && !qualifiedhandles.count(nm))
+                ErrorAt(t, nm, cat("write linear ", s->qname, " for the resource type"));
+            t->lq = false;
+        }
         if (s) {
             if (nm->varmode)
                 ErrorAt(t, nm, cat("struct ", nm->name,
@@ -252,14 +260,21 @@ inline void ResolveTypeNames(Ast &ast) {
         // The use names the alias, whatever else it says wrongly.
         if (!use->args.empty())
             ErrorAt(t, use, cat("type alias ", use->name, " takes no type arguments"));
+        auto firstalias = ast.LookupAlias(use->name, use->ns);
+        auto cq = t->cq;
+        auto lq = t->lq;
+        auto varmode = use->varmode;
         auto target = t;
         for (auto depth = 0; target->kind == TY_UNRESOLVED; depth++) {
             assert(depth <= (int)ast.aliases.size());   // checkaliases ended every cycle.
+            if (depth > 0 && target->named->varmode) {
+                if (varmode) ErrorAt(t, use, "type is already variable-mode");
+                varmode = true;
+            }
             target = ast.LookupAlias(target->named->name, target->named->ns)->type;
+            cq = cq || target->cq;
+            lq = lq || target->lq;
         }
-        if (use->owned && !IsOwnedHandle(target))
-            ErrorAt(t, use, "own requires a standard library resource type");
-        auto varmode = use->varmode;
         if (varmode && target->kind == TY_ENUM && target->enu->varmode) {
             ErrorAt(t, use, "type is already variable-mode");
             varmode = false;
@@ -278,14 +293,15 @@ inline void ResolveTypeNames(Ast &ast) {
             d->varmode = true;
             t->kind = TY_ENUM;
             t->enu = d;
+            t->cq = cq;
         } else {
             auto line = t->line;
-            auto cq = t->cq;
             *t = *target;
             t->line = line;
-            t->cq = t->cq || cq;   // `const Alias` keeps its qualifier.
+            t->cq = cq;   // `const` on the use or any alias in the chain stays.
+            t->lq = lq && !IsOwnedHandle(target);   // And so does `linear`.
         }
-        t->aliasuse = true;
+        t->aliasuse = firstalias;
     }
 
     // Variant lookup runs last, when every ADT name is resolved.

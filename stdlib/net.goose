@@ -58,23 +58,23 @@ async fn accepting(domain: u64, id: u64) -> i64 {
     await task::io_wait();
     return status();
 }
-fn accept(listener: const own Listener&) { return accepting(listener.domain, listener.ticket); }
+fn accept(listener: const Listener&) { return accepting(listener.domain, listener.ticket); }
 
-fn finish_listener(code: i64) -> OpenResult<own Listener> {
+fn finish_listener(code: i64) -> OpenResult<linear Listener> {
     let id = claim();
-    if id == 0 { return OpenResult<own Listener>.OpenError { code: code }; }
-    return OpenResult<own Listener>.Opened { value: Listener { domain: task::domain(), ticket: id } };
+    if id == 0 { return OpenResult<linear Listener>.OpenError { code: code }; }
+    return OpenResult<linear Listener>.Opened { value: Listener { domain: task::domain(), ticket: id } };
 }
-fn finish_socket(code: i64) -> OpenResult<own Socket> {
+fn finish_socket(code: i64) -> OpenResult<linear Socket> {
     let id = claim();
-    if id == 0 { return OpenResult<own Socket>.OpenError { code: code }; }
-    return OpenResult<own Socket>.Opened { value: Socket { domain: task::domain(), ticket: id } };
+    if id == 0 { return OpenResult<linear Socket>.OpenError { code: code }; }
+    return OpenResult<linear Socket>.Opened { value: Socket { domain: task::domain(), ticket: id } };
 }
 
-fn close(listener: own Listener) { native_close(listener.domain, listener.ticket); }
-fn close(socket: own Socket) { native_close(socket.domain, socket.ticket); }
+fn close(listener: linear Listener) { native_close(listener.domain, listener.ticket); }
+fn close(socket: linear Socket) { native_close(socket.domain, socket.ticket); }
 
-fn local_addr(listener: const own Listener&) -> Address {
+fn local_addr(listener: const Listener&) -> Address {
     var addr = Address {};
     if local(listener.domain, listener.ticket, addr.family, addr.bytes, addr.port, addr.scope) < 0 { addr.family = 0; }
     return addr;
@@ -89,7 +89,7 @@ async fn reading(domain: u64, id: u64, max: i64) -> io::ReadResult {
     if n == 0 { return io::ReadResult.Eof; }
     return io::ReadResult.Data { len: n, bytes: bytes };
 }
-fn read_some(socket: const own Socket&, max: i64 = 4096) { return reading(socket.domain, socket.ticket, max); }
+fn read_some(socket: const Socket&, max: i64 = 4096) { return reading(socket.domain, socket.ticket, max); }
 
 struct Payload { bytes: u8[4096] = [0; 4096], size: i64 }
 async fn writing(domain: u64, id: u64, payload: Payload) -> WriteResult {
@@ -101,7 +101,7 @@ async fn writing(domain: u64, id: u64, payload: Payload) -> WriteResult {
     if unknown != 0 { return WriteResult.WriteError { code: n, progress: Progress.Unknown }; }
     return WriteResult.WriteError { code: n, progress: Progress.Known { count: 0 } };
 }
-fn write_some(socket: const own Socket&, bytes: const u8[:]) {
+fn write_some(socket: const Socket&, bytes: const u8[:]) {
     var copy = Payload { size: bytes.len };
     if bytes.len <= 4096 { for i in bytes.len { copy.bytes[i] = bytes[i]; } }
     return writing(socket.domain, socket.ticket, copy);
@@ -113,4 +113,4 @@ async fn shutting_down(domain: u64, id: u64) -> i64 {
     var unknown: u8 = 0;
     return finish(unknown);
 }
-fn shutdown_write(socket: const own Socket&) { return shutting_down(socket.domain, socket.ticket); }
+fn shutdown_write(socket: const Socket&) { return shutting_down(socket.domain, socket.ticket); }

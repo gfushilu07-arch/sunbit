@@ -27,7 +27,7 @@ Goose §5.5 将消费义务记在类型和控制流上，字段可置空；§7.1
 ## 开发顺序与验收
 
 - [x] **1．建立两份可重跑的基线。** 从包含上述 Sunbit 起点的提交建立 `codex/goose-052dc6ff` 集成分支。在分开的构建目录构建原 Sunbit 和固定版 Goose。分别记录 Sunbit 的文件复制、TCP、帧大小、旧锁工程结果，以及 Goose 连接表和手动协程样例的输出与退出码。对 5 个冲突测试逐个记录两边断言和已修复的缺陷，尤其是 `fixed_assignment_defer` 的旧值可见性。在开始合并前就能用各自的编译器重现这些结果。
-- [ ] **2．合并完整上游并恢复工具链构建。** 在集成分支合并目标 SHA，保留双亲历史。先协调 `CMakeLists.txt`、`src/ast.h`、`src/clone.h`、解析、类型检查、C 生成和驱动之间的接口，审计上游自动纳入的源码。验证 `bit version`、最小程序的 `bit check/run/build` 和兼容驱动 `goose`。核对 `src/blessed.txt` 中 gfx/audio/ui 从 v2 到 v5 的联动、CI 的内建库配置、JIT 调试栈与 macOS 共享库安装名。运行时改动用本次构建重新生成 `src/runtime_inline.h`。本阶段构建成功即可进入语义集成。
+- [x] **2．合并完整上游并恢复工具链构建。** 在集成分支合并目标 SHA，保留双亲历史。先协调 `CMakeLists.txt`、`src/ast.h`、`src/clone.h`、解析、类型检查、C 生成和驱动之间的接口，审计上游自动纳入的源码。验证 `bit version`、最小程序的 `bit check/run/build` 和兼容驱动 `goose`。核对 `src/blessed.txt` 中 gfx/audio/ui 从 v2 到 v5 的联动、CI 的内建库配置、JIT 调试栈与 macOS 共享库安装名。运行时改动用本次构建重新生成 `src/runtime_inline.h`。本阶段构建成功即可进入语义集成。
 - [ ] **3．统一线性检查并迁移源码。** 以 Goose 的 `src/typecheck_linear.h` 跟踪普通线性值，整合 Sunbit `src/ownership.h` 的名义身份、显式转移和延迟清理。明确每条消费由哪个阶段记账。同步迁移 `stdlib/file.goose`、`io.goose`、`net.goose`、`channel.goose`、泛型实参、示例、夹具和 Python 中内嵌的源码。核对 formatter、dump/round-trip、LSP 签名及诊断；用 `python tree-sitter/build.py --check` 从语法源重建并验证解析器。给旧限定写法留一个应拒绝的用例，历史版本说明可继续引用旧拼写。以上表五类操作的正反例复核，特别检查普通整数、引用或自定义类型伪造宿主资源的路径。
 - [ ] **4．整合协程并复审编译器回归。** 对照上游 `src/typecheck_coro.h`、`src/codegen_coro.h` 与 Sunbit `src/coroutine.h`，让每个函数只进入一种帧生成流程。对上游 `test/coroutines/` 的用例逐项记录原样通过、等价改写通过，或因哪条 Sunbit 规范应当拒绝。重跑 Sunbit 带 Reader 的帧、递归等待、格式化顺序、`defer`、TCP 和文件取消用例，比较 JIT 和原生的 `-O0/-O2`。在同一 ABI 下重测帧字节数。复核两边重叠的类型、生命周期及优化修复，在原断言通过后移除相应的已知失败标记。[Sunbit 帧测量](../../../bench/coroutine_counter/frame-sizes.md) · [原生 I/O 验收](../../../test/filecopy_cli.py)
 - [ ] **5．验收工程模式和四平台候选。** 用新 `bit` 运行源码基线、独立 LSP、按文件测试，以及工程锁和注册表回归。对不含旧限定写法的工程（如 `logq`、`packidx`）保留原锁离线重建，核对锁字节和程序输出。另选一个声明旧类型的依赖，验证旧源码报错、迁移源码后通过；若依赖固定在 Git 修订，显式更新到迁移后的修订。用同一集成 SHA 的 CI 和候选工作流验收 Windows x64、Linux x64、macOS arm64/x64；逐包核对架构、摘要、解包后的离线重建和工具输出。[工程回归](../../../test/project_test_cli.py) · [解包验收](../../../test/release_project.py)
@@ -58,3 +58,16 @@ python3 test/project_test_cli.py --exe build-upgrade/bit
 | nonreturning_call_destination | 拒绝 Pair 赋给 i64 | 对 Sunbit 夹具检查成功，须保留 Sunbit 检查 |
 | named_result_field_link_conversion | 断言自引用及空可选根，通过 | 上游版验证元素间链接和命名返回，输出 3 2 2 2，保留两种覆盖 |
 | relative_shadowed_function_view | 同名内层值不延长外层引用，通过 | 对 Sunbit 夹具报告外层 saved 仍被使用，须保留精确绑定 |
+
+### 协程用例与上游差异
+
+集成编译器逐一对固定版 Goose 的 14 个 `test/coroutines/*.goose` 执行了 `bit check`。这些文件均使用 Goose 的声明或帧协议，原样检查均退出 1。下表列明差异及 Sunbit 回归入口。Sunbit 的手动帧是冷构造、具名驱动的帧；无须为上游帧布局引入第二套运行时。重跑原件时从目标 SHA 取源并使用相同修订的 Goose 和标准库。上游的迭代器、声明错误、样例和格式化预期可由该提交完整恢复。[原始用例目录](https://github.com/aardappel/goose/tree/052dc6ff8d749decc0346ee1bb73dc2772385115/test/coroutines)
+
+| 上游文件（省略 coro_ 和 .goose） | 在 Sunbit 的验证方式 |
+| --- | --- |
+| generator、control、locals | Sunbit 声明使用 `yields`；显式恢复和局部状态由 `test/codegen/coroutine_resume.goose`、`coroutine_control.goose` 验证。 |
+| calls | 手动子帧由调用者显式驱动。异步子任务用 `await`，递归等待由 `test/codegen/async_recursive_await.goose` 验证。 |
+| frames、frame_borrows、pools、task_table | Sunbit 的帧使用编译器生成的私有类型。普通源码不能按字段构造、复制持有资源的帧或持有调用者的临时借用。用 `coroutine_owned_reader.goose`、`coroutine_suspended_cleanup.goose` 和 `test/errors_tc/coroutine_borrowed_input.goose` 核对。池本身另用上游样例 33 原样验证。 |
+| globals、threads | 冷全局帧见 `test/codegen/coroutine_cold_global.goose`。Sunbit 不将拥有资源的帧作为可复制线程消息，异步调度遵循任务执行器契约。 |
+| answer_refused、result_unfinished、resume_finished | Sunbit 用 `receives` 声明输入，通过 `Step.Done` 取得完成值；用 `test/runtime/coroutine_send_fresh.goose`、`coroutine_resume_completed.goose` 验证驱动顺序。 |
+| deprecated | 上游组合修饰符和帧字面量按原文遭拒；Sunbit 的普通函数弃用诊断继续由既有用例核对。 |

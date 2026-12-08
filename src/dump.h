@@ -50,7 +50,7 @@ inline void DumpGenerics(string &s, const vector<GenericParam> &generics) {
     s += ">";
 }
 
-inline void TypeExpr::Dump(string &s, size_t limit) const {
+inline void TypeExpr::Dump(string &s, size_t limit, bool pointee) const {
     // A type shares its parts, so its text can be exponentially longer than
     // the type itself: each round of a runaway polymorphic recursion (§7.8)
     // may double it.
@@ -65,13 +65,15 @@ inline void TypeExpr::Dump(string &s, size_t limit) const {
             if (IsRefOrSlice(p)) return true;
         return false;
     };
+    // `linear` binds as `const` does, and is written before it.
+    if (lq || (IsOwnedHandle(this) && !pointee)) s += "linear ";
     if (cq) s += "const ";
     auto SubDump = [&](const TypeExpr *inner) {
         // An index type takes no postfix of its own: `(u32 in a)[>..]`.
-        auto parens = inner->kind == TY_FN || inner->cq || inner->ix ||
-                      (cq && chainhasrs(inner));
+        auto parens = inner->kind == TY_FN || inner->cq || inner->lq || inner->ix ||
+                      ((cq || lq) && chainhasrs(inner));
         if (parens) s += "(";
-        inner->Dump(s, limit);
+        inner->Dump(s, limit, kind == TY_REF);
         if (parens) s += ")";
     };
     auto ArgsDump = [&](const vector<TypeExpr *> &ts) {
@@ -91,7 +93,6 @@ inline void TypeExpr::Dump(string &s, size_t limit) const {
         case TY_FLT:  s += FltStorageName(fltstorage); break;
         case TY_BOOL: s += "bool"; break;
         case TY_STRUCT:
-            if (IsOwnedHandle(this)) s += "own ";
             s += struc->st->qname;
             ArgsDump(struc->args);
             break;
@@ -102,7 +103,6 @@ inline void TypeExpr::Dump(string &s, size_t limit) const {
             break;
         case TY_GENERIC:
         case TY_UNRESOLVED:
-            if (named->owned) s += "own ";
             s += named->name;
             ArgsDump(named->args);
             if (named->varmode) s += "..";
@@ -287,6 +287,28 @@ inline void BoolLit::Dump(string &s, int) const { s += val ? "true" : "false"; }
 inline void StrLit::Dump(string &s, int) const { EscapeString(s, val, '"'); }
 inline void Ident::Dump(string &s, int) const { s += name; }
 
+// Dumps an expression immediately followed by `,` (a match arm, or a non-final
+// list element): `return` would read the comma as another return value, and a
+// valueless `break` or `return` gets a block.
+inline void DumpBeforeComma(const Node *n, string &s, int ind) {
+    auto brk = Is<Break>(n);
+    auto ret = Is<Return>(n);
+    if ((brk && !brk->val) || (ret && ret->vals.empty() && ret->from.empty())) {
+        s += "{";
+        NL(s, ind + 1);
+        n->Dump(s, ind + 1);
+        s += ";";
+        NL(s, ind);
+        s += "}";
+    } else if (ret) {
+        s += "(";
+        n->Dump(s, ind);
+        s += ")";
+    } else {
+        n->Dump(s, ind);
+    }
+}
+
 inline void ArrayLit::Dump(string &s, int ind) const {
     s += "[";
     if (capexpr) {
@@ -302,7 +324,8 @@ inline void ArrayLit::Dump(string &s, int ind) const {
     } else {
         for (size_t i = 0; i < elems.size(); i++) {
             if (i) s += ", ";
-            elems[i]->Dump(s, ind);
+            if (i + 1 < elems.size()) DumpBeforeComma(elems[i], s, ind);
+            else elems[i]->Dump(s, ind);
         }
     }
     s += "]";
@@ -314,7 +337,8 @@ inline void StructLit::Dump(string &s, int ind) const {
     for (size_t i = 0; i < inits.size(); i++) {
         if (i) s += ", ";
         if (!inits[i].name.empty()) Append(s, inits[i].name, ": ");
-        inits[i].val->Dump(s, ind);
+        if (i + 1 < inits.size() || defaultall) DumpBeforeComma(inits[i].val, s, ind);
+        else inits[i].val->Dump(s, ind);
     }
     if (defaultall) s += inits.empty() ? ".." : ", ..";
     s += inits.empty() && !defaultall ? "}" : " }";
@@ -364,12 +388,19 @@ inline void DumpFragments(string &s, int ind, const Block *body, bool armfragmen
         for (auto &fi : inits) {
             NL(s, ind + 1);
             if (!fi.name.empty()) Append(s, fi.name, ": ");
-            fi.val->Dump(s, ind + 1);
+            DumpBeforeComma(fi.val, s, ind + 1);
             s += ",";
         }
         NL(s, ind);
         s += "}";
     }
+}
+
+inline void ConstAssert::Dump(string &s, int ind) const {
+    s += "const assert ";
+    DumpOperand(s, cond, ind);
+    s += ", ";
+    msg->Dump(s, ind);
 }
 
 inline void ConstQuery::Dump(string &s, int) const {
@@ -378,6 +409,9 @@ inline void ConstQuery::Dump(string &s, int) const {
         types[0]->Dump(s);
         s += ", ";
         types[1]->Dump(s);
+    } else if (query == Q_HOLDS_LINEAR) {
+        s += "holds_linear<";
+        types[0]->Dump(s);
     } else {
         Append(s, "has_default<", name);
     }
@@ -432,12 +466,15 @@ inline void Call::Dump(string &s, int ind) const {
         s += ">";
     }
     s += "(";
-    auto first = true;
+    vector<Node *> shown;
     for (size_t i = 0; i < args.size(); i++) {
         if (dumpwritten && IsDefaultArg(i)) continue;
-        if (!first) s += ", ";
-        first = false;
-        args[i]->Dump(s, ind);
+        shown.push_back(args[i]);
+    }
+    for (size_t i = 0; i < shown.size(); i++) {
+        if (i) s += ", ";
+        if (i + 1 < shown.size()) DumpBeforeComma(shown[i], s, ind);
+        else shown[i]->Dump(s, ind);
     }
     s += ")";
     if (trailing) {
@@ -523,25 +560,7 @@ inline void DumpArms(string &s, const vector<MatchArm> &arms, int ind) {
         }
         if (!arm.pat.binder.empty()) Append(s, arm.pat.byref ? " &" : " ", arm.pat.binder);
         s += " => ";
-        // The arm's comma would read as a return value or as a break's value.
-        // A valueless one has no parenthesized form, so it gets the block a
-        // reparse then dumps the same way.
-        auto brk = Is<Break>(arm.body);
-        auto ret = Is<Return>(arm.body);
-        if ((brk && !brk->val) || (ret && ret->vals.empty() && ret->from.empty())) {
-            s += "{";
-            NL(s, ind + 2);
-            arm.body->Dump(s, ind + 2);
-            s += ";";
-            NL(s, ind + 1);
-            s += "}";
-        } else if (ret) {
-            s += "(";
-            arm.body->Dump(s, ind + 1);
-            s += ")";
-        } else {
-            arm.body->Dump(s, ind + 1);
-        }
+        DumpBeforeComma(arm.body, s, ind + 1);
         s += ",";
     }
     NL(s, ind);
@@ -729,6 +748,7 @@ inline void FnDecl::Dump(string &s, int ind) const {
         // Ast::Dump prints around the run of them.
         if (sf->dylib.empty()) s += "extern ";
     }
+    if (sf->trusted) s += "trusted ";
     // A nested function takes its enclosing function's checkfree.
     if (sf->checkfree && !(sf->isnested && sf->outer && sf->outer->checkfree))
         s += "checkfree ";

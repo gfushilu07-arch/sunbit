@@ -4,7 +4,7 @@ import task;
 
 var close_status: i64 = 0;
 
-async fn write_one(writer: own file::Writer) {
+async fn write_one(writer: linear file::Writer) {
     defer close_status = file::close(take writer);
     match await io::write_at(writer, 0, "abcd") {
         Written result => { print("written ", result.count); },

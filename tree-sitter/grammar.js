@@ -99,7 +99,7 @@ module.exports = grammar({
   extras: $ => [/\s/, /﻿/, $.line_comment, $.block_comment],
 
   // Block comments nest, which a regular token cannot match.
-  externals: $ => [$.block_comment, $._coro_open, $._fn_open, $._fn_close, $._yield, $._async_open, $._await, $._stream_open],
+  externals: $ => [$.block_comment, $._coro_open, $._fn_open, $._fn_close, $._yield, $._async_open, $._await, $._stream_open, $._return_from, $._from_name],
 
   supertypes: $ => [$._expression, $._type],
 
@@ -285,6 +285,7 @@ module.exports = grammar({
     // `export` takes the C symbol's name, as `extern` did before the
     // symbol moved after the signature (still accepted, deprecated).
     function_modifier: $ => choice(
+      'trusted',
       'checkfree',
       'simd',
       'inline',
@@ -307,7 +308,9 @@ module.exports = grammar({
     variable_declaration: $ => seq(
       optional(seq('reusable', optional(seq('[', ']')))),
       choice('let', 'var', 'const'),
-      sep1(field('name', $._qualified_name), ','),
+      // `assert` is a keyword after `const` (const_assert_statement), and
+      // still a name a declaration there can give.
+      sep1(field('name', choice($._qualified_name, alias('assert', $.identifier))), ','),
       optional(seq(':', field('type', $._type))),
       optional(seq(choice('=', '.='), sep1(field('value', $._expression), ','))),
       ';',
@@ -322,15 +325,18 @@ module.exports = grammar({
     _type_no_index: $ => choice(
       $._postfix_type,
       $.const_type,
+      $.linear_type,
     ),
 
     // `const` qualifies the first reference or slice built on the base type.
     const_type: $ => seq('const', $._postfix_type),
 
+    // `linear` qualifies the same one, and comes before `const`.
+    linear_type: $ => seq('linear', choice($._postfix_type, $.const_type)),
+
     _postfix_type: $ => choice(
       $.primitive_type,
       $.named_type,
-      $.owned_type,
       $.function_type,
       $.parenthesized_type,
       $.array_type,
@@ -349,8 +355,6 @@ module.exports = grammar({
       optional(field('arguments', $.type_arguments)),
     )),
 
-    // At "own::T" the namespace is named own, as in the compiler.
-    owned_type: $ => prec(-1, seq('own', field('resource', $.named_type))),
 
     type_arguments: $ => seq('<', commaSep1($._type), '>'),
 
@@ -444,6 +448,7 @@ module.exports = grammar({
       $.async_scope_statement,
       $.const_for_statement,
       $.const_if_statement,
+      $.const_assert_statement,
       $.guard_statement,
       $.defer_statement,
       $.assignment_statement,
@@ -528,9 +533,20 @@ module.exports = grammar({
 
     _const_if_head: $ => seq('const', 'if', field('condition', $._const_condition)),
 
+    // A condition that holds in every specialization, or the compile fails
+    // with the message: `const assert c, "message";`.
+    const_assert_statement: $ => seq(
+      'const',
+      'assert',
+      field('condition', $._const_condition),
+      ',',
+      field('message', $.string_literal),
+      ';',
+    ),
+
     // A condition is the expression grammar with the queries as primaries.
-    // A query is parsed here only, so `has_default` and `same` are
-    // identifiers elsewhere. A parenthesized condition without a query
+    // A query is parsed here only, so `has_default`, `same` and `holds_linear`
+    // are identifiers elsewhere. A parenthesized condition without a query
     // parses as an ordinary parenthesized expression too; the dynamic
     // precedence keeps the condition's reading.
     _const_condition: $ => choice(
@@ -550,9 +566,10 @@ module.exports = grammar({
 
     _const_parenthesized_expression: $ => seq('(', $._const_condition, ')'),
 
-    // `has_default<A>` of a fields<T> accessor binding, `same<T1, T2>` of two types.
+    // `has_default<A>` of a fields<T> accessor binding, `same<T1, T2>` of two
+    // types, `holds_linear<T>` of one.
     const_query: $ => seq(
-      field('name', alias(choice('has_default', 'same'), $.identifier)),
+      field('name', alias(choice('has_default', 'same', 'holds_linear'), $.identifier)),
       '<',
       commaSep1($._type),
       '>',
@@ -608,6 +625,8 @@ module.exports = grammar({
 
     _primary_expression: $ => choice(
       $._expression_name,
+      // A variable named `from` right after `return` (externals).
+      alias($._from_name, $.identifier),
       $.int_literal,
       $.float_literal,
       $.char_literal,
@@ -861,8 +880,13 @@ module.exports = grammar({
     // `return a, b from f` returns from the enclosing function f.
     return_expression: $ => prec.right(seq(
       'return',
-      optional(sep1($._expression, ',')),
-      optional(seq('from', field('target', $._qualified_name))),
+      optional(choice(
+        seq(alias($._return_from, 'from'), field('target', $._qualified_name)),
+        seq(
+          sep1($._expression, ','),
+          optional(seq('from', field('target', $._qualified_name))),
+        ),
+      )),
     )),
 
     break_expression: $ => prec.right(seq('break', optional($._expression))),
@@ -871,7 +895,7 @@ module.exports = grammar({
 
     // --- Terminals ---
 
-    identifier: $ => choice($._word, 'take', 'own'),
+    identifier: $ => choice($._word, 'take'),
     _word: _ => /[A-Za-z_][A-Za-z0-9_]*/,
 
     int_literal: _ => token(choice(

@@ -1,7 +1,7 @@
 import task;
 import channel;
 import time;
-async fn produce(tx: own channel::Sender<i64>) {
+async fn produce(tx: linear channel::Sender<i64>) {
     defer channel::close(take tx);
     match await channel::send(tx, 20) { Sent => {}, Closed => { return; } }
     match await channel::send(tx, 22) { Sent => {}, Closed => { return; } }
@@ -25,7 +25,7 @@ async fn total() -> i64 {
     }
 }
 
-async fn discard_receiver(rx: own channel::Receiver<i64>) {
+async fn discard_receiver(rx: linear channel::Receiver<i64>) {
     defer channel::close(take rx);
     await time::sleep_ms(3);
 }

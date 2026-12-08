@@ -78,7 +78,7 @@ fn check_file(directory: const u8[:], name: const u8[:], expected: u8[32]) -> i6
     return 1;
 }
 
-fn check_manifest(reader: own file::Reader, manifest: const u8[:], directory: const u8[:], only: const u8[:]) -> i64 {
+fn check_manifest(reader: linear file::Reader, manifest: const u8[:], directory: const u8[:], only: const u8[:]) -> i64 {
     var bytes: u8[>..] = [];
     var line:  u8[>..] = [];
     var number = 1;

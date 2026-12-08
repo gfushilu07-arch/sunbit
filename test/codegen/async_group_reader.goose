@@ -2,7 +2,7 @@ import file;
 import os;
 import task;
 
-async fn inspect(r: own file::Reader) -> i64 {
+async fn inspect(r: linear file::Reader) -> i64 {
     defer file::close(take r);
     defer print("child cleanup");
     print("child entered");
@@ -15,7 +15,7 @@ async fn inspect(r: own file::Reader) -> i64 {
     return n;
 }
 
-async fn parent(first: own file::Reader, second: own file::Reader, mode: i64) -> i64 {
+async fn parent(first: linear file::Reader, second: linear file::Reader, mode: i64) -> i64 {
     defer file::close(take first);
     defer print("parent cleanup");
     if mode >= 5 {

@@ -51,8 +51,9 @@ struct Parser {
     // if/while/for/match/guard scrutinee position, so `if x {` is unambiguous.
     bool no_struct_lit = false;
 
-    // Inside a `const if` condition, where `has_default<` and `same<` begin
-    // queries (const_for.md §11.1); elsewhere those names are identifiers.
+    // Inside the condition of a `const if` or a `const assert`, where
+    // `has_default<`, `same<` and `holds_linear<` begin queries (const_for.md
+    // §11.1); elsewhere those names are identifiers.
     bool constcond = false;
     struct CondScope {
         Parser &p;
@@ -157,7 +158,7 @@ struct Parser {
             case T_DEFER: case T_RETURN: case T_BREAK: case T_CONTINUE:
                 return !declaration;
             default:
-                return AtCoro() || AtInline() || AtCheckfree() || AtDeprecated();
+                return AtCoro() || AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted();
         }
     }
 
@@ -342,7 +343,8 @@ struct Parser {
         if (copy.tok == T_FN || copy.tok == T_RECURSIVE || copy.tok == T_THREADFN ||
             copy.tok == T_SIMD || copy.tok == T_EXTERN || copy.tok == T_EXPORT)
             return true;
-        return copy.tok == T_IDENT && (copy.attr == "inline" || copy.attr == "checkfree");
+        return copy.tok == T_IDENT && (copy.attr == "inline" || copy.attr == "checkfree" ||
+                                       copy.attr == "trusted");
     }
 
     // `deprecated` likewise, first among a declaration's modifiers, with an
@@ -350,6 +352,23 @@ struct Parser {
     bool AtDeprecated() {
         if (lex.tok != T_IDENT || lex.attr != "deprecated") return false;
         return DeprecatedIntro();
+    }
+
+    // `trusted` likewise (docs/design/ownership.md), before `checkfree` and
+    // the rest.
+    bool AtTrusted() {
+        if (lex.tok != T_IDENT || lex.attr != "trusted") return false;
+        auto next = lex.PeekTok();
+        return next == T_FN || next == T_RECURSIVE || next == T_SIMD || next == T_IDENT ||
+               next == T_EXTERN || next == T_EXPORT;
+    }
+
+    // `linear` is a keyword only where a type begins and another type follows
+    // it, which no type name is followed by: it stays a name everywhere else.
+    bool AtLinear() {
+        if (lex.tok != T_IDENT || lex.attr != "linear") return false;
+        auto next = lex.PeekTok();
+        return next == T_IDENT || next == T_CONST || next == T_COLONCOLON || IsPrimTypeToken(next);
     }
 
     void Expect(TType t, const char *context) {
@@ -555,7 +574,7 @@ struct Parser {
             ParseStructDecl(true);
             return;
         }
-        if (AtCoro() || AtInline() || AtCheckfree() || AtDeprecated()) goto fndecl;
+        if (AtCoro() || AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted()) goto fndecl;
         switch (lex.tok) {
             case T_STRUCT: ParseStructDecl(); return;
             case T_ENUM:   ParseEnumDecl();   return;
@@ -838,6 +857,13 @@ struct Parser {
             checkfree = true;
             lex.Next();
         }
+        auto trusted = [&]() {
+            if (!AtTrusted()) return;
+            if (sf->trusted) Error("trusted repeated in a function declaration");
+            sf->trusted = true;
+            lex.Next();
+        };
+        trusted();
         if (lex.tok == T_EXPORT) {
             if (sf->isextern) Error("export fn cannot be extern");
             sf->isexport = true;
@@ -864,12 +890,16 @@ struct Parser {
                 lex.Next();
             }
         }
+        trusted();
         if (!checkfree && AtCheckfree()) {
             checkfree = true;
             lex.Next();
         }
         if (checkfree && sf->isextern)
             Error("extern fn cannot be checkfree: it has no body to check");
+        if (sf->trusted && sf->isextern)
+            Error("extern fn cannot be trusted: its linear parameters and results are C's to "
+                  "account for already");
         // A nested function is part of the body it is declared in.
         sf->checkfree = checkfree || (nested && curfn && curfn->checkfree);
         if (IsNext(T_SIMD)) {
@@ -1092,11 +1122,17 @@ struct Parser {
         // Foo&` a reference to a read-only Foo, `const (u8[:])&` a reference
         // to a read-only slice value. Where no reference or slice follows,
         // the value's contents are read-only: `const i64[3]`.
+        // `linear` qualifies the same one (docs/design/ownership.md):
+        // `linear Node&` is a handle, `linear u8[:]` a run, `linear Window` a
+        // value that is itself the claim. It comes before `const`.
+        auto linearq = AtLinear();
+        if (linearq) lex.Next();
         auto constq = IsNext(T_CONST);
         auto t = ParseTypePrimary();
         auto qualify = [&](TypeExpr *n) {
             n->cq = constq;
-            constq = false;
+            n->lq = linearq;
+            constq = linearq = false;
         };
         // Postfix type operators, applied left to right.
         for (;;) {
@@ -1187,6 +1223,7 @@ struct Parser {
                 }
                 default:
                     if (constq) t = ast.ConstOf(t);
+                    if (linearq) t = ast.LinearOf(t);
                     return t;
             }
         }
@@ -1248,10 +1285,9 @@ struct Parser {
         switch (lex.tok) {
             case T_IDENT: case T_COLONCOLON: {
                 string_view written;
-                auto owned = lex.tok == T_IDENT && lex.attr == "own" && lex.PeekTok() == T_IDENT;
-                if (owned) lex.Next();
+                if (lex.tok == T_IDENT && lex.attr == "own" && lex.PeekTok() == T_IDENT)
+                    Error("the own type qualifier was removed; use linear for a resource or const T& for a short borrow");
                 auto t = NewUnresolvedType(ParseQualifiedName("type", &written), line);
-                t->named->owned = owned;
                 t->named->written = written;
                 if (lex.tok == T_LT) Role(R_ANGLE_OPEN);
                 if (IsNext(T_LT)) {
@@ -1833,7 +1869,7 @@ struct Parser {
             case T_LBRACKET: return ParseArrayLit(line);
             case T_IDENT: case T_COLONCOLON: {
                 if (constcond && lex.tok == T_IDENT && lex.PeekTok() == T_LT &&
-                    (lex.attr == "has_default" || lex.attr == "same"))
+                    (lex.attr == "has_default" || lex.attr == "same" || lex.attr == "holds_linear"))
                     return ParseConstQuery(line);
                 auto name = ParseQualifiedName("expression");
                 auto nameend = PrevEnd();
@@ -2008,16 +2044,21 @@ struct Parser {
     }
 
     // A query of a `const if` condition (const_for.md §11.3): `has_default<A>`
-    // of an accessor binding, or `same<T1, T2>` of two types. Not a call: the
-    // angle brackets hold what is known during specialization.
+    // of an accessor binding, `same<T1, T2>` of two types, or `holds_linear<T>`
+    // of one. Not a call: the angle brackets hold what is known during
+    // specialization.
     Node *ParseConstQuery(Line line) {
-        auto kind = lex.attr == "same" ? Q_SAME : Q_HAS_DEFAULT;
+        auto kind = lex.attr == "same" ? Q_SAME
+                  : lex.attr == "holds_linear" ? Q_HOLDS_LINEAR : Q_HAS_DEFAULT;
         lex.Next();
         auto q = New<ConstQuery>(line, kind, string_view {});
         Role(R_ANGLE_OPEN);
         Expect(T_LT, "const if query");
         if (kind == Q_HAS_DEFAULT) {
             q->name = ExpectIdent("has_default");
+        } else if (kind == Q_HOLDS_LINEAR) {
+            q->types.push_back(ParseType());
+            if (lex.tok == T_COMMA) Error("holds_linear takes exactly one type");
         } else {
             q->types.push_back(ParseType());
             Expect(T_COMMA, "same, which takes two types");
@@ -2026,6 +2067,39 @@ struct Parser {
         }
         ExpectClosingAngle("const if query");
         return Finish(q);
+    }
+
+    // `const assert` begins a compile-time assertion, unless `assert` is the
+    // name of a constant the statement declares.
+    bool AtConstAssert() {
+        if (lex.tok != T_CONST || lex.PeekTok() != T_IDENT) return false;
+        Lexer ahead = lex;
+        ahead.Next();
+        if (ahead.attr != "assert") return false;
+        auto after = ahead.PeekTok();
+        return after != T_ASSIGN && after != T_COLON;
+    }
+
+    // `const assert c, "message";` (const_for.md §11.7): c is a condition as
+    // a `const if` takes one.
+    Node *ParseConstAssert() {
+        auto line = CurLine();
+        Expect(T_CONST, "const assert");
+        lex.Next();
+        Node *cond;
+        {
+            CondScope cs(*this);
+            cond = ParseExpr();
+        }
+        Expect(T_COMMA, "const assert, which takes a message after its condition");
+        if (lex.tok != T_STRLIT)
+            Error(cat("const assert takes a string literal as its message, found '", TokStr(),
+                      "'"));
+        auto msg = New<StrLit>(CurLine(), lex.sval, lex.smultiline);
+        lex.Next();
+        Finish(msg);
+        Expect(T_SEMI, "const assert");
+        return Finish(New<ConstAssert>(line, cond, msg));
     }
 
     // `const if c { ... } else const if d { ... } else { ... }`, each branch
@@ -2246,7 +2320,7 @@ struct Parser {
                 return true;
             }
         }
-        if (AtCoro() || AtInline() || AtCheckfree() || AtDeprecated()) goto nestedfndecl;
+        if (AtCoro() || AtInline() || AtCheckfree() || AtDeprecated() || AtTrusted()) goto nestedfndecl;
         switch (lex.tok) {
             case T_LET: case T_VAR: case T_CONST: case T_REUSABLE: {
                 if (lex.tok == T_CONST && lex.PeekTok() == T_FOR) {
@@ -2255,6 +2329,10 @@ struct Parser {
                 }
                 if (lex.tok == T_CONST && lex.PeekTok() == T_IF) {
                     b->stmts.push_back(ParseConstIf(false));
+                    return true;
+                }
+                if (AtConstAssert()) {
+                    b->stmts.push_back(ParseConstAssert());
                     return true;
                 }
                 auto vd = ParseVarDecl(false);

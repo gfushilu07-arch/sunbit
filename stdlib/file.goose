@@ -4,8 +4,8 @@ namespace file;
 
 struct Reader { token: u64 }
 struct Writer { token: u64 }
-enum CreateResult { Created { value: own Writer }, CreateError { code: i64 } }
-enum OpenResult { Opened { value: own Reader }, OpenError { code: i64 } }
+enum CreateResult { Created { value: linear Writer }, CreateError { code: i64 } }
+enum OpenResult { Opened { value: linear Reader }, OpenError { code: i64 } }
 
 enum ErrorKind { Other, NotFound, AlreadyExists, PermissionDenied }
 
@@ -41,12 +41,12 @@ fn finish_open(error: i64) -> OpenResult {
 }
 
 // Appends at most max bytes. Returns the count, zero at EOF, or -1 on failure.
-fn read_into(reader: const own Reader&, out: u8[>..]&, max: i64 = 65536) -> i64 {
+fn read_into(reader: const Reader&, out: u8[>..]&, max: i64 = 65536) -> i64 {
     return native_read(reader.token, max, out);
 }
 
 // Consumes the reader even if closing fails. Returns zero on success or a host error code.
-fn close(reader: own Reader) -> i64 { return native_close(reader.token); }
+fn close(reader: linear Reader) -> i64 { return native_close(reader.token); }
 
 fn finish_create(error: i64) -> CreateResult {
     let token = take_opened();
@@ -54,4 +54,4 @@ fn finish_create(error: i64) -> CreateResult {
     return CreateResult.Created { value: Writer { token: token } };
 }
 
-fn close(writer: own Writer) -> i64 { return native_close(writer.token); }
+fn close(writer: linear Writer) -> i64 { return native_close(writer.token); }

@@ -2,12 +2,12 @@
 import file;
 import os;
 
-type Input = own file::Reader;
+type Input = linear file::Reader;
 
 fn take<T>(x: T) -> T { return x; }
 fn own() -> i64 { return take(1) + take<i64>(1); }
 
-fn transfer(r: Input) -> own Input { return take r; }
+fn transfer(r: Input) -> linear Input { return take r; }
 fn once<F>() { F(); }
 
 fn escape() { return 23 from scan; }
@@ -30,6 +30,7 @@ fn scan(path: const u8[:], early: bool) -> i64 {
 }
 
 fn main() {
+    const assert holds_linear<Input>, "file resources carry one close obligation";
     var path: u8[>..] = "gs_owned_reader_fixture_";
     format_uint(path, random_seed());
     print(write_file(path, "ABCDE"));

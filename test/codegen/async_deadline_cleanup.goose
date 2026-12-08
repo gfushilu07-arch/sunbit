@@ -4,14 +4,14 @@ import stream;
 import task;
 import time;
 
-async coro fn producer(r: own file::Reader) yields i64 {
+async coro fn producer(r: linear file::Reader) yields i64 {
     defer file::close(take r);
     defer print("stream released at ", time::now_ns());
     await time::sleep_ms(10);
     yield 1;
 }
 
-async fn timed(r: own file::Reader) {
+async fn timed(r: linear file::Reader) {
     async scope g {
         let s = g.stream(producer(take r));
         async scope child until time::after_ms(5) {
@@ -21,7 +21,7 @@ async fn timed(r: own file::Reader) {
     }
 }
 
-async fn immediate(r: own file::Reader) {
+async fn immediate(r: linear file::Reader) {
     defer file::close(take r);
     async scope g until time::after_ms(-1) { print("unexpected entry"); }
 }

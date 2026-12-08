@@ -35,7 +35,6 @@
 (async_stream_declaration ["async" "coro" "yields"] @keyword.modifier)
 (async_scope_statement ["async" "scope" "until"] @keyword)
 (await_expression "await" @keyword.return)
-(owned_type "own" @keyword.modifier)
 (take_expression "take" @keyword)
 (extern_member name: (identifier) @function)
 (extern_member name: (scoped_identifier name: (identifier) @function))
@@ -85,6 +84,8 @@
 
 ; The queries of a const if condition, keywords there only.
 (const_query name: (identifier) @keyword)
+; `assert` after `const`: elsewhere it is the builtin's name.
+(const_assert_statement "assert" @keyword)
 
 [
   "fn"
@@ -95,6 +96,7 @@
   "let"
   "var"
   "const"
+  "linear"
   "pad"
   "reusable"
   "namespace"

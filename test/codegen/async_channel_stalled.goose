@@ -2,7 +2,7 @@ import channel;
 import task;
 import time;
 
-async fn reader(rx: own channel::Receiver<i64>) -> i64 {
+async fn reader(rx: linear channel::Receiver<i64>) -> i64 {
     defer channel::close(take rx);
     defer print("reader released");
     match await channel::recv(rx) {

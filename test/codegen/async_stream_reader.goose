@@ -3,7 +3,7 @@ import os;
 import stream;
 import task;
 
-async coro fn bytes(r: own file::Reader) yields i64 -> i64 {
+async coro fn bytes(r: linear file::Reader) yields i64 -> i64 {
     defer file::close(take r);
     defer print("producer closed");
     print("opened");
@@ -16,7 +16,7 @@ async coro fn bytes(r: own file::Reader) yields i64 -> i64 {
     task::fail(73);
 }
 
-async fn consume(r: own file::Reader, mode: i64) -> i64 {
+async fn consume(r: linear file::Reader, mode: i64) -> i64 {
     async scope g {
         let s = g.stream(bytes(take r));
         if mode == 1 { await stream::close(take s); return 1; }

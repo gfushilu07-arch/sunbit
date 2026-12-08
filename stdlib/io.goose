@@ -23,7 +23,7 @@ async fn reading(token: u64, offset: i64, max: i64) -> ReadResult {
     if n == 0 { return ReadResult.Eof; }
     return ReadResult.Data { len: n, bytes: bytes };
 }
-fn read_at(reader: const own file::Reader&, offset: i64, max: i64 = 4096) {
+fn read_at(reader: const file::Reader&, offset: i64, max: i64 = 4096) {
     return reading(reader.token, offset, max);
 }
 
@@ -70,7 +70,7 @@ async fn writing(token: u64, offset: i64, payload: Payload) -> WriteResult {
     if unknown != 0 { return WriteResult.WriteError { code: n, progress: Progress.Unknown }; }
     return WriteResult.WriteError { code: n, progress: Progress.Known { count: 0 } };
 }
-fn write_at(writer: const own file::Writer&, offset: i64, bytes: const u8[:]) {
+fn write_at(writer: const file::Writer&, offset: i64, bytes: const u8[:]) {
     var payload = Payload { size: bytes.len };
     if bytes.len <= 4096 { for i in bytes.len { payload.bytes[i] = bytes[i]; } }
     return writing(writer.token, offset, payload);

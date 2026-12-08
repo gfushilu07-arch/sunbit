@@ -3,7 +3,7 @@ import task;
 
 struct Block { data: i64[600] }
 
-async fn writer(tx: own channel::Sender<Block>) {
+async fn writer(tx: linear channel::Sender<Block>) {
     defer channel::close(take tx);
     var buffer = default<Block>();
     buffer.data[0] = 20;
@@ -33,11 +33,11 @@ async fn use_blocks() -> i64 {
 }
 // A concrete application overload remains available to ordinary calls.
 // Cold disposal must call the registered close without entering this overload.
-fn channel::close(tx: own channel::Sender<i64>) {
+fn channel::close(tx: linear channel::Sender<i64>) {
     print("application close");
     channel::close<i64>(take tx);
 }
-async fn disposable(tx: own channel::Sender<i64>) {
+async fn disposable(tx: linear channel::Sender<i64>) {
     defer channel::close<i64>(take tx);
     await task::checkpoint();
 }

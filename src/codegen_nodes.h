@@ -14,6 +14,9 @@ inline void ConstFor::CgStmt(CodeGen &cg) { cg.Fail(line, "internal: unexpanded 
 inline string ConstIf::CgX(CodeGen &cg) { cg.Fail(line, "internal: unexpanded const if"); }
 inline void ConstIf::CgAny(CodeGen &cg, const Dst &) { cg.Fail(line, "internal: unexpanded const if"); }
 inline void ConstIf::CgStmt(CodeGen &cg) { cg.Fail(line, "internal: unexpanded const if"); }
+inline string ConstAssert::CgX(CodeGen &cg) { cg.Fail(line, "internal: unexpanded const assert"); }
+inline void ConstAssert::CgAny(CodeGen &cg, const Dst &) { cg.Fail(line, "internal: unexpanded const assert"); }
+inline void ConstAssert::CgStmt(CodeGen &cg) { cg.Fail(line, "internal: unexpanded const assert"); }
 inline string ConstQuery::CgX(CodeGen &cg) { cg.Fail(line, "internal: unexpanded const if query"); }
 inline void ConstQuery::CgAny(CodeGen &cg, const Dst &) { cg.Fail(line, "internal: unexpanded const if query"); }
 inline void ConstQuery::CgStmt(CodeGen &cg) { cg.Fail(line, "internal: unexpanded const if query"); }
@@ -63,6 +66,13 @@ inline string StrLit::CgX(CodeGen &cg) {
 inline string Ident::CgX(CodeGen &cg) {
     assert(vdef);   // Named-function values never reach runtime.
     auto x = cg.LoadLoc(cg.VarLoc(vdef), exprtype, line);
+    // A struct moved out of its variable leaves the linear values there empty
+    // (TypeCheck::ConsumeVar): a reference to the variable finds none.
+    if (linearmove && vdef->type && !vdef->type->lq) {
+        auto v = cg.Snapshot(exprtype, x);
+        cg.EmitLinearEmpty(cg.VarLoc(vdef).s, vdef->type);
+        return v;
+    }
     // A literal parameter (§7.7) is passed at its nominal type and read at
     // the type each use adapted it to; the call-site check made the
     // conversion exact. A named constant is read likewise at the type its
@@ -455,9 +465,9 @@ inline void Take::CgStmt(CodeGen &cg) { cg.Fail(line, "internal: discarded resou
 inline string Yield::CgX(CodeGen &cg) { cg.Fail(line, "internal: yield outside a coroutine resume function"); }
 inline void Yield::CgAny(CodeGen &cg, const Dst &) { CgX(cg); }
 inline void Yield::CgStmt(CodeGen &cg) { CgX(cg); }
-inline string Return::CgX(CodeGen &cg) { cg.Fail(line, "internal: Return as value"); }
-inline string Break::CgX(CodeGen &cg) { cg.Fail(line, "internal: Break as value"); }
-inline string Continue::CgX(CodeGen &cg) { cg.Fail(line, "internal: Continue as value"); }
+inline string Return::CgX(CodeGen &cg) { return cg.DivergeX(this); }
+inline string Break::CgX(CodeGen &cg) { return cg.DivergeX(this); }
+inline string Continue::CgX(CodeGen &cg) { return cg.DivergeX(this); }
 inline string Defer::CgX(CodeGen &cg) { cg.Fail(line, "internal: Defer as value"); }
 inline string RangeExpr::CgX(CodeGen &cg) { cg.Fail(line, "internal: RangeExpr as value"); }
 inline string FunVal::CgX(CodeGen &cg) { cg.Fail(line, "internal: FunVal as value"); }
@@ -519,7 +529,6 @@ inline void IfExpr::CgAny(CodeGen &cg, const Dst &d) {
         cg.PushSc(CodeGen::SC_PLAIN);
         cg.GenBlockInner(thenb, d);
         cg.PopSc();
-        cg.termjump = false;
         return;
     }
     if (hoist) {
@@ -533,6 +542,7 @@ inline void IfExpr::CgAny(CodeGen &cg, const Dst &d) {
     cg.ind++;
     cg.PushSc(CodeGen::SC_PLAIN);
     cg.GenBlockInner(thenb, d);
+    auto thenj = cg.termjump;
     cg.PopSc();
     cg.ind--;
     if (elseb) {
@@ -548,17 +558,20 @@ inline void IfExpr::CgAny(CodeGen &cg, const Dst &d) {
         }
         cg.ind++;
         cg.PushSc(CodeGen::SC_PLAIN);
+        cg.termjump = false;
         if (auto b = Is<Block>(elseb)) cg.GenBlockInner(b, d);
         else cg.GenAny(elseb, d);
+        auto elsej = cg.termjump;
         cg.PopSc();
         cg.ind--;
         cg.L("}");
         if (!endlbl.empty()) cg.L(endlbl, ":;");
+        cg.termjump = endlbl.empty() && thenj && elsej;
     } else {
         cg.L("}");
         if (!lbl.empty()) cg.L(lbl, ":;");
+        cg.termjump = false;
     }
-    cg.termjump = false;
     // A body can be emitted more than once (element-run twins).
     if (hoist) ta->nobc = ea->nobc = false;
 }
@@ -751,6 +764,40 @@ inline void InlineBlock::CgAny(CodeGen &cg, const Dst &d) {
         else cg.EmitValStore(d.s, want, x);
         return;
     }
+    // A named variable array holding self-relative references, which an
+    // element run cannot take as a copy, is built in place in the value
+    // form, and its length prefix slid out after (EnsureEr for a call).
+    if (d.k == DK_STACK && !d.lenlv.empty() && rt && rt->kind == TY_ARRAY &&
+        rt->arr->akind == A_VAR) {
+        auto vd = cg.NamedResult(body, sf, 1, 0);
+        if (vd && vd->type && !cg.IsResz(vd->type) && cg.HasSelfRelRef(vd->type)) {
+            auto base = cg.T();
+            cg.L("uint8_t *", base, " = ", cg.Top(d.s), ";");
+            EmitBody(cg, Dst { DK_STACK, d.s, rt });
+            cg.EmitSlidePrefix(base, rt, d.s, d.lenlv, line);
+            return;
+        }
+    }
+    // A return builds its value at d before the body's defer bodies run
+    // (§6.6), and they may read what d names. Unless d is fresh, it gets the
+    // value once the body is done, as from a call that is not inlined (§7.3).
+    if (d.k == DK_LVALUE && !d.fresh && !d.pool) {
+        auto defers = false;
+        function<void(Node *)> walk = [&](Node *n) {
+            if (!n || defers || Is<FnDecl>(n)) return;
+            defers = Is<Defer>(n) != nullptr;
+            RunChildren(n, walk);
+        };
+        walk(body);
+        if (defers) {
+            auto t = d.t ? d.t : exprtype;
+            auto tmp = cg.T();
+            cg.FixedLocal(t, tmp);
+            EmitBody(cg, cg.FreshLv(tmp, t));
+            cg.L(d.s, " = ", tmp, ";");
+            return;
+        }
+    }
     EmitBody(cg, d);
 }
 
@@ -791,7 +838,23 @@ inline void InlineBlock::EmitBody(CodeGen &cg, const Dst &d) {
     cg.termjump = false;
 }
 
+// Whether a call of user code never resumes its caller (FnRecord::mayreturn):
+// its callee, or every case of a dispatch, aborts, loops forever or returns
+// from a function around the caller.
+inline bool CodeGen::NeverReturns(Call *c) {
+    if (c->builtin >= 0 || c->fvbody) return false;
+    auto never = [](const FnSpec *s) { return s && !s->record.mayreturn; };
+    if (!c->dispatch.empty()) return all_of(c->dispatch.begin(), c->dispatch.end(), never);
+    return never(c->spec);
+}
+
 inline void Call::CgAny(CodeGen &cg, const Dst &d) {
+    // A call that does not return fits any destination, whatever result type
+    // it declares (§7.3): its value never exists, so nothing is stored.
+    if (d.k != DK_DISCARD && cg.NeverReturns(this)) {
+        cg.EmitCall(this, Dst {});
+        return;
+    }
     // A result bound for a stack slot (a branch's value, say) is constructed
     // there as anywhere else, which is what copies in a resizable result
     // built behind a header of its own, or a returned reference's pointee.
@@ -994,18 +1057,28 @@ inline void Assign::CgStmt(CodeGen &cg) {
     }
     if (cg.IsResz(t)) {
         // Whole-resizable assignment: clear (top back to the value start),
-        // then construct the new contents in place (§4.4).
+        // then construct the new contents in place (§4.4). An exit taken
+        // while they are built leaves the array empty (Abandoning).
         if (cg.IsFrameObj(t) && lv.val) {
             assert(!lv.stk.empty());
-            cg.L(cg.TopW(lv.stk), " = ", cg.FoTailHdr(t, lv.s), ".base;");
+            auto th = cg.FoTailHdr(t, lv.s);
+            cg.L(cg.TopW(lv.stk), " = ", th, ".base;");
+            CodeGen::Abandoning ab(cg, { lv.stk, cat(th, ".base"), cat(th, ".len") });
             cg.GenConstruct(rhs, lv.stk, lv.t, lv.s);
             return;
         }
         assert(!lv.val && !lv.stk.empty() && !lv.lenlv.empty());
         cg.L(cg.TopW(lv.stk), " = ", lv.s, ";");
-        // A frame object's type here is the tail of a value that is not one.
-        if (cg.IsFrameObj(t)) cg.GenFoAsBytes(rhs, lv.stk, t, lv.lenlv);
-        else cg.GenConstruct(rhs, lv.stk, lv.t, lv.lenlv);
+        // A frame object's type here is the tail of a value that is not one,
+        // whose fixed fields lie in front of the tail's elements.
+        if (cg.IsFrameObj(t)) {
+            CodeGen::Abandoning ab(cg, { lv.stk, cat("(", lv.s, ") + ", cg.FoBytesPrefix(t)),
+                                         lv.lenlv });
+            cg.GenFoAsBytes(rhs, lv.stk, t, lv.lenlv);
+        } else {
+            CodeGen::Abandoning ab(cg, { lv.stk, lv.s, lv.lenlv });
+            cg.GenConstruct(rhs, lv.stk, lv.t, lv.lenlv);
+        }
         return;
     }
     if (!lv.val) {
@@ -1105,13 +1178,30 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
         auto hi = cg.GenX(r ? r->hi : iter);
         auto hiv = cg.T();
         cg.L(ict, " ", hiv, " = ", hi, ";");
-        if (!ix.empty()) cg.L("int64_t ", ix, " = 0;");
-        auto wide = ct->intstorage != vdef->type->intstorage;
+        auto sepix = idxdef && idxdef->refwrite;
+        auto gi = sepix ? cg.T() : ix;
+        if (!gi.empty()) cg.L("int64_t ", gi, " = 0;");
+        auto wide = ct->intstorage != vdef->type->intstorage || vdef->refwrite;
         auto ctr = wide ? cg.T() : iv;
+        auto nbinds = 0;
         auto bind = [&]() {
-            if (wide) cg.L(cg.CT(vdef->type), " ", iv, " = (", cg.CT(vdef->type), ")", ctr, ";");
+            auto rep = nbinds++ > 0;
+            if (wide) {
+                if (rep) {
+                    iv = cg.Unique2(cg.Sanitize(vdef->name));
+                    cg.vnames[vdef] = iv;
+                }
+                cg.L(cg.CT(vdef->type), " ", iv, " = (", cg.CT(vdef->type), ")", ctr, ";");
+            }
+            if (sepix) {
+                if (rep) {
+                    ix = cg.Unique2(cg.Sanitize(idxdef->name));
+                    cg.vnames[idxdef] = ix;
+                }
+                cg.L("int64_t ", ix, " = ", gi, ";");
+            }
         };
-        auto step = cat(ctr, "++", ix.empty() ? "" : cat(", ", ix, "++"));
+        auto step = cat(ctr, "++", gi.empty() ? "" : cat(", ", gi, "++"));
         if (auto k = cg.BlockSize(this)) {
             auto lit = r ? Is<IntLit>(r->lo) : nullptr;
             auto fromzero = !r || (lit && !lit->uns && lit->val == 0);
@@ -1159,12 +1249,18 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
     // again does: the next iteration takes the element at its index there. An
     // array's elements, and a resizable's, stay where they are otherwise.
     auto moves = !fixedlen && (lv.t->kind == TY_SLICE || lv.viaref);
-    // An index binder of a type of its own is a copy of the i64 counter.
-    auto typedix = idxdef && idxdef->type->intstorage != IS_I64;
+    // An index binder of a type of its own, or bound to a writable reference,
+    // is a copy of the i64 counter.
+    auto typedix = idxdef && (idxdef->type->intstorage != IS_I64 || idxdef->refwrite);
     auto gi = ix.empty() || typedix ? cg.T() : ix;
+    auto nixbinds = 0;
     auto bindix = [&]() {
-        if (typedix)
-            cg.L(cg.CT(idxdef->type), " ", ix, " = (", cg.CT(idxdef->type), ")", gi, ";");
+        if (!typedix) return;
+        if (nixbinds++) {
+            ix = cg.Unique2(cg.Sanitize(idxdef->name));
+            cg.vnames[idxdef] = ix;
+        }
+        cg.L(cg.CT(idxdef->type), " ", ix, " = (", cg.CT(idxdef->type), ")", gi, ";");
     };
     auto et = vdef->type;
     // An element that is a reference binds as the reference it holds, by
@@ -1199,6 +1295,7 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
         // increment clause so `continue` behaves.
         auto p = cg.T();
         cg.L("uint8_t *", p, " = (uint8_t *)(", v.elems, ");");
+        if (idxdef) cg.cursors[idxdef] = p;
         // Where the elements moved, the cursor walks from their start again.
         string at;
         if (moves) {
@@ -1266,7 +1363,7 @@ inline void ForLoop::CgStmt(CodeGen &cg) {
             cg.L("uint8_t *", fa, " = (uint8_t *)&", elem, ";");
             auto off = cg.T();
             cg.L("int64_t ", off, " = (int64_t)*(", cg.RelCT(v.elem), " *)(", fa, ");");
-            auto target = cat("(", cg.CT(et), ")(", cg.RelOrigin(v.elem, fa), " + ", off, ")");
+            auto target = cat("(", cg.CT(et), ")(", cg.RelTarget(v.elem, fa, off), ")");
             if (v.elem->ref->optional)
                 cg.L(cg.CT(et), " ", iv, " = ", off, " ? ", target, " : NULL;");
             else

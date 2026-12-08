@@ -6,7 +6,7 @@ import time;
 async fn integer_deadline() { async scope g until 5 { print(2); } }
 
 // error: reader r has no registered close at yield
-async fn unguarded(r: own file::Reader) {
+async fn unguarded(r: linear file::Reader) {
     async scope g until time::after_ms(0) { file::close(take r); }
 }
 

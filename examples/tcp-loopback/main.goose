@@ -2,7 +2,7 @@
 import net;
 import task;
 
-async fn respond(peer: own net::Socket) -> i64 {
+async fn respond(peer: linear net::Socket) -> i64 {
     defer net::close(take peer);
     var count: i64 = 0;
     loop {
@@ -26,7 +26,7 @@ async fn respond(peer: own net::Socket) -> i64 {
     return count;
 }
 
-async fn serve(listener: own net::Listener) -> i64 {
+async fn serve(listener: linear net::Listener) -> i64 {
     defer net::close(take listener);
     match await net::accept(listener) {
         Opened peer => { return await respond(take peer); },
@@ -35,7 +35,7 @@ async fn serve(listener: own net::Listener) -> i64 {
     return 0;
 }
 
-async fn exchange(peer: own net::Socket) -> i64 {
+async fn exchange(peer: linear net::Socket) -> i64 {
     defer net::close(take peer);
     let payload = "abcdef";
     var at: i64 = 0;

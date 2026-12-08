@@ -2,7 +2,7 @@ import os;
 import file;
 import task;
 
-async fn read(r: own file::Reader, stop: bool) -> i64 {
+async fn read(r: linear file::Reader, stop: bool) -> i64 {
     defer file::close(take r);
     defer print("leaf cleanup");
     await task::checkpoint();
@@ -15,7 +15,7 @@ async fn read(r: own file::Reader, stop: bool) -> i64 {
     return 40;
 }
 
-async fn parent(first: own file::Reader, second: own file::Reader, stop: bool) -> i64 {
+async fn parent(first: linear file::Reader, second: linear file::Reader, stop: bool) -> i64 {
     defer file::close(take first);
     defer print("parent cleanup");
     let n = await read(take second, stop);

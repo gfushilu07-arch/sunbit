@@ -5,7 +5,7 @@ import time;
 
 var path: u8[>..] = "gs_recursive_reader_";
 
-async fn descend(reader: own file::Reader, n: i64, mode: i64) -> i64 {
+async fn descend(reader: linear file::Reader, n: i64, mode: i64) -> i64 {
     defer file::close(take reader);
     defer print("closed ", n);
     if n == 0 {

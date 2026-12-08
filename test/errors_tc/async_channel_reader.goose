@@ -2,8 +2,8 @@ import channel;
 import file;
 import task;
 
-type Inbox = own channel::Receiver<own file::Reader>;
-type Result = channel::ReceiveResult<own file::Reader>;
+type Inbox = linear channel::Receiver<linear file::Reader>;
+type Result = channel::ReceiveResult<linear file::Reader>;
 
 // error: match take the owning channel result to consume it
 fn copy(result: Result) { match result { Item reader => file::close(take reader), Closed => 0 } }

@@ -1,7 +1,7 @@
 import channel;
 import task;
 
-type Output = own channel::Sender<i64>;
+type Output = linear channel::Sender<i64>;
 struct View { text: const u8[:] }
 
 // error: bind both channel endpoints at the same declaration
@@ -25,13 +25,13 @@ async fn borrowed_message() {
 }
 
 // error: channel endpoint tx has no registered close at yield
-async fn hold(tx: own channel::Sender<i64>) {
+async fn hold(tx: linear channel::Sender<i64>) {
     await task::checkpoint();
     channel::close(take tx);
 }
 
 // error: channel::send and channel::recv must be awaited by the endpoint owner
-async fn save_recv(rx: own channel::Receiver<i64>) {
+async fn save_recv(rx: linear channel::Receiver<i64>) {
     defer channel::close(take rx);
     let op = channel::recv(rx);
     task::discard(take op);

@@ -2,7 +2,7 @@ import net;
 import task;
 import time;
 
-async fn waiting(listener: own net::Listener) -> i64 {
+async fn waiting(listener: linear net::Listener) -> i64 {
     defer net::close(take listener);
     async scope g until time::after_ms(3) {
         match await net::accept(listener) {

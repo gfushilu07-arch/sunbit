@@ -102,6 +102,10 @@ inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
         if (auto zs = ZeroSizeKind(ft))
             Error(st->line, cat("field ", st->fields[i].name, " of struct ", st->name,
                                 " cannot be ", zs, ": ", TypeStr(ft), " (§3.4)"));
+        if (HoldsLinear(ft)) {
+            ValidateLinearField(ft, st->fields[i], cat("struct ", st->name), st->line, st->isroot);
+            inst->holdslinear = true;
+        }
         auto c = ClassOf(ft);
         if (c == SC_RESIZABLE && !st->isroot) {
             // A pad after the tail too: its bytes would lie where the tail
@@ -130,6 +134,11 @@ inline StructInst *TypeCheck::GetStructInst(TypeExpr *t) {
         }
         inst->frameobj = fo;
     }
+    // take() and replace() exchange a linear field where it lies, as a C
+    // member: the struct around it has a C layout of its own.
+    if (inst->holdslinear && !st->isroot && inst->sclass != SC_FIXED)
+        Error(st->line, cat("struct ", st->name, " holds linear values, so it must be fixed-size: "
+                            "keep its variable-size fields in a struct of their own"));
     inst->validated = true;
     typechain.pop_back();
     EndTypeBuild();
@@ -228,6 +237,12 @@ inline void TypeCheck::BuildVariant(EnumInst *inst, size_t vi) {
         if (auto zs = ZeroSizeKind(ft))
             Error(en->line, cat("field ", v.fields[i].name, " of variant ", en->name, ".", v.name,
                                 " cannot be ", zs, ": ", TypeStr(ft), " (§3.4)"));
+        // A match binds a fixed-mode payload by value, and a whole assignment
+        // replaces a variant: both would copy or drop what the payload holds.
+        if (HoldsLinear(ft))
+            Error(en->line, cat("field ", v.fields[i].name, " of variant ", en->name, ".", v.name,
+                                " holds a linear value (", TypeStr(ft), "): an enum's payloads "
+                                "cannot hold linear values; keep it in a struct field"));
         auto c = ClassOf(ft);
         if (c == SC_RESIZABLE) {
             if (i + 1 < (int)v.fields.size())
@@ -380,9 +395,11 @@ inline SizeClass TypeCheck::ClassOf(TypeExpr *t) {
     }
 }
 
-// Flat (§1.1): no references, slices, or relative references at any depth.
+// Flat (§1.1): no references, slices, or relative references at any depth,
+// and no obligation, which the receiving program could not discharge.
 inline bool TypeCheck::IsFlat(TypeExpr *t) {
     if (IsResource(t)) return false;  // No byte views, thread copies or unowned coroutine slots.
+    if (t->lq) return false;
     switch (t->kind) {
         case TY_REF: case TY_SLICE: return false;
         case TY_STRUCT: return !t->struc->st->coroframe && GetStructInst(t)->flat;
@@ -448,6 +465,10 @@ inline bool TypeCheck::ImageSafe(TypeExpr *t, string &why) {
     if (TaskTicketHasNoImage(t, why)) return false;
     if (ClassOf(t) == SC_ROOT) {
         why = "a root owner has no contiguous byte image; serialize its fields separately";
+        return false;
+    }
+    if (t->lq) {
+        why = cat(TypeStr(t), " is a linear value, whose obligation an image would copy");
         return false;
     }
     switch (t->kind) {
@@ -522,6 +543,13 @@ inline bool TypeCheck::HasDefault(TypeExpr *t, string &why) {
     if (IsResource(t)) { why = "a resource has no default value"; return false; }
     if (IsCoroutineFrame(t)) {
         why = "a coroutine frame must be created by calling its coroutine";
+        return false;
+    }
+    // A linear value's default is the one that holds nothing: a null, an
+    // empty slice.
+    if (t->lq && !LinearEmptyable(t)) {
+        why = cat(TypeStr(t), " is a linear value with no empty state: only what produces "
+                  "one makes one");
         return false;
     }
     switch (t->kind) {
@@ -640,6 +668,57 @@ inline void TypeCheck::RequireComplete(TypeExpr *t, Line l) {
                  "declaration");
 }
 
+inline bool TypeCheck::HoldsLinear(TypeExpr *t) {
+    if (t->lq) return true;
+    switch (t->kind) {
+        case TY_STRUCT: return GetStructInst(t)->holdslinear;
+        case TY_ARRAY: return HoldsLinear(t->arr->sub);
+        default: return false;   // An enum's payloads hold none (BuildVariant).
+    }
+}
+
+inline bool TypeCheck::LinearEmptyable(TypeExpr *t) {
+    if (t->lq) return t->kind == TY_SLICE || IsOptional(t);
+    // A struct's linear fields all are (ValidateLinearField); an array's elements
+    // leave it one at a time.
+    return t->kind == TY_STRUCT && !t->struc->st->isroot && GetStructInst(t)->holdslinear;
+}
+
+// What `linear` may qualify, and where such a type may stand.
+inline void TypeCheck::ValidateLinear(TypeExpr *t, Line l, int pos) {
+    auto ok = t->kind == TY_SLICE || t->kind == TY_STRUCT ||
+              (t->kind == TY_REF && t->ref->lenstorage != IS_VARINT) ||
+              (t->kind == TY_INT && t->intstorage != IS_VARINT && !t->ix);
+    if (t->kind == TY_STRUCT && t->struc->st->isroot) ok = false;
+    if (!ok)
+        Error(l, cat("linear qualifies a reference, a slice, a struct or an integer handle, not ",
+                     TypeStr(ast.BorrowedOf(t)),
+                     IsRelRef(t) ? ": a linear relative link has a fixed width" : ""));
+    if (pos == VT_POINTEE)
+        Error(l, cat("a reference to a linear value borrows it, as its plain type: write ",
+                     TypeStr(ast.BorrowedOf(t)), "&, not (", TypeStr(t), ")&"));
+    if (pos == VT_GLOBAL && !LinearEmptyable(t))
+        Error(l, cat("a global of type ", TypeStr(t), " would hold its obligation for good: a "
+                     "global has no scope exit, and nothing could consume it; keep it in a "
+                     "local, or declare a linear T? or linear T[:], which take() can empty"));
+}
+
+// A field holding a linear value: one a take() can leave empty, or, in a root
+// struct, the array of a container.
+inline void TypeCheck::ValidateLinearField(TypeExpr *ft, const Field &f, string_view owner, Line l,
+                                           bool root) {
+    if (LinearEmptyable(ft)) return;
+    if (ft->kind == TY_ARRAY) {
+        if (root) return;
+        Error(l, cat("field ", f.name, " of ", owner, " is an array of linear-holding elements (",
+                     TypeStr(ft), "), which only a root struct's field or a variable can be"));
+    }
+    Error(l, cat("field ", f.name, " of ", owner, " has type ", TypeStr(ft), ", a linear value "
+                 "with no empty state: a linear field is read with take(), which leaves it "
+                 "empty, so declare it as an optional reference (linear T?) or a slice "
+                 "(linear T[:])"));
+}
+
 inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
     if (IsNetResult(t) && t->enu->varmode) Error(l, "the network open result is a fixed ownership value");
     if (IsOpenResult(t) && t->enu->varmode)
@@ -655,6 +734,7 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
          !(IsChannelEnd(t) && ast.IsChannelModule(l.fileidx)) &&
          !(IsGroupHandle(t) && (ast.IsTaskModule(l.fileidx) || ast.IsStreamModule(l.fileidx))))))
         Error(l, "a resource cannot be stored in this location or borrowed by ordinary reference");
+    if (t->lq) ValidateLinear(t, l, pos);
     switch (t->kind) {
         case TY_GENERIC:
             if (t->named->opaque) return;
@@ -729,6 +809,18 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
         case TY_ARRAY: {
             RequireComplete(t, l);
             ValidateType(t->arr->sub, l, VT_ELEM);
+            // An element holding a linear value enters and leaves one at a
+            // time, by push and pop, which a fixed-length array has none of.
+            if ((t->arr->akind == A_FIXED || t->arr->akind == A_VAR) && HoldsLinear(t->arr->sub))
+                Error(l, cat("an array of fixed length cannot hold linear values (",
+                             TypeStr(t->arr->sub), "): they enter and leave one at a time, by "
+                             "push and pop, so use a growable array"));
+            // One is the variable declaring it for its whole life, which
+            // answers for its elements where its scope ends.
+            if ((pos == VT_RET || pos == VT_PARAM) && HoldsLinear(t->arr->sub))
+                Error(l, cat("an array of linear-holding elements (", TypeStr(t), ") is not ",
+                             pos == VT_RET ? "returned" : "passed", " by value: declare it "
+                             "where it lives, and pass a reference to it"));
             auto ec = ClassOf(t->arr->sub);
             switch (t->arr->akind) {
                 case A_FIXED:
@@ -801,6 +893,7 @@ inline TypeExpr *TypeCheck::LoadType(TypeExpr *t) {
     if (IsRelRef(t)) {
         auto r = ast.RefTo(t->ref->sub, t->line, t->ref->optional);
         r->cq = t->cq;
+        r->lq = t->lq;
         return r;
     }
     return t;
@@ -920,10 +1013,12 @@ inline bool TypeCheck::HasRelRefT(TypeExpr *t, bool inpool) {
 
 // Whether n constructs its result with valid self-relative links for this use.
 // A temporary read uses the result's own storage. A copy destination can
-// require another representation. `result` selects a multi-value call's result.
-inline bool TypeCheck::BuiltWhereReceived(Node *n, size_t result, RelRefUse use) {
+// require another representation. `result` selects a multi-value call's result,
+// and `dest` is the type of the destination a copy goes to, where known.
+inline bool TypeCheck::BuiltWhereReceived(Node *n, size_t result, RelRefUse use,
+                                          TypeExpr *dest) {
     if (!n || (n->exprtype && n->exprtype->kind == TY_VOID)) return true;
-    auto built = [&](Node *branch) { return BuiltWhereReceived(branch, result, use); };
+    auto built = [&](Node *branch) { return BuiltWhereReceived(branch, result, use, dest); };
     if (auto b = Is<Block>(n)) return built(b->tail);
     if (auto x = Is<IfExpr>(n)) return built(x->thenb) && built(x->elseb);
     if (auto m = Is<MatchExpr>(n))
@@ -945,8 +1040,12 @@ inline bool TypeCheck::BuiltWhereReceived(Node *n, size_t result, RelRefUse use)
     // mean the same wherever the value sits.
     if (c->builtin == B_DEFAULT) return true;
     // from_bytes verifies links within its first result's own element region (§12).
-    // A read uses that region directly. A copy destination can change its kind or layout.
-    if (c->builtin == B_FROM_BYTES) return use == RRU_TEMP_READ && result == 0;
+    // A read uses that region directly, and so does a destination of the
+    // result's own type, which the region is built in. Another kind or layout
+    // of destination receives a copy.
+    if (c->builtin == B_FROM_BYTES)
+        return result == 0 && (use == RRU_TEMP_READ ||
+                               (dest && !c->rettypes.empty() && TypeEq(dest, c->rettypes[0])));
     // The inline body's tail is checked as a value before the call can
     // expose it as fresh; returning existing relative storage is a copy.
     if (c->fvbody && result == 0) return built(c->fvbody->tail);
@@ -983,7 +1082,7 @@ inline void TypeCheck::NoRelRefCopy(Node *n, TypeExpr *t, size_t result, const V
         return;
     }
     if (IsRefOrSlice(t) || !HasRelRefT(t)) return;
-    if (BuiltWhereReceived(n, result, RRU_COPY)) return;
+    if (BuiltWhereReceived(n, result, RRU_COPY, t)) return;
     if (auto id = Is<Ident>(n); id && n == retvalnode && AllowNamedResult(id, t)) return;
     auto msg = cat("copying a value of type ", TypeStr(t), ", which contains self-relative "
                    "references, is not supported; construct it in place");
@@ -1048,32 +1147,7 @@ inline bool TypeCheck::AllowNamedResult(Ident *id, TypeExpr *t) {
 // the body that every return of the function gives, the tail included. A
 // return not checked as one of this function's counts as one.
 inline VarDef *TypeCheck::NamedResultOf(FnSpec *spec) {
-    auto body = spec->body;
-    set<VarDef *> top;
-    for (auto st : body->stmts)
-        if (auto d = Is<VarDecl>(st); d && d->defs.size() == 1) top.insert(d->defs[0]);
-    VarDef *cand = nullptr;
-    auto ok = true;
-    auto consider = [&](Node *v) {
-        auto id = Is<Ident>(v);
-        if (!id || !id->vdef || !top.count(id->vdef) || (cand && cand != id->vdef)) {
-            ok = false;
-            return;
-        }
-        cand = id->vdef;
-    };
-    function<void(Node *)> walk = [&](Node *n) {
-        if (!n || !ok) return;
-        if (auto r = Is<Return>(n); r && (r->target == spec->sf || !r->target)) {
-            if (r->vals.size() != 1) ok = false;
-            else consider(r->vals[0]);
-        }
-        RunChildren(n, walk);
-    };
-    walk(body);
-    if (body->tail && body->tail->exprtype && body->tail->exprtype->kind != TY_VOID)
-        consider(body->tail);
-    return ok ? cand : nullptr;
+    return const_cast<VarDef *>(goose::NamedResultOf(spec->body, spec->sf, 1, 0, nullptr, true));
 }
 
 // The returns that relied on being the body's named result (AllowNamedResult)
@@ -1329,6 +1403,37 @@ inline bool TypeCheck::MayHoldValueOf(TypeExpr *t, TypeExpr *of) {
     return AnyField(t, [&](TypeExpr *ft) { return MayHoldValueOf(ft, of); });
 }
 
+// Whether a value of type t holds a self-relative link by value, at any
+// depth, whose pointee may lie in a value of type `in`: one of them, a part
+// of one, or a byte of one, which a bytes_of view links to (§3.9). Parts of
+// type `skip` are left out.
+inline bool TypeCheck::LinksInto(TypeExpr *t, TypeExpr *in, TypeExpr *skip) {
+    if (skip && TopConstEq(t, skip)) return false;
+    switch (t->kind) {
+        case TY_REF:
+            return IsSelfRelRef(t) && (IsU8(t->ref->sub) || MayHoldValueOf(in, t->ref->sub));
+        case TY_ARRAY: return LinksInto(t->arr->sub, in, skip);
+        default: return AnyField(t, [&](TypeExpr *ft) { return LinksInto(ft, in, skip); });
+    }
+}
+
+// A limited array's live elements may link to its slots past the length
+// (§5.3), which a value keeping only the live elements drops: such a link
+// would then name whatever lies past the received value. Received as
+// anything but its own type -- a `T[]`, a `T[>..]`, a limited array of
+// another capacity -- its elements may hold no link into the array at all,
+// since which slots a link names is not tracked.
+inline void TypeCheck::NoLimitedLinkDrop(Node *n, TypeExpr *from, TypeExpr *to) {
+    if (!reachable || !from || !to || !IsArrayKind(from, A_LIMITED) || to->kind != TY_ARRAY ||
+        TopConstEq(from, to))
+        return;
+    auto elem = from->arr->sub;
+    if (!LinksInto(elem, elem)) return;
+    Error(n, cat("receiving a value of type ", TypeStr(from), " as ", TypeStr(to),
+                 " keeps only its live elements, while an element may hold a self-relative "
+                 "link to a slot past its length (§5.3); receive it as a limited array"));
+}
+
 // Whether a and b may be one type up to qualifiers and storage forms: of
 // one kind, the same struct or enum, integers of one width (a varint loads
 // as any), floats of one width, arrays of one kind of such elements.
@@ -1393,6 +1498,8 @@ inline void TypeCheck::ShrinkScanVars(const function<void(VarDef *)> &f) {
     vector<bool> seen(frames.size(), false);
     for (auto fi = (int)frames.size() - 1; fi >= 0; fi--) {
         LexicalVars(fi, &seen, f);
+        auto nf = NamedFrames(fi, frames[fi].spec);
+        for (auto i = (int)nf.size() - 1; i >= 0; i--) LexicalVars(nf[i], &seen, f);
         if (!frames[fi].isfunval) break;
     }
 }
@@ -1701,9 +1808,9 @@ inline string TypeCheck::ReadBackWhy(const Roots &r) {
 
 // Whether a value of type t holds an `of` by value, at any depth.
 inline bool TypeCheck::HoldsByValue(TypeExpr *t, TypeExpr *of, vector<TypeExpr *> &open) {
-    if (TypeEq(t, of)) return true;
+    if (TopConstEq(t, of) || LoadedTypeEq(t, of)) return true;
     for (auto o : open)
-        if (TypeEq(o, t)) return false;
+        if (TopConstEq(o, t)) return false;
     open.push_back(t);
     auto holds = t->kind == TY_ARRAY ? HoldsByValue(t->arr->sub, of, open)
                                      : AnyField(t, [&](TypeExpr *ft) {
@@ -1719,9 +1826,10 @@ inline bool TypeCheck::HoldsByValue(TypeExpr *t, TypeExpr *of, vector<TypeExpr *
 // something else, makes more.
 inline int TypeCheck::ElemArrayPlaces(TypeExpr *t, TypeExpr *of) {
     vector<TypeExpr *> open;
-    if (TypeEq(t, of)) return 2;
+    if (TopConstEq(t, of) || LoadedTypeEq(t, of)) return 2;
     if (t->kind == TY_ARRAY) {
-        if (!TypeEq(t->arr->sub, of)) return HoldsByValue(t->arr->sub, of, open) ? 2 : 0;
+        if (!TopConstEq(t->arr->sub, of) && !LoadedTypeEq(t->arr->sub, of))
+            return HoldsByValue(t->arr->sub, of, open) ? 2 : 0;
         return AnyField(of, [&](TypeExpr *ft) { return HoldsByValue(ft, of, open); }) ? 2 : 1;
     }
     auto n = 0;
@@ -1737,7 +1845,7 @@ inline bool TypeCheck::OneArrayOf(VarDef *r, TypeExpr *elem) {
     if (!r) return false;
     if (r->type) return ElemArrayPlaces(r->type, elem) == 1;
     for (auto e : r->onearray)
-        if (TypeEq(e, elem)) return true;
+        if (TopConstEq(e, elem) || LoadedTypeEq(e, elem)) return true;
     return false;
 }
 
@@ -1748,16 +1856,17 @@ inline bool TypeCheck::OneArrayOf(VarDef *r, TypeExpr *elem) {
 inline void TypeCheck::ArrayElemsReached(TypeExpr *t, vector<TypeExpr *> &out,
                                          vector<TypeExpr *> &open) {
     for (auto o : open)
-        if (TypeEq(o, t)) return;
+        if (TopConstEq(o, t)) return;
     open.push_back(t);
     if (t->kind == TY_REF) {
         ArrayElemsReached(LoadType(t->ref->sub), out, open);
     } else if (t->kind == TY_SLICE) {
         ArrayElemsReached(t->sub, out, open);
     } else if (t->kind == TY_ARRAY) {
+        auto sub = ast.PlainOf(t->arr->sub);
         auto seen = false;
-        for (auto e : out) seen = seen || TypeEq(e, t->arr->sub);
-        if (!seen) out.push_back(t->arr->sub);
+        for (auto e : out) seen = seen || TopConstEq(e, sub);
+        if (!seen) out.push_back(sub);
         ArrayElemsReached(t->arr->sub, out, open);
     } else {
         EachField(t, [&](TypeExpr *ft) { ArrayElemsReached(ft, out, open); });

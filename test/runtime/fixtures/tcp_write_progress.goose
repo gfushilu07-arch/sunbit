@@ -1,7 +1,7 @@
 import net;
 import task;
 
-async fn writer(peer: own net::Socket) {
+async fn writer(peer: linear net::Socket) {
     defer net::close(take peer);
     defer print("closed");
     match await net::write_some(peer, "abcd") {

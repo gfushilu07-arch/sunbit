@@ -54,6 +54,7 @@ add_executable(goose
     src/typecheck_types.h
     src/typecheck_exprs.h
     src/typecheck_flow.h
+    src/typecheck_linear.h
     src/typecheck_calls.h
     src/typecheck_builtins.h
     src/typecheck_nodes.h
@@ -223,6 +224,13 @@ endforeach()
 # Only generated/ belongs on the include path: a built bit would shadow <bit>.
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/jit_symbols.inc" CONTENT "${jit_symbols}" @ONLY)
 target_sources(goose PRIVATE src/jit_runtime.c src/jit_runtime.h)
+# goose run -g walks an abort's stack from inside this file's runtime
+# out to the program's frames by frame pointer (gs_jit_trace). MSVC's
+# frames are unwound with their unwind data instead.
+if(NOT MSVC)
+    set_source_files_properties(src/jit_runtime.c PROPERTIES
+        COMPILE_OPTIONS -fno-omit-frame-pointer)
+endif()
 set_property(TARGET goose PROPERTY C_STANDARD 11)
 
 # The blessed packages GOOSE_BUILTIN_LIBS names (src/blessed.txt; `all`, or

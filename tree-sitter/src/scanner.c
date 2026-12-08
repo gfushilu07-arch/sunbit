@@ -9,7 +9,7 @@
 #include <wctype.h>
 
 enum TokenType {
-    BLOCK_COMMENT, CORO_OPEN, FN_OPEN, FN_CLOSE, YIELD, ASYNC_OPEN, AWAIT, STREAM_OPEN,
+    BLOCK_COMMENT, CORO_OPEN, FN_OPEN, FN_CLOSE, YIELD, ASYNC_OPEN, AWAIT, STREAM_OPEN, RETURN_FROM, FROM_NAME,
 };
 
 // Suspension keywords belong to the outer function body. A nested ordinary
@@ -29,6 +29,45 @@ unsigned tree_sitter_goose_external_scanner_serialize(void* payload, char* buffe
 void tree_sitter_goose_external_scanner_deserialize(void* payload, const char* buffer, unsigned length) {
     if (length == sizeof(FunctionContext)) memcpy(payload, buffer, length);
     else memset(payload, 0, sizeof(FunctionContext));
+}
+
+static bool is_ident_start(int32_t c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+static bool is_ident_char(int32_t c) { return is_ident_start(c) || (c >= '0' && c <= '9'); }
+
+// Whether a name follows: an identifier or `::`. `as` is a keyword, which
+// `return from as i64` casts a variable `from` with.
+static bool name_follows(TSLexer* lexer) {
+    while (iswspace(lexer->lookahead))
+        lexer->advance(lexer, false);
+    if (lexer->lookahead == ':') {
+        lexer->advance(lexer, false);
+        return lexer->lookahead == ':';
+    }
+    if (!is_ident_start(lexer->lookahead))
+        return false;
+    unsigned len = 0;
+    bool as = true;
+    for (; is_ident_char(lexer->lookahead); len++) {
+        as = as && len < 2 && lexer->lookahead == "as"[len];
+        lexer->advance(lexer, false);
+    }
+    return !(as && len == 2);
+}
+
+static bool scan_from(TSLexer* lexer, const bool* valid_symbols) {
+    for (const char* p = "from"; *p; p++) {
+        if (lexer->lookahead != *p)
+            return false;
+        lexer->advance(lexer, false);
+    }
+    if (is_ident_char(lexer->lookahead))
+        return false;
+    lexer->mark_end(lexer);
+    lexer->result_symbol = name_follows(lexer) ? RETURN_FROM : FROM_NAME;
+    return valid_symbols[lexer->result_symbol];
 }
 
 bool tree_sitter_goose_external_scanner_scan(void* payload, TSLexer* lexer, const bool* valid_symbols) {
@@ -69,6 +108,8 @@ bool tree_sitter_goose_external_scanner_scan(void* payload, TSLexer* lexer, cons
             return true;
         }
     }
+    if (lexer->lookahead == 'f' && valid_symbols[RETURN_FROM])
+        return scan_from(lexer, valid_symbols);
     if (!valid_symbols[BLOCK_COMMENT]) return false;
     if (lexer->lookahead != '/')
         return false;

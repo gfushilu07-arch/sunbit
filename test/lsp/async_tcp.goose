@@ -8,5 +8,5 @@ async fn listen() {
 }
 fn main() { print(task::run(listen())); }
 
-// lsp: hover 5:46 "listener: own net::Listener"
+// lsp: hover 5:46 "listener: linear net::Listener"
 // lsp: definition 5:46 -> 5:16

@@ -399,6 +399,7 @@ inline void CodeGen::ResetFnState() {
     fieldviews.clear();
     vstk.clear();
     vpool.clear();
+    cursors.clear();
     poolbases.clear();
     fvptr.clear();
     fnused.clear();
@@ -427,6 +428,14 @@ inline string CodeGen::EnsureEr(FnSpec *sp) {
     auto rt = sp->rets.size() == 1 ? sp->rets[0] : nullptr;
     auto ok = rt && rt->kind == TY_ARRAY && rt->arr->akind == A_VAR && sp->body &&
               !fromids.count(sp) && !sp->relnamedresult;
+    // A named variable array holding self-relative references cannot be
+    // copied into the run (DetectNrvo): the caller takes the value form,
+    // built in place, and slides its prefix out, which moves every link
+    // together with what it points at.
+    if (ok)
+        if (auto vd = NamedResult(sp->body, sp->sf, 1, 0);
+            vd && vd->type && !IsResz(vd->type) && HasSelfRelRef(vd->type))
+            ok = false;
     if (!ok) return ernames[sp] = "";
     auto name = Unique(cat(sinfo[sp].cname, "_er"));
     ernames[sp] = name;
@@ -679,10 +688,7 @@ inline void CodeGen::EmitSpec(FnSpec *sp, bool er) {
     if (topcap)
         for (auto fv : curinfo->freevars)
             if (fv->type && IsResz(fv->type) && !fv->reusable) capstkexprs.insert(vstk[fv]);
-    // In the element-run form named results are not built at the
-    // destination: the callee-side copy at return is the specified cost
-    // of operating on the whole value first (§7.3).
-    if (!er) DetectNrvo(sp);
+    DetectNrvo(sp, er);
     if (fromids.count(sp)) {
         // This is a long-distance return target with nonfixed returns:
         // record our destinations for in-flight values (§7.9).
@@ -1064,7 +1070,7 @@ inline void CodeGen::EmitProgramInit() {
             stackown[caller] = std::max(stackown[caller], site.offset + (int)callbackneed);
         BoundStacks();
     }
-    auto mainstacks = ProgramStacks(MainRoots());
+    auto mainstacks = ProgramStacks(MainRoots(), true);
     auto mainsf = ast.MainFunction();
     CheckStackLimit("the main program", mainstacks, mainsf ? mainsf->line : Line {});
     int64_t workerregions = 0;
