@@ -24,6 +24,10 @@ on:
       - "v[0-9]+.[0-9]+*"
   workflow_dispatch:
     inputs:
+      compare_previous:
+        description: Rebuild original locked projects on the accepted snapshot-9e1eecd before and after upgrade
+        type: boolean
+        default: false
       require_windows_gpu:
         description: Fail Windows acceptance if any graphics sample is skipped
         type: boolean
@@ -226,6 +230,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix: *release_platforms
@@ -234,6 +239,12 @@ jobs:
         with:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /docs/trials/bytecount/
+            /test/project_lsp.py
+            /test/lsp_protocol.py
+            /test/release_preview.py
+            /test/codegen/async_bundle_cleanup.goose
+            /test/expected/async_bundle_cleanup.out
             /test/release_project.py
             /test/release_target.py
             /test/release_package_scopes.py
@@ -261,13 +272,29 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Download the accepted rollback toolchain
+        if: inputs.compare_previous
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48226504386
+          name: sunbit-snapshot-9e1eecd-${{ matrix.platform }}
+          path: rollback
       - name: Create, test and build offline from the downloaded toolchain
         env:
           VERSION: ${{ needs.build.outputs.version }}
-        run: >-
-          python test/release_project.py --assets dist
-          --platform ${{ matrix.platform }} --version "${VERSION}" --require-threaded-jit --require-package-scopes
-          --upgrade-from previous/examples
+          TARGET: ${{ matrix.platform }}
+          COMPARE_PREVIOUS: ${{ inputs.compare_previous }}
+        run: |
+          extra=()
+          if [[ "$COMPARE_PREVIOUS" == true ]]; then
+            ext=.tar.gz
+            if [[ "$TARGET" == windows-x64 ]]; then ext=.zip; fi
+            extra+=(--previous-archive "rollback/sunbit-snapshot-9e1eecd-$TARGET$ext")
+          fi
+          python test/release_project.py --assets dist --platform "$TARGET" --version "$VERSION" \
+            --require-threaded-jit --require-package-scopes --require-preview \
+            --upgrade-from previous/examples "${extra[@]}"
         shell: bash
 
   release:

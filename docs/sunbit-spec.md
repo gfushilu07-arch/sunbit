@@ -4,6 +4,8 @@ Sunbit 是基于 Goose 开发的独立系统语言，工具链命令为 **`bit`*
 
 同时通过源码 CI 和四平台下载件验收的首个 `linear` 工具链为 `snapshot-80ce965`。[候选与逐平台摘要](design/sunbit-project-packages.md#snapshot-80ce965-四平台候选验收)
 
+当前候选的兼容范围、上一候选的升级与回退操作，以及 v1 仍待界定的契约见 [v1 稳定化评审](design/sunbit-v1-review.md)。
+
 ## 宿主句柄、包格式 3 与多线程 JIT 的最低候选
 
 需要以下功能的工程，应使用 `snapshot-9e1eecd` 或更新的已验收工具链。这是首次在 Windows x64、Linux x64、macOS arm64 和 macOS x64 的下载件上一起验证这些功能的候选。[下载、摘要和原锁离线重建](design/sunbit-project-packages.md#snapshot-9e1eecd-四平台候选验收)

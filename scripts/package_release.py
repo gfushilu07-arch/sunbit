@@ -240,6 +240,8 @@ def stage_release(build, config, exe, suffix, out):
 
     copy_tracked("stdlib", out)
     copy_tracked("docs", out)
+    # Offline evidence linked from the packaged sumcheck and v1 review guides.
+    copy_tracked("bench/sumcheck", out, skip=("compare.py",))
     copy_tracked("samples", out, skip=SAMPLES_HARNESS)
     for rel in ("README.md", "LICENSE", "docs/sunbit-spec.md", "docs/design/sunbit-direction.md",
                 "vscode/sunbit-language.vsix", "vscode/README.md", "vscode/LICENSE",

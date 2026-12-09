@@ -400,8 +400,10 @@ def check_trial_diagnostics(bit, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
+    parser.add_argument("--trial-only", action="store_true", help="run the offline CLI/LSP diagnostic trial only")
     args = parser.parse_args()
     with TemporaryDirectory() as tmp:
-        check(args.exe.resolve(), Path(tmp).resolve())
+        if not args.trial_only:
+            check(args.exe.resolve(), Path(tmp).resolve())
         check_trial_diagnostics(args.exe.resolve(), Path(tmp).resolve())
     print("Sunbit project LSP checks passed")

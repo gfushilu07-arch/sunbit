@@ -169,7 +169,7 @@ fn main() {
           "selected JIT tests reported pass and exit 37", flush=True)
 
 
-def check_upgrade(bit, work, examples, target, env):
+def check_upgrade(bit, work, examples, target, env, *, previous_bit=None, source_version="snapshot-80ce965"):
     from packidx_cli import make_index
     work.mkdir()
     # Original locks shipped in snapshot-80ce965, independently of the candidate under test.
@@ -192,25 +192,32 @@ def check_upgrade(bit, work, examples, target, env):
         lock = project / "bit.lock"
         original = lock.read_bytes()
         if hashlib.sha256(original).hexdigest() != locks[name]:
-            raise ValueError(f"{name}: original lock differs from snapshot-80ce965")
-        cache = str(work / (name + "-cache"))
-        binary = work / ("rebuilt-" + name + bit.suffix)
-        run([bit, "build", "--locked", "--offline", "-O2", "-o", binary], project,
-            dict(env, SUNBIT_HOME=cache, GOOSE_HOME=cache))
-        check_release_target(binary, target)
-        if lock.read_bytes() != original:
-            raise ValueError(f"{name}: offline build changed the original lock")
-        observed = []
-        for args, expected in queries:
-            result = run([binary, *args], work, standalone_environment())
-            if result.stdout.splitlines() != expected or result.stderr:
-                raise ValueError(f"{name}: expected {expected!r} for {args}, got {result}")
-            observed.extend(result.stdout.decode("ascii").splitlines())
-        print(f"Upgrade from snapshot-80ce965: {name} = {', '.join(observed)}, lock SHA-256 {locks[name]}", flush=True)
+            raise ValueError(f"{name}: unexpected original lock in {source_version}")
+        stages = [("upgrade", bit)]
+        if previous_bit:
+            stages = [("baseline", previous_bit), *stages, ("rollback", previous_bit)]
+        sources = [project / "bit.project", *project.rglob("*.goose")]
+        originals = {p: p.read_bytes() for p in sources}
+        for stage, compiler in stages:
+            cache = str(work / f"{name}-{stage}-cache")
+            binary = work / (f"{stage}-{name}" + bit.suffix)
+            run([compiler, "build", "--locked", "--offline", "-O2", "-o", binary], project,
+                dict(env, SUNBIT_HOME=cache, GOOSE_HOME=cache))
+            check_release_target(binary, target)
+            if lock.read_bytes() != original or any(p.read_bytes() != data for p, data in originals.items()):
+                raise ValueError(f"{stage} changed the original {name} source, manifest or lock")
+            observed = []
+            for args, expected in queries:
+                result = run([binary, *args], work, standalone_environment())
+                if result.stdout.splitlines() != expected or result.stderr:
+                    raise ValueError(f"{name}: expected {expected!r} for {args}, got {result}")
+                observed.extend(result.stdout.decode("ascii").splitlines())
+            print(f"{stage.capitalize()} from {source_version}: {name} = {', '.join(observed)}, "
+                  f"lock SHA-256 {locks[name]}", flush=True)
 
 
 def exercise(package, work, assets, target, version, digests, require_threaded_jit, require_package_scopes,
-             upgrade_from):
+             upgrade_from, require_preview=False, previous_archive=None):
     suffix = ".exe" if target == "windows-x64" else ""
     bit = package / ("bit" + suffix)
     check_release_target(bit, target)
@@ -227,6 +234,23 @@ def exercise(package, work, assets, target, version, digests, require_threaded_j
     if not identity.startswith(f"Sunbit {version} ("):
         raise ValueError(f"expected Sunbit {version}, got {identity}")
     print(identity, flush=True)
+    if previous_archive:
+        from release_preview import previous_package
+        old = previous_package(previous_archive, work, target)
+        previous_bit = old / bit.name
+        check_release_target(previous_bit, target)
+        previous_id = run([previous_bit, "version"], work, env)
+        if not previous_id.stdout.startswith(b"Sunbit snapshot-9e1eecd (") or previous_id.stderr:
+            raise ValueError(f"unexpected rollback compiler: {previous_id}")
+        check_upgrade(bit, work / "roundtrip", old / "examples", target, env,
+                      previous_bit=previous_bit, source_version="snapshot-9e1eecd")
+    if require_preview:
+        for member in ("docs/design/sunbit-v1-review.md", "bench/sumcheck/README.md",
+                       "bench/sumcheck/macos-arm64.json", "bench/sumcheck/windows-x64.json"):
+            if not (package / member).is_file():
+                raise ValueError(f"missing offline preview documentation: {member}")
+        from release_preview import check_preview
+        check_preview(bit, work, env, target, run)
     if upgrade_from:
         check_upgrade(bit, work / "upgrade", upgrade_from, target, env)
     if require_threaded_jit or require_package_scopes:
@@ -315,6 +339,9 @@ def exercise(package, work, assets, target, version, digests, require_threaded_j
     if result.stdout.splitlines() != expected or result.stderr:
         raise ValueError(f"standalone sumcheck: {result.stdout!r}, {result.stderr!r}")
     print(result.stdout.decode().strip(), flush=True)
+    if require_preview:
+        from release_preview import check_parallel_sumcheck
+        check_parallel_sumcheck(app, assets, work, runtime_env, expected, run)
     if selection:
         check_selected_archive(app, assets, work, archive_name(version, target), runtime_env)
 
@@ -330,6 +357,9 @@ def main():
                         help="require format 3 locks, signed registry selection and linear handle bundles")
     parser.add_argument("--upgrade-from", type=Path, metavar="EXAMPLES",
                         help="rebuild logq and packidx from the original snapshot-80ce965 examples directory")
+    parser.add_argument("--require-preview", action="store_true",
+                        help="require ordered parallel checksums, pre-await bundle unpacking and CLI/LSP parity")
+    parser.add_argument("--previous-archive", type=Path, help="verified snapshot-9e1eecd archive for upgrade and rollback")
     args = parser.parse_args()
     assets = args.assets.resolve()
     digests = check_assets(assets, args.version)
@@ -344,7 +374,7 @@ def main():
                 src.extractall(work, filter="data")
         package = work / f"sunbit-{args.version}-{args.platform}"
         exercise(package, work, assets, args.platform, args.version, digests,
-                 args.require_threaded_jit, args.require_package_scopes, args.upgrade_from)
+                 args.require_threaded_jit, args.require_package_scopes, args.upgrade_from, args.require_preview, args.previous_archive)
 
 
 if __name__ == "__main__":
