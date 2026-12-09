@@ -186,10 +186,31 @@ native and JIT backends without a `no-jit` marker.
 
 ### The sanitizer profile
 
-The ASan/UBSan profile exercises native builds. TinyCC emits uninstrumented
-machine code. Sanitizer coverage of the host's JIT cleanup after the last
-worker returns remains a separate test. A threaded process exit uses the
-process teardown described under [Threads](#threads).
+On Linux, `SUNBIT_SANITIZE_HOST` builds both the C++ driver and
+`src/jit_runtime.c` with ASan and UBSan. TinyCC still emits uninstrumented
+machine code. Its calls into the hosted runtime exercise instrumented C and
+the sanitizer's allocator. Checks on individual loads and stores in guest
+code require the existing native sanitizer profile.
+
+The [host test](../../test/jit_host_sanitize.py) uses a test-only `atexit`
+callback to distinguish a normal return after all joins from immediate exit
+with a live worker, even when both return status zero. LeakSanitizer can check
+unreachable allocations at normal exit. The threaded `_Exit` path skips exit
+handlers, so its tests cover output, status and bounded termination. They
+make no claim about leak detection at that boundary. See the [Linux build
+commands](../testing.md#checking-threaded-jit-host-cleanup) and
+[SUNB-6](https://multica.ai/sunbit/issues/01a25588-be76-7555-903f-08e19d4aeb60).
+
+The checks follow [LLVM 18.1.8's Linux leak checker](https://github.com/llvm/llvm-project/blob/llvmorg-18.1.8/compiler-rt/lib/lsan/lsan_common_linux.cpp)
+and the [vendored TinyCC loader](https://github.com/TinyCC/tinycc/blob/0fb54300b56512754221d80adda85ddb9815bceb/tccrun.c).
+Only the host target needs extra compiler flags. The test adds no dependency to a shipped toolchain.
+
+On Ubuntu 22.04 x86-64 (WSL), Clang 18.1.8 passed three consecutive host
+runs. Two joined workers returned 22 and 14. Of 300 contained workers, 200
+returned and 100 reported an abort. Four producers delivered 800 messages
+with a sum of 79,600 and left four more queued at shutdown. The corresponding
+native executables produced the same output and exit codes. In a separate
+run the complete native sanitizer profile passed with its normal no-GPU skips.
 
 ### Backtraces and bounds checking
 

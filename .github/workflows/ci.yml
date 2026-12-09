@@ -157,15 +157,18 @@ jobs:
       # no-physics paths, where those tests still typecheck and generate C.
       # The sanitizer profile exercises instrumented native programs.
 
-      # Instrument the C++ compiler as well as the C it emits. -O1 keeps
-      # useful sanitizer stacks and compiler build time modest.
+      # Instrument the C++ driver and its native C JIT runtime. TinyCC's
+      # generated code is exercised separately from instrumented native code.
       - name: Configure instrumented compiler
         run: >-
           cmake -S . -B build-sanitize -DCMAKE_BUILD_TYPE=Debug
-          -DCMAKE_CXX_FLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all"
+          -DSUNBIT_SANITIZE_HOST=ON
 
       - name: Build instrumented compiler
         run: cmake --build build-sanitize --parallel 2
+
+      - name: Check threaded JIT host cleanup and process exits
+        run: python test/jit_host_sanitize.py --exe build-sanitize/bit
 
       - name: Test compiler, generated C, runtime lifecycle and samples
         run: python test/run_tests.py --exe build-sanitize/goose --profile sanitize --cc clang

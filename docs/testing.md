@@ -285,13 +285,33 @@ the program reports about its own readbacks, and decodes the screenshots the
 program saves (under the package's `build/gfx-window/`) to check them for
 detail and compare them across runs.
 
-The sanitizer profile exercises native programs. TinyCC emits uninstrumented
-machine code. An explicit `no-jit` marker on
+The native sanitizer profile exercises generated C. A separate check runs
+TinyCC programs inside the instrumented host. An explicit `no-jit` marker on
 a fixture's first line skips its in-process run. Worker and typed queue
 fixtures run against both backends. Prefer portable assertions to skipping a backend;
 the math tests allow small rounding differences in transcendental results.
 See `docs/design/jit_backend.md` for the backend's remaining limitations and
 possible solutions.
+
+### Checking threaded JIT host cleanup
+
+From the repository root on Linux, use Clang, CMake 3.27 or newer, Python 3 and `nm`.
+
+```sh
+CC=clang CXX=clang++ cmake -S . -B build-sanitize -DCMAKE_BUILD_TYPE=Debug -DSUNBIT_SANITIZE_HOST=ON
+cmake --build build-sanitize --target bit --parallel 2
+python3 test/jit_host_sanitize.py --exe build-sanitize/bit --cc clang
+```
+
+The test checks the driver and runtime object files separately for ASan and
+UBSan references. For a different CMake layout, use `--objects-dir` with
+the directory containing the target's `main.cpp.o` and `jit_runtime.c.o`.
+The test enables leak detection for runs that return to the host, including
+contained worker aborts and messages left in a queue after the last join.
+A separate process runs each fixture. With live workers it checks bounded
+termination and the expected exit code. A sanitizer report fails the test
+even when the guest is expected to abort. For instrumented guest memory
+accesses, run the native sanitizer profile described above.
 
 ## Expected output and diagnostics
 

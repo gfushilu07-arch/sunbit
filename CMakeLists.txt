@@ -224,6 +224,12 @@ endforeach()
 # Only generated/ belongs on the include path: a built bit would shadow <bit>.
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/jit_symbols.inc" CONTENT "${jit_symbols}" @ONLY)
 target_sources(goose PRIVATE src/jit_runtime.c src/jit_runtime.h)
+option(SUNBIT_SANITIZE_HOST "Instrument the Linux compiler and its hosted JIT runtime with ASan and UBSan" OFF)
+if(SUNBIT_SANITIZE_HOST)
+    target_compile_options(goose PRIVATE -O1 -g -fsanitize=address,undefined
+        -fno-omit-frame-pointer -fno-sanitize-recover=all)
+    target_link_options(goose PRIVATE -fsanitize=address,undefined)
+endif()
 # goose run -g walks an abort's stack from inside this file's runtime
 # out to the program's frames by frame pointer (gs_jit_trace). MSVC's
 # frames are unwound with their unwind data instead.
