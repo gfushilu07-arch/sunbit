@@ -67,6 +67,11 @@ def check_countd_rollback(previous_bit, bit, original, current, work, env, targe
     project.mkdir(parents=True)
     names = ("main.goose", "bit.project", "bit.lock")
     baseline = {name: (original / name).read_bytes() for name in names}
+    # Original finite project from 8bf32123. A different but valid lock can
+    # survive all three builds unchanged and still invalidate the comparison.
+    lock_digest = hashlib.sha256(baseline["bit.lock"]).hexdigest()
+    if lock_digest != "bb4893aaa66aa218b94caee6b75cc9577f296ec6966b256091ee47b0c65c2586":
+        raise ValueError("countd: unexpected original lock")
     for name in names:
         shutil.copyfile(original / name, project / name)
     if previous_version == "snapshot-97d00b2":
@@ -78,17 +83,20 @@ def check_countd_rollback(previous_bit, bit, original, current, work, env, targe
             raise ValueError(f"unexpected old countd diagnostic: {result.stderr!r}")
     for stage, compiler in (("baseline", previous_bit), ("upgrade", bit), ("rollback", previous_bit)):
         app = work / (stage + bit.suffix)
+        cache = str(work / (stage + "-cache"))
         run([compiler, "build", "--project", project / "bit.project", "--locked", "--offline",
-             "-O2", "-o", app], work, env)
+             "-O2", "-o", app], work, dict(env, SUNBIT_HOME=cache, GOOSE_HOME=cache))
         check_release_target(app, target)
-        with server([app, "1"], work, standalone_environment()) as (proc, address):
+        with server([app, "3"], work, standalone_environment()) as (proc, address):
+            request(address, [], 0)
             request(address, [b"before", b" and after"], 16)
+            request(address, [bytes(range(256)), b"\xff"], 257)
             out, err = proc.communicate(timeout=15)
-            if (proc.returncode, out.splitlines(), err) != (0, [b"STOP 1 0"], b""):
+            if (proc.returncode, out.splitlines(), err) != (0, [b"STOP 3 0"], b""):
                 raise ValueError(f"countd {stage}: {proc.returncode}, {out!r}, {err!r}")
         if any((project / name).read_bytes() != data for name, data in baseline.items()):
             raise ValueError(f"countd {stage} changed its original project")
-        print(f"countd {stage}: reply 16, STOP 1 0, lock {hashlib.sha256(baseline['bit.lock']).hexdigest()}", flush=True)
+        print(f"countd {stage}: replies 0, 16, 257, STOP 3 0, lock {lock_digest}", flush=True)
 
 
 def check_preview(bit, work, env, target, run):
