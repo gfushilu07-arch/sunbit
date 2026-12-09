@@ -3,7 +3,8 @@ import file;
 import os;
 import sha256;
 
-let usage = "usage: sumcheck [--only NAME] [MANIFEST]\n";
+let usage = "usage: sumcheck [--jobs N] [--only NAME] [MANIFEST]\n";
+const max_jobs = 64;
 const record_limit = 8192;
 let newline = byte_set("\n");
 
@@ -55,9 +56,13 @@ fn decode_record(line: const u8[:], expected: u8[32]&) -> bool {
     return true;
 }
 
-fn check_file(directory: const u8[:], name: const u8[:], expected: u8[32]) -> i64 {
-    match file::open_reader(str(directory, name)) {
-        OpenError error => { write_stderr(str("sumcheck: ", name, ": cannot open (", error, ")\n")); },
+enum Verdict { Verified, Mismatch, OpenError { code: i64 }, ReadError, CloseError { code: i64 } }
+struct Work { slot: i64, expected: u8[32], path: u8[] }
+struct Finished { slot: i64, verdict: Verdict }
+
+fn hash_file(path: const u8[:], expected: u8[32]) -> Verdict {
+    match file::open_reader(path) {
+        OpenError error => { return Verdict.OpenError { code: error }; },
         Opened reader => {
             var state = sha256::init();
             var bytes: u8[>..] = [];
@@ -69,16 +74,39 @@ fn check_file(directory: const u8[:], name: const u8[:], expected: u8[32]) -> i6
                 sha256::update(state, bytes);
             }
             let closed = file::close(take reader);
-            if n < 0 { write_stderr(str("sumcheck: ", name, ": read failed\n")); }
-            else if closed != 0 { write_stderr(str("sumcheck: ", name, ": close failed (", closed, ")\n")); }
-            else if sha256::digest(state) == expected { write_stdout(str(name, ": OK\n")); return 0; }
+            if n < 0 { return Verdict.ReadError; }
+            if closed != 0 { return Verdict.CloseError { code: closed }; }
+            if sha256::digest(state) == expected { return Verdict.Verified; }
+            return Verdict.Mismatch;
         },
+    }
+}
+
+fn report(name: const u8[:], verdict: Verdict) -> i64 {
+    match verdict {
+        Verified => { write_stdout(str(name, ": OK\n")); return 0; },
+        Mismatch => {},
+        OpenError error => { write_stderr(str("sumcheck: ", name, ": cannot open (", error.code, ")\n")); },
+        ReadError => { write_stderr(str("sumcheck: ", name, ": read failed\n")); },
+        CloseError error => { write_stderr(str("sumcheck: ", name, ": close failed (", error.code, ")\n")); },
     }
     write_stdout(str(name, ": FAILED\n"));
     return 1;
 }
 
-fn check_manifest(reader: linear file::Reader, manifest: const u8[:], directory: const u8[:], only: const u8[:]) -> i64 {
+thread_fn hash_worker() {
+    loop {
+        let work = qget<Work>();
+        if work.slot < 0 { return; }
+        let result = hash_file(work.path, work.expected);
+        qput(Finished { slot: work.slot, verdict: result });
+    }
+}
+
+// A slot is reused only after the main thread reports it in manifest order.
+struct Slot { ready: bool, verdict: Verdict, length: i64, name: u8[record_limit - 66] }
+
+fn check_manifest(reader: linear file::Reader, manifest: const u8[:], directory: const u8[:], only: const u8[:], jobs: i64) -> i64 {
     var bytes: u8[>..] = [];
     var line:  u8[>..] = [];
     var number = 1;
@@ -86,31 +114,67 @@ fn check_manifest(reader: linear file::Reader, manifest: const u8[:], directory:
     var found = false;
     var selected: u8[32] = [0; 32];
 
-    fn check_line(record: const u8[:]) -> i64 {
+    var slots: Slot[>..] = [];
+    var workers: i64[>..] = [];
+    var head = 0;
+    var pending = 0;
+
+    fn receive() {
+        let done = qget<Finished>();
+        slots[done.slot].verdict = done.verdict;
+        slots[done.slot].ready = true;
+        while pending > 0 && slots[head].ready {
+            let value = report(slots[head].name[..slots[head].length], slots[head].verdict);
+            status = max(status, value);
+            slots[head].ready = false;
+            head = (head + 1) % jobs;
+            pending--;
+        }
+    }
+    fn drain() { while pending > 0 { receive(); } }
+    fn submit(name: const u8[:], expected: u8[32]) {
+        if jobs == 1 {
+            let result = hash_file(str(directory, name), expected);
+            status = max(status, report(name, result));
+            return;
+        }
+        while pending == jobs { receive(); }
+        if workers.len <= pending { workers.push(thread_spawn(hash_worker)); }
+        let tail = (head + pending) % jobs;
+        // Grow the ring on first use of each index; a short manifest needs
+        // only its actual slots even if the caller requested a large pool.
+        if tail == slots.len { slots.push(default<Slot>()); }
+        slots[tail].length = name.len;
+        copy_from(slots[tail].name[..name.len], name);
+        qput(Work { slot: tail, expected: expected, path: str(directory, name) });
+        pending++;
+    }
+
+    fn check_line(record: const u8[:]) {
         var expected: u8[32] = [0; 32];
         if record.len > record_limit || !decode_record(record, expected) {
+            drain();
             write_stderr(str("sumcheck: ", manifest, ":", number, ": invalid checksum record\n"));
-            return 2;
+            status = 2; return;
         }
         let name = record[66..];
-        if only.len == 0 { return check_file(directory, name, expected); }
+        if only.len == 0 { submit(name, expected); return; }
         if name == only {
             if found {
                 write_stderr(str("sumcheck: ", manifest, ":", number, ": duplicate entry for ", only, "\n"));
-                return 2;
+                status = 2; return;
             }
             selected = expected;
             found = true;
         }
-        return 0;
     }
 
     loop {
         bytes.resize(0, 0);
         let n = file::read_into(reader, bytes, 8192);
-        if n < 0 { write_stderr(str("sumcheck: ", manifest, ": read failed\n")); status = 2; break; }
+        if n < 0 { drain(); write_stderr(str("sumcheck: ", manifest, ": read failed\n")); status = 2; break; }
         if n == 0 {
-            if line.len != 0 { status = max(status, check_line(line)); }
+            if line.len != 0 { check_line(line); }
             else if number == 1 { write_stderr(str("sumcheck: ", manifest, ": empty manifest\n")); status = 2; }
             break;
         }
@@ -124,20 +188,23 @@ fn check_manifest(reader: linear file::Reader, manifest: const u8[:], directory:
             if lf < 0 { break; }
             var end = line.len;
             if end > 0 && line[end - 1] == '\r' { end -= 1; }
-            status = max(status, check_line(line[..end]));
+            check_line(line[..end]);
             line.resize(0, 0);
             number += 1;
             at += lf + 1;
         }
     }
+    drain();
+    for _ in workers { qput(Work { slot: -1, expected: [0; 32], path: "" }); }
+    for id in workers { thread_wait(id); }
     let closed = file::close(take reader);
     if closed != 0 { write_stderr(str("sumcheck: ", manifest, ": close failed (", closed, ")\n")); return 2; }
     if only.len == 0 || status != 0 { return status; }
     if !found { write_stderr(str("sumcheck: ", manifest, ": no entry for ", only, "\n")); return 1; }
-    return check_file(directory, only, selected);
+    return report(only, hash_file(str(directory, only), selected));
 }
 
-fn verify(manifest: const u8[:], only: const u8[:] = "") -> i64 {
+fn verify(manifest: const u8[:], only: const u8[:], jobs: i64) -> i64 {
     // Accept portable slash paths and Windows separators for the manifest argument.
     var path: u8[>..] = [];
     var prefix = 0;
@@ -151,24 +218,38 @@ fn verify(manifest: const u8[:], only: const u8[:] = "") -> i64 {
     }
     match file::open_reader(path) {
         OpenError error => { write_stderr(str("sumcheck: ", manifest, ": cannot open (", error, ")\n")); return 2; },
-        Opened reader => { return check_manifest(take reader, manifest, path[..prefix], only); },
+        Opened reader => { return check_manifest(take reader, manifest, path[..prefix], only, jobs); },
     }
 }
 
-fn main() {
+fn run() -> i64 {
     let argv = args();
-    var status = 0;
-    if argv.len == 2 && argv[1] == "--help" { write_stdout(usage); }
-    else if argv.len == 1 { status = verify("SHA256SUMS"); }
-    else if argv.len >= 2 && argv[1] == "--only" {
-        if argv.len < 3 || argv.len > 4 || !valid_name(argv[2]) { write_stderr(usage); status = 2; }
-        else {
-            let manifest: const u8[:] = if argv.len == 4 { argv[3] } else { "SHA256SUMS" };
-            status = verify(manifest, argv[2]);
-        }
+    if argv.len == 2 && argv[1] == "--help" { write_stdout(usage); return 0; }
+    var jobs = 1;
+    var have_jobs = false;
+    var only_arg = 0;
+    var i = 1;
+    while i < argv.len {
+        if argv[i] == "--jobs" {
+            if have_jobs || i + 1 >= argv.len { write_stderr(usage); return 2; }
+            let n, ok = parse_uint(argv[i + 1]);
+            if !ok || n < 1 || n > max_jobs { write_stderr(usage); return 2; }
+            jobs = n as i64;
+            have_jobs = true;
+        } else if argv[i] == "--only" {
+            if only_arg != 0 || i + 1 >= argv.len || !valid_name(argv[i + 1]) { write_stderr(usage); return 2; }
+            only_arg = i + 1;
+        } else { break; }
+        i += 2;
     }
-    else if argv.len == 2 { status = verify(argv[1]); }
-    else { write_stderr(usage); status = 2; }
+    if argv.len - i > 1 { write_stderr(usage); return 2; }
+    let manifest: const u8[:] = if i < argv.len { argv[i] } else { "SHA256SUMS" };
+    let only: const u8[:] = if only_arg != 0 { argv[only_arg] } else { "" };
+    return verify(manifest, only, jobs);
+}
+
+fn main() {
+    var status = run();
     if !flush_stdout_checked() { write_stderr("sumcheck: cannot write stdout\n"); status = 2; }
     if status != 0 { exit(status); }
 }

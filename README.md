@@ -32,6 +32,8 @@ object offsets in Git pack indexes. The [sumcheck project](examples/sumcheck/REA
 verifies assets listed in a release’s `SHA256SUMS` from any working directory.
 With a previously built verifier that lists `--only` in its help, run
 `sumcheck --only ARCHIVE SHA256SUMS` to check just the downloaded archive.
+Rebuild the verifier from the current source to check multiple archives with
+`sumcheck --jobs 4 SHA256SUMS`. Results follow manifest order.
 The [unpacked candidate guide](docs/packages.md#use-an-unpacked-candidate-for-a-new-project)
 covers creating a project, running its tests and building the verifier offline.
 
