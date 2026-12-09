@@ -39,14 +39,17 @@ covers creating a project, running its tests and building the verifier offline.
 
 ### Try a Sunbit candidate
 
-Use `snapshot-9e1eecd` for threaded `bit run` without a C compiler, moving
-host handles together, test-only dependencies, and signed package indexes with
-version ranges. Sign in to GitHub to download the archive for your platform.
-[Download the candidate](https://github.com/gfushilu07-arch/sunbit/actions/runs/48226504386) · [Archive digests and offline builds](docs/design/sunbit-project-packages.md#snapshot-9e1eecd-四平台候选验收)
+Sunbit has entered the 0.1 series. Fresh source builds report `0.1.0`.
+The verified download reports `snapshot-97d00b2`, which identifies the preview tested below.
+Use it for ordered parallel checksum verification, resource bundles unpacked
+before suspension, and project diagnostics shared by the CLI and standalone LSP.
+Sign in to GitHub to download the artifact for your operating system and CPU.
+[Download the candidate](https://github.com/gfushilu07-arch/sunbit/actions/runs/48278359755) · [Archive digests, compatibility and rollback](docs/design/sunbit-v1-review.md#snapshot-97d00b2-四平台验收).
+The [previous accepted toolchain](https://github.com/gfushilu07-arch/sunbit/actions/runs/48226504386) remains the rollback point for existing `linear` projects.
 
-Projects pinned to source that still uses `own` can use the previous candidate
+Projects pinned to source that still uses `own` can use `snapshot-da4dbf1`
 with its bundled standard library. Keep a copy of the original lock when migrating
-the dependency. [Previous candidate](https://github.com/gfushilu07-arch/sunbit/actions/runs/48005915321) · [Resource migration guide](docs/sunbit-spec.md#从旧资源签名迁移)
+the dependency. [Candidate for legacy resource syntax](https://github.com/gfushilu07-arch/sunbit/actions/runs/48005915321) · [Resource migration guide](docs/sunbit-spec.md#从旧资源签名迁移)
 
 From the new candidate’s **Artifacts**, download the toolchain for your operating system
 and CPU and the separate `SHA256SUMS` artifact. Extract both downloads. Compare
