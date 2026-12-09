@@ -5,6 +5,11 @@
 struct gs_uv_stop {
     gs_uv_pending pending;
     uv_signal_t watchers[2];
+#ifndef _WIN32
+    /* Indexed by initialized watcher. A signum of zero means start failed. */
+    struct sigaction prior[2];
+    int armed[2];
+#endif
     unsigned handles, sources;
     uint8_t seen, waiting, cancelled;
     uint64_t domain, job, serial;
@@ -32,6 +37,10 @@ static void gs_uv_stop_release(gs_uv_loop *host) {
     if (!stop->handles) free(stop);
     else for (unsigned i = 0; i < stop->handles; ++i) {
         uv_signal_stop(&stop->watchers[i]);
+#ifndef _WIN32
+        /* libuv resets the entire action to a plain SIG_DFL on last stop. */
+        if (stop->armed[i]) sigaction(stop->armed[i], &stop->prior[i], NULL);
+#endif
         uv_close((uv_handle_t *)&stop->watchers[i], gs_uv_stop_closed);
     }
     uv_sem_post(&gs_uv_stop_owner);
@@ -55,12 +64,12 @@ static int gs_uv_stop_enable(void *loop) {
     const int signals[] = { SIGINT, SIGTERM };
     /* libuv restores SIG_DFL on last unsubscribe. Do not replace a host's
        existing handler or turn an inherited ignore into a default action. */
+    struct sigaction dispositions[2];
     sigset_t mask;
     if (pthread_sigmask(SIG_SETMASK, NULL, &mask)) rc = UV_EINVAL;
     for (unsigned i = 0; !rc && i < 2; ++i) {
-        struct sigaction action;
-        if (sigaction(signals[i], NULL, &action)) rc = uv_translate_sys_error(errno);
-        else if (action.sa_handler != SIG_DFL || sigismember(&mask, signals[i])) sources &= ~(1u << i);
+        if (sigaction(signals[i], NULL, &dispositions[i])) rc = uv_translate_sys_error(errno);
+        else if (dispositions[i].sa_handler != SIG_DFL || sigismember(&mask, signals[i])) sources &= ~(1u << i);
     }
 #endif
     if (!rc && !sources) rc = UV_EBUSY;
@@ -71,13 +80,18 @@ static int gs_uv_stop_enable(void *loop) {
     stop->sources = sources;
     for (unsigned i = 0; i < 2; ++i) {
         if (!(sources & (1u << i))) continue;
-        uv_signal_t *h = &stop->watchers[stop->handles];
+        unsigned slot = stop->handles;
+        uv_signal_t *h = &stop->watchers[slot];
         rc = uv_signal_init(&host->loop, h);
         if (rc) break;
         ++stop->handles;
         h->data = stop;
         rc = uv_signal_start(h, gs_uv_stop_event, signals[i]);
         if (rc) break;
+#ifndef _WIN32
+        stop->armed[slot] = signals[i];
+        stop->prior[slot] = dispositions[i];
+#endif
     }
     if (rc) gs_uv_stop_release(host);
     return rc ? rc : (int)sources;

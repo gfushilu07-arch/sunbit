@@ -20,7 +20,7 @@
 
 沿用项目固定的 libuv 1.53.0 及已有的 I/O 等待、取消和完成回调。操作系统处理器不调用 Sunbit 代码。libuv 在事件循环上报告信号时设置已通知状态，执行器使用已有的请求编号唤醒等待者，取消时也会完成一次。外加的停止通知接口与原文件、TCP 驱动表分开，普通 I/O 不需要启用它。使用新增接口的源码需搭配同一版的编译器、标准库和静态后端。
 
-[libuv 的 Unix 实现](https://github.com/libuv/libuv/blob/v1.53.0/src/unix/signal.c) 在最后一个观察者移除时恢复默认处理方式。因此启用前检查宿主现有处理器。[Tokio 1.48 的 Unix 实现](https://github.com/tokio-rs/tokio/blob/tokio-1.48.0/tokio/src/signal/unix.rs) 说明首次注册对进程的持续影响，[Go 1.25 的 signal 包](https://github.com/golang/go/blob/go1.25.0/src/os/signal/doc.go) 将注册和停止通知区分开。Sunbit 的注册寿命随根执行器结束，适用于进程内的 `bit run`。JIT 沿用原有退出清理逻辑。应用强行终止进程不能获得有序退出保证。
+[libuv 的 Unix 实现](https://github.com/libuv/libuv/blob/v1.53.0/src/unix/signal.c) 在最后一个观察者移除时恢复默认处理方式。因此启用前检查宿主现有处理器，并保存成功订阅的每个信号的完整 [POSIX sigaction](https://pubs.opengroup.org/onlinepubs/9799919799/functions/sigaction.html)。解除后恢复原有标志和处理期间的屏蔽集合，即使原处理器是默认动作也一样。[Tokio 1.48 的 Unix 实现](https://github.com/tokio-rs/tokio/blob/tokio-1.48.0/tokio/src/signal/unix.rs) 说明首次注册对进程的持续影响，[Go 1.25 的 signal 包](https://github.com/golang/go/blob/go1.25.0/src/os/signal/doc.go) 将注册和停止通知区分开。Sunbit 的注册寿命随根执行器结束，适用于进程内的 `bit run`。JIT 沿用原有退出清理逻辑。应用强行终止进程不能获得有序退出保证。
 
 Windows 的 [libuv 信号支持](https://docs.libuv.org/en/v1.x/signal.html) 和 [GenerateConsoleCtrlEvent 文档](https://learn.microsoft.com/en-us/windows/console/generateconsolectrlevent) 明确区分 Ctrl+C 与可按进程组投递的 Ctrl+Break。验收在一次性控制台中发送 Ctrl+C，不会向开发者当前终端广播。
 

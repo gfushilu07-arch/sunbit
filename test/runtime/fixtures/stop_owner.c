@@ -32,6 +32,8 @@ int main(void) {
     assert(a && b && sigaction(SIGINT, &saved, NULL) == 0 && sigaction(SIGTERM, &saved, NULL) == 0);
     assert(stop->enable(a) < 0);  /* Neither host handler may be stolen. */
     saved.sa_handler = SIG_DFL;
+    sigaddset(&saved.sa_mask, SIGUSR1);
+    saved.sa_flags = SA_RESTART;
     assert(sigaction(SIGTERM, &saved, NULL) == 0);
     assert(sigprocmask(SIG_BLOCK, &signals, NULL) == 0 && stop->enable(a) < 0);
     assert(sigprocmask(SIG_UNBLOCK, &signals, NULL) == 0);
@@ -40,8 +42,17 @@ int main(void) {
     stop->io->close_loop(a);
     assert(sigaction(SIGINT, NULL, &other) == 0 && other.sa_handler == host_handler);
     assert(sigaction(SIGTERM, NULL, &other) == 0 && other.sa_handler == SIG_DFL);
-    assert(stop->enable(b) == 2);
+    assert((other.sa_flags & SA_RESTART) && sigismember(&other.sa_mask, SIGUSR1) == 1);
+    sigemptyset(&saved.sa_mask);
+    sigaddset(&saved.sa_mask, SIGUSR2);
+    saved.sa_flags = 0;
+    assert(sigaction(SIGINT, &saved, NULL) == 0);
+    assert(stop->enable(b) == 3);
     stop->io->close_loop(b);
+    assert(sigaction(SIGINT, NULL, &other) == 0 && other.sa_handler == SIG_DFL);
+    assert(!(other.sa_flags & SA_RESTART) && sigismember(&other.sa_mask, SIGUSR2) == 1);
+    assert(sigaction(SIGTERM, NULL, &other) == 0 && other.sa_handler == SIG_DFL);
+    assert((other.sa_flags & SA_RESTART) && sigismember(&other.sa_mask, SIGUSR1) == 1);
     puts("stop subscription released and host handler preserved");
     return 0;
 }
