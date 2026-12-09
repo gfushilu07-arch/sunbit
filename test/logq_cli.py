@@ -193,14 +193,16 @@ def main():
         if args.release_platform:
             shipped = args.project.resolve()
             snapshot = (shipped / "bit.lock").read_bytes()
-            subprocess.run([exe, "build", "--locked", "--offline", "-O2", "-o", standalone],
+            locked = deployed / ("locked-logq" + native.suffix)
+            subprocess.run([exe, "build", "--locked", "--offline", "-O2", "-o", locked],
                            cwd=shipped, env=build_env, check=True, timeout=120)
             assert (shipped / "bit.lock").read_bytes() == snapshot
-            check_release_target(standalone, target)
-            count += exercise([standalone], deployed, runtime_env)
+            check_release_target(locked, target)
+            count += exercise([locked], deployed, runtime_env)
         if args.native:
-            shutil.copy2(args.native, standalone)
-            count += exercise([standalone], deployed, runtime_env)
+            packaged = deployed / ("packaged-logq" + native.suffix)
+            shutil.copy2(args.native, packaged)
+            count += exercise([packaged], deployed, runtime_env)
         print(f"logq: {count} CLI checks passed")
 
 
