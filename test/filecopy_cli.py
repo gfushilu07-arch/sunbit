@@ -123,7 +123,8 @@ def check_filecopy(exe, base, cc, *, jit=True, extra=()):
         libs = tc.async_driver_link(exe, cc)
         generated = root / "program.c"
         wrapper = root / "probe.c"
-        wrapper.write_text(f'#include "{(FIXTURES / "file_handles.h").as_posix()}"\n#include "program.c"\n')
+        wrapper.write_text(f'#include "{(FIXTURES / "file_handles.h").as_posix()}"\n'
+                           '#define gs_uv_backend_token gs_test_file_backend\n#include "program.c"\n')
         trace = root / "handles.trace"
 
         def instrument(entry):
@@ -198,7 +199,9 @@ def check_filecopy(exe, base, cc, *, jit=True, extra=()):
             instrument(FIXTURES / "file_write_bounds.goose")
             injected("bounds", [], "+w -w", stdout=b"true Known { 0 }\n" * 4 + b"Completed { 0 }\n")
             instrument(REPO / "test/stdlib/host_handle_bundle.goose")
-            injected("bundle", [], "+a -a +a +b -b -a +a +b -b -a", stdout=b"-2\n7\n2\n")
+            expected = REPO / "test/expected/host_handle_bundle"
+            injected("bundle", [], expected.with_suffix(".trace").read_text(),
+                     stdout=expected.with_suffix(".out").read_text().encode())
             (root / "bounds").unlink()
             instrument(FIXTURES / "file_write_progress.goose")
             denied = f"failure {-errno.EACCES} ErrorKind.PermissionDenied"

@@ -236,6 +236,13 @@ jobs:
           sparse-checkout: |
             /test/release_project.py
             /test/release_target.py
+            /test/release_package_scopes.py
+            /test/public_registry.py
+            /test/stdlib/host_handle_bundle.goose
+            /test/expected/host_handle_bundle.out
+            /test/expected/host_handle_bundle.trace
+            /test/runtime/fixtures/file_handles.h
+            /scripts/toolchain.py
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
@@ -248,7 +255,7 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         run: >-
           python test/release_project.py --assets dist
-          --platform ${{ matrix.platform }} --version "${VERSION}" --require-threaded-jit
+          --platform ${{ matrix.platform }} --version "${VERSION}" --require-threaded-jit --require-package-scopes
         shell: bash
 
   release:

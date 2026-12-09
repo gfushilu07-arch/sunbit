@@ -60,4 +60,3 @@ static int trace_close(FILE *file) {
 #define fdopen trace_adopt
 #endif
 #define fclose trace_close
-#define gs_uv_backend_token gs_test_file_backend

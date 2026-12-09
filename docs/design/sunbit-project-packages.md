@@ -278,3 +278,18 @@ python3 test/release_project.py --assets "$downloads" --platform "$target" --ver
 ```
 
 脚本在临时目录创建独立工程和空缓存。它先核对归档内的标准库模块和目标平台的 TinyCC 支持文件，再给 JIT 设置空的工具搜索目录。在这个环境中，`bit run --locked --offline` 通过队列把 41 交给工作线程。主线程收到 42 后返回，仍等待下一条消息的工作线程随进程退出。第二次运行由工作线程打印 37 并调用 `exit(37)`。`bit test --jit` 分别选择成功和失败的测试文件，核对各自的报告、子程序退出码和测试命令退出码。随后故意尝试原生构建，核对指定 C 编译器缺失的诊断。线程运行的时限为 30 秒，超时报告保留 stdout 和 stderr 的末尾。最后在有 C 编译器的独立环境构建同一入口，检查原生产物的架构、两种输出与退出码，以及工程锁的原始字节。[线程退出设计](jit_backend.md#threads)
+
+## 解包后的格式 3 工程和双句柄验收
+
+候选工作流同时启用 `--require-threaded-jit` 和 `--require-package-scopes`。从下载件复跑需要目标平台的原生 C 编译器、Git 和支持 SSH 签名的 OpenSSH。Git 索引、服务端裸仓库、密钥和缓存均在临时目录创建。验收只允许本地 Git 传输。历史候选继续使用各自记录的命令。[验收脚本](../../test/release_package_scopes.py) · [候选工作流](../../.github/workflows/release.yml)
+
+```sh
+python3 test/release_project.py --assets "$downloads" --platform "$target" --version "$version" \
+  --require-threaded-jit --require-package-scopes
+```
+
+- **工程作用域。** 验收读取格式 3 锁的两个包图，确认 `oracle` 只出现在测试图。测试可在两个后端使用它。移走包目录后，生产程序仍能离线构建。恢复目录并从生产入口导入该包，会得到具名错误。构建和重新生成锁失败时均检查原锁字节。
+- **签名与选版。** 在 SHA-1 和 SHA-256 两种索引上安装归档内的验证器和接收钩子。通过同一本地 Git 推送入口分别验证拒绝和接受路径。`^1.0.0` 在 1.1.0、1.2.0 和 2.0.0 中选中 1.2.0。撤回后，旧锁仍能离线重建并输出 17。无法满足的定向更新会保留旧锁，以原范围新建锁则选中 1.1.0。Windows 验收使用 Git shell 钩子调用启动验收的 Python，适用于机器仅提供 `python.exe` 的情况。[签名用例](../../test/public_registry.py)
+- **线性句柄。** 使用同一份双 Reader 源码对照 JIT、原生程序和带文件事件记录的原生产物，分别运行 `-O0` 和 `-O2`。第二次打开失败时只应关闭第一个 Reader。两个文件都打开后，提前返回与正常返回都应按先后注册的逆序分别关闭一次。源码回归和解包验收共享预期输出和逐次打开、关闭的记录。[Sunbit 用例](../../test/stdlib/host_handle_bundle.goose) · [文件事件预期](../../test/expected/host_handle_bundle.trace)
+
+归档成员检查参考 Go 1.25.0 的 distpack。选版验收对照 Cargo 1.90 的撤回规则，分别运行保留旧锁的构建和没有旧锁的解析，使两种结果可以独立观察。[Go 1.25.0 归档检查](https://github.com/golang/go/blob/go1.25.0/src/cmd/distpack/test.go) · [Cargo 1.90 解析规则](https://github.com/rust-lang/cargo/blob/rust-1.90.0/src/doc/src/reference/resolver.md#yanked-versions)

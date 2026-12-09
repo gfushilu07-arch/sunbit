@@ -95,13 +95,16 @@ def check_selected_archive(app, assets, work, name, env):
     print(f"sumcheck --only: {name} OK; damaged copy FAILED (exit 1)", flush=True)
 
 
-def check_threaded_project(bit, work, env, target):
+def check_jit_resources(package, target, modules):
     # Developer builds can also resolve these files in their original build
     # tree. An incomplete download must fail even on the machine that built it.
     support = "tcclib/lib/libtcc1.a" if target == "windows-x64" else "tcclib/libtcc1.a"
-    for member in ("stdlib/os.goose", "stdlib/std.goose", "tcclib/include/tccdefs.h", support):
-        if not (bit.parent / member).is_file():
-            raise ValueError(f"threaded project: missing packaged file {member}")
+    for member in (*modules, "tcclib/include/tccdefs.h", support):
+        if not (package / member).is_file():
+            raise ValueError(f"missing packaged file {member}")
+
+
+def check_threaded_project(bit, work, env, target):
     project = work / "workers"
     empty_path = work / "empty tool path"
     empty_path.mkdir()
@@ -166,7 +169,7 @@ fn main() {
           "selected JIT tests reported pass and exit 37", flush=True)
 
 
-def exercise(package, work, assets, target, version, digests, require_threaded_jit):
+def exercise(package, work, assets, target, version, digests, require_threaded_jit, require_package_scopes):
     suffix = ".exe" if target == "windows-x64" else ""
     bit = package / ("bit" + suffix)
     check_release_target(bit, target)
@@ -183,8 +186,16 @@ def exercise(package, work, assets, target, version, digests, require_threaded_j
     if not identity.startswith(f"Sunbit {version} ("):
         raise ValueError(f"expected Sunbit {version}, got {identity}")
     print(identity, flush=True)
+    if require_threaded_jit or require_package_scopes:
+        modules = ["stdlib/std.goose", "stdlib/os.goose"]
+        if require_package_scopes:
+            modules.append("stdlib/file.goose")
+        check_jit_resources(package, target, modules)
     if require_threaded_jit:
         check_threaded_project(bit, work, env, target)
+    if require_package_scopes:
+        from release_package_scopes import check_package_scopes
+        check_package_scopes(bit, work / "format 3", env, target, run)
     project = work / "hello"
     run([bit, "init", project], work, env)
     lock = project / "bit.lock"
@@ -272,6 +283,8 @@ def main():
     parser.add_argument("--version", required=True)
     parser.add_argument("--require-threaded-jit", action="store_true",
                         help="require the compiler-free threaded project contract in this candidate")
+    parser.add_argument("--require-package-scopes", action="store_true",
+                        help="require format 3 locks, signed registry selection and linear handle bundles")
     args = parser.parse_args()
     assets = args.assets.resolve()
     digests = check_assets(assets, args.version)
@@ -285,7 +298,8 @@ def main():
             with tarfile.open(archive) as src:
                 src.extractall(work, filter="data")
         package = work / f"sunbit-{args.version}-{args.platform}"
-        exercise(package, work, assets, args.platform, args.version, digests, args.require_threaded_jit)
+        exercise(package, work, assets, args.platform, args.version, digests,
+                 args.require_threaded_jit, args.require_package_scopes)
 
 
 if __name__ == "__main__":
