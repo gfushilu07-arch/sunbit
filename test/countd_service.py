@@ -81,6 +81,7 @@ def main():
     parser.add_argument("--exe", type=Path, required=True)
     parser.add_argument("--project", type=Path, default=PROJECT, help="project to copy and exercise offline")
     parser.add_argument("--target", choices=RELEASE_TARGETS, help="verify the architecture of each native output")
+    parser.add_argument("--check-concurrency", action="store_true", help="require bounded concurrent acceptance")
     parser.add_argument("--check-stop", action="store_true", help="require graceful OS stop, cleanup and handler release")
     parser.add_argument("--observe-stop", action="store_true", help="report native POSIX SIGTERM behavior")
     args = parser.parse_args()
@@ -111,6 +112,10 @@ def main():
             exercise([binary, "7"], root, native_env)
             exercise([bit, "run", *flags, opt, "--", "7"], root, env)
             print(f"{opt} native and JIT: counts, request limit, timeout, recovery and clean stop passed", flush=True)
+            if args.check_concurrency:
+                from countd_stop import dispatch
+                dispatch("concurrent", [binary], root, native_env)
+                dispatch("concurrent", [bit, "run", *flags, opt, "--"], root, env)
             if args.check_stop:
                 from countd_stop import dispatch
                 jit = [bit, "run", *flags, opt, "--"]

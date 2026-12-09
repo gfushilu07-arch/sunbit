@@ -1,10 +1,10 @@
 # countd 本机 TCP 字节计数服务
 
-`countd` 在 IPv4 回环地址上启动监听，用一个进程依次服务多个客户端。每个连接发送一段二进制数据，客户端关闭写端表示数据结束。服务端回复一个大端序的 32 位无符号整数并关闭连接。有效长度为 0 到 65,536 字节，超限回复 `0xffffffff`。服务端逐块读取，超过上限后继续丢弃输入直到 EOF。每个已接受的请求最多占用三秒，耗尽时间后关闭连接，不保证回复。
+`countd` 在 IPv4 回环地址上启动监听，用一个进程最多同时处理四个已接受的连接。每个连接发送一段二进制数据，客户端关闭写端表示数据结束。服务端回复一个大端序的 32 位无符号整数并关闭连接。有效长度为 0 到 65,536 字节，超限回复 `0xffffffff`。服务端逐块读取，超过上限后继续丢弃输入直到 EOF。每个已接受的请求最多占用三秒，耗尽时间后关闭连接，不保证回复。
 
 ## 从源码运行
 
-复制本目录，保留 `bit.project`、`bit.lock` 和 `main.goose`，使用含 `io::enable_stop()` 的本轮源码工具链。旧下载件 [snapshot-97d00b2](https://github.com/gfushilu07-arch/sunbit/actions/runs/48278359755) 可继续使用 Sunbit 提交 `8bf32123` 中的有限请求示例。
+复制本目录，保留 `bit.project`、`bit.lock` 和 `main.goose`，使用同时支持 `g.launch`、`g.below` 和 `io::enable_stop()` 的源码工具链。旧下载件 [snapshot-97d00b2](https://github.com/gfushilu07-arch/sunbit/actions/runs/48278359755) 可继续使用 Sunbit 提交 `8bf32123` 中的有限请求示例。
 
 ```sh
 bit check --locked --offline
@@ -24,6 +24,6 @@ python3 -c "import socket,sys; s=socket.create_connection(('127.0.0.1',int(sys.a
 
 在仓库根目录运行 `python3 test/countd_service.py --exe /path/to/bit`。客户端与服务分属独立进程。测试在空缓存和临时目录里用项目原锁做检查和离线构建，再运行 JIT 与原生程序的 `-O0`、`-O2`。七个连续连接覆盖空流、分段二进制输入、大小边界、两种超限、超时以及错误后的恢复，最后应得到 `STOP 7 3`。加 `--check-stop` 可验证空闲和在途时的 JIT 与原生停机，并检查通知的注册与释放。[操作系统契约](../../docs/design/sunbit-stop-notifications.md)。
 
-本例是串行处理的本机服务。三秒从接受连接后计算，不保证排队时间、并发吞吐或公网部署行为。[适用场景和后续任务](../../docs/design/sunbit-0.1-workloads.md)
+加 `--check-concurrency` 可验证慢连接不阻塞仍有名额的客户端、满四个后等待、任一名额释放后补位，以及满载停机时的连接清理。有限模式等已接受的请求完成后才退出。三秒从接受连接后计算，等待名额的连接可以留在操作系统的监听队列中，不保证排队时间、并发吞吐或公网部署行为。[适用场景和后续任务](../../docs/design/sunbit-0.1-workloads.md)
 
-[连续连接的资源测量与复验命令](../../bench/countd/README.md)覆盖正常请求、超限回复和超时取消，附三种系统的逐批样本。
+[串行版本的资源测量与复验命令](../../bench/countd/README.md)覆盖正常请求、超限回复和超时取消，附三种系统的逐批样本。

@@ -5,6 +5,7 @@ import os;
 import task;
 import time;
 
+const max_in_flight: i64 = 4;
 const limit:     i64 = 65536;
 const too_large: u32 = 4294967295;
 
@@ -39,14 +40,19 @@ async fn count(peer: linear net::Socket) -> bool {
     return closed >= 0 && total <= limit;
 }
 
-async fn bounded(peer: linear net::Socket) -> bool {
+async fn bounded(peer: linear net::Socket, deadline: task::Instant) -> bool {
     async scope group {
         let job = group.spawn(count(take peer));
-        let ready = await task::select(task::finished(job), time::ready_at(time::after_ms(3000)));
+        let ready = await task::select(task::finished(job), time::ready_at(deadline));
         if ready == 0 { return await task::join(take job); }
         task::request_cancel(job);
     }
     return false;
+}
+
+async fn handle(peer: linear net::Socket, deadline: task::Instant) {
+    let ok = await bounded(take peer, deadline);
+    if ok { successful += 1; }
 }
 
 async fn serve(max_requests: i64) -> i64 {
@@ -57,15 +63,18 @@ async fn serve(max_requests: i64) -> i64 {
             if address.family != 4 || address.port == 0 { return -1; }
             print("READY ", address.port);
             if !flush_stdout_checked() { return -1; }
-            while max_requests == 0 || accepted < max_requests {
-                match await net::accept(listener) {
-                    Opened peer => {
-                        accepted += 1;
-                        if log_accept { write_stderr(str("ACCEPT ", accepted, "\n")); }
-                        let ok = await bounded(take peer);
-                        if ok { successful += 1; }
-                    },
-                    OpenError code => { return code; },
+            async scope clients {
+                while max_requests == 0 || accepted < max_requests {
+                    await task::select(clients.below(max_in_flight));
+                    match await net::accept(listener) {
+                        Opened peer => {
+                            let deadline = time::after_ms(3000);
+                            accepted += 1;
+                            if log_accept { write_stderr(str("ACCEPT ", accepted, "\n")); }
+                            clients.launch(handle(take peer, deadline));
+                        },
+                        OpenError code => { return code; },
+                    }
                 }
             }
             return 0;

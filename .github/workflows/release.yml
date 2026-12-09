@@ -301,7 +301,7 @@ jobs:
             extra+=(--previous-archive "rollback/$ROLLBACK_ARCHIVE")
           fi
           python test/release_project.py --assets dist --platform "$TARGET" --version "$VERSION" \
-            --require-threaded-jit --require-package-scopes --require-preview --require-countd --require-stop \
+            --require-threaded-jit --require-package-scopes --require-preview --require-countd --require-stop --require-concurrency \
             --upgrade-from previous/examples "${extra[@]}"
         shell: bash
 

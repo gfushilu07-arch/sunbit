@@ -2753,7 +2753,7 @@ struct TypeCheck {
         return sf && ast.IsTaskModule(sf->line.fileidx) && sf->name == "fail";
     }
     bool TaskSpawn(SFunction *sf) const {
-        return sf && ast.IsTaskModule(sf->line.fileidx) && (sf->name == "spawn" || sf->name == "stream");
+        return sf && ast.IsTaskModule(sf->line.fileidx) && (sf->name == "spawn" || sf->name == "launch" || sf->name == "stream");
     }
     bool DriverSlot(Node *n) const {
         auto dot = Is<Dot>(n);

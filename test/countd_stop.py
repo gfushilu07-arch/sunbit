@@ -136,12 +136,17 @@ def dispatch(which, argv, cwd, env):
                        capture_output=True, timeout=75)
         if result.returncode:
             raise AssertionError((which, result.returncode, result.stdout, result.stderr))
+        if which == "concurrent":
+            print(result.stdout.decode().strip(), flush=True)
     else:
         perform(which, argv, cwd, env)
 
 
 def perform(which, argv, cwd, env):
-    if which == "lifecycle":
+    if which == "concurrent":
+        from countd_concurrency import exercise
+        exercise(argv, cwd, env)
+    elif which == "lifecycle":
         lifecycle(argv, cwd, env)
     else:
         service(argv, cwd, env, which == "active")

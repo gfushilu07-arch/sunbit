@@ -8,7 +8,7 @@ enum gs_task_cancel_reason { GS_CANCEL_REQUESTED = 1, GS_CANCEL_DEADLINE = 2 };
 /* Error codes exposed by stdlib/task.goose. */
 enum gs_task_error_code { GS_TASK_CLOSED = -1, GS_TASK_CAPACITY = -2, GS_TASK_STALLED = -3 };
 
-enum gs_ready_kind { GS_READY_TIMER = 1, GS_READY_FINISHED = 2, GS_READY_READABLE = 3 };
+enum gs_ready_kind { GS_READY_TIMER = 1, GS_READY_FINISHED = 2, GS_READY_READABLE = 3, GS_READY_GROUP_BELOW = 4 };
 
 typedef struct {
     uint64_t ticket;
@@ -54,7 +54,7 @@ typedef struct {
     int64_t due;
     uint8_t timed;
     uint8_t kind, state, cancelled, failed, live_box, terminal, dropping;
-    uint8_t stream, closing, consumed, item_ready;
+    uint8_t stream, closing, consumed, item_ready, release_on_finish;
     void *item;
     size_t item_size;
     uint32_t children;
@@ -505,6 +505,10 @@ static void gs_task_probe_choices(gs_task_slot *s, int64_t now) {
             timed = 1;
         } else if (c->kind == GS_READY_READABLE) {
             ready = gs_channel_readable(c->ticket);
+        } else if (c->kind == GS_READY_GROUP_BELOW) {
+            gs_task_slot *g = gs_task_lookup(c->ticket);
+            ready = g && g->kind == GS_TASK_GROUP && g->owner == s->id && c->at > 0
+                  ? (int64_t)g->children < c->at : -1;
         } else {
             gs_task_slot *job = gs_task_lookup(c->ticket);
             gs_task_slot *group = job && job->kind == GS_TASK_JOB && !job->stream ? gs_task_lookup(job->parent) : NULL;
@@ -621,6 +625,14 @@ static uint64_t gs_task_admit(uint64_t group, uint8_t stream, const gs_loc *at) 
     if (stream && !s->cancelled) s->state = GS_TASK_IDLE;
     else gs_task_enqueue(s);
     return s->id;
+}
+
+GS_API void gs_task_release_on_finish(uint64_t id) {
+    /* launch registers this on the submitting task, before the child is polled. */
+    gs_task_slot *s = gs_task_lookup(id);
+    if (!s || s->kind != GS_TASK_JOB || s->stream || !s->parent ||
+        gs_task_lookup(s->parent)->owner != gs_tasks.current || s->state != GS_TASK_READY) abort();
+    s->release_on_finish = 1;
 }
 
 GS_API uint64_t gs_task_spawn(uint64_t group, const gs_loc *at) { return gs_task_admit(group, 0, at); }
@@ -790,6 +802,7 @@ GS_API void gs_task_finish(int64_t status, int64_t code) {
         }
     }
     gs_tasks.current = 0;
+    if (s->release_on_finish) gs_task_release(s);
 }
 
 static void gs_task_unqueue(uint32_t target) {
@@ -842,7 +855,8 @@ GS_API void gs_task_drain_close(uint64_t group, int64_t sp, const gs_loc *at) {
         gs_tasks.current = owner;
         /* A committed write may deliver its progress before cancellation
            reaches the next checkpoint. Finish this child before its owner. */
-        if (gs_task_lookup(child)->state != GS_TASK_ENDED) i = (uint32_t)child - 1;
+        gs_task_slot *remaining = gs_task_lookup(child);
+        if (remaining && remaining->state != GS_TASK_ENDED) i = (uint32_t)child - 1;
         if (!gs_task_lookup(scan)->children && scan != group) {
             gs_task_slot *parent = gs_task_lookup(gs_task_lookup(scan)->owner);
             scan = parent->parent;

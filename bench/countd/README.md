@@ -6,7 +6,7 @@
 
 ## 从源码复验
 
-先按仓库说明构建含 TinyCC 的 `bit`。从仓库根目录执行以下命令，Windows 将编译器路径换成实际的 `bit.exe`。脚本本身只用 Python 标准库及随系统提供的工具。
+要复现表中串行服务的数据，请使用提交 `68e239b6` 的 countd 工程及匹配工具链，用本目录的脚本传入 `--project /path/to/old-checkout/examples/countd`。省略该选项会读取当前检出的 `examples/countd`。较新的 countd 使用有界并发，结果应单独记录。先按仓库说明构建含 TinyCC 的 `bit`。从仓库根目录执行以下命令，Windows 将编译器路径换成实际的 `bit.exe`。脚本本身只用 Python 标准库及随系统提供的工具。
 
 ```sh
 python3 bench/countd/check_sampler.py

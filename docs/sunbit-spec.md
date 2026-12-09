@@ -111,6 +111,8 @@ Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调
 
 在异步函数内写 `async scope g { … }` 可以建立任务组。`let h = g.spawn(f());` 登记冷任务，`await task::join(take h)` 领取一次结果。正常走到组尾会等待未领取的子任务，提前 return、break 或 continue 会清理离开组的后代。`g.cancel()` 请求整组取消，`task::request_cancel(h)` 只向该子任务及其后代发请求。根收到取消时返回 `Cancelled { reason: 1 }`。可用 `task::run(f(), max_children)` 限制该树的子任务槽数。当前任务失败报告第一份错误码，多个失败的聚合按完整方案继续开发。[可运行的两个子任务](../test/codegen/async_sibling_join.goose) · [任务组契约](design/sunbit-coroutines.md#c3-任务组与取消)
 
+长驻作用域可以用 `g.launch(op)` 启动没有返回值的异步任务。正常结束、失败和取消都在组内处理；子任务结束便归还槽位，不能单独 join。持有组的任务可以用 `await task::select(g.below(n))` 等待其尚未结束的直接子任务少于正整数 `n`。它与定时器等票据可以组合；已结束但尚未 join 的任务不计入活动数，仍按 `spawn` 的约定保留结果。票据不会预留名额。外组拥有者、过期票据或非正上限均按无效票据处理。[有界服务设计](design/countd-bounded-concurrency.md)。
+
 顶层异步流声明为 `async coro fn f(...) yields Y -> R`。调用只构造冷生产者。任务组的 `g.stream(f())` 登记该生产者，并与子任务共用 `max_children` 容量。导入 `stream` 后，创建流的任务可以直接 `await stream::next(s)`。每次请求交付一个 `Yield { value: Y }` 或唯一的 `Done { value: R }`。省略完成值时，Done 携带 `task::Unit.Value`。当前 Y 和 R 支持固定大小且不含借用或资源的值。两个请求之间生产者保持暂停，已交付 Done 后再请求会以 `task::CLOSED` 结束当前任务。[逐项读取、提前关闭与重复请求](../test/codegen/async_stream.goose)
 
 `await stream::close(take s)` 等待本流清理完成并归还容量，父任务及同组兄弟可继续运行。组正常退出时也会关闭仍登记的流。生产者失败向所属组传播，父任务取消会关闭仍在等待的生产者。生产者可以持有已登记关闭的 Reader，并在两次 yield 之间等待其他任务。句柄须留在所属任务组。异步文件和网络操作仍按平台 I/O 阶段验收。[真实文件句柄观测](../test/codegen/async_stream_reader.goose) · [大数据项、取消和容量复用](../test/codegen/async_stream_storage.goose)

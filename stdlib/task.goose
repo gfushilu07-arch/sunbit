@@ -58,6 +58,11 @@ fn finished<R>(h: const Join<R>&) -> Ready {
     return Ready { kind: 2, domain: domain(), ticket: h.ticket, at: 0 };
 }
 
+// The owning task may wait until fewer than limit immediate children are active.
+fn below(g: Group, limit: i64) -> Ready {
+    return Ready { kind: 4, domain: domain(), ticket: g.ticket, at: limit };
+}
+
 fn register_choices<T>(choices: T) -> bool {
     if !select_begin(choices.len) { return false; }
     for i in choices.len {
@@ -284,6 +289,14 @@ fn spawn<T, R>(g: Group, operation: T) -> Join<R> {
     save_box(id, take operation);
     service<T>(id, 0);
     return Join<R> { ticket: id };
+}
+
+// Keep the child in its scope for failure and cancellation, without retaining
+// a completed result until the end of a long-lived group.
+extern fn release_on_finish(id: u64) = "gs_task_release_on_finish";
+fn launch<T>(g: Group, operation: T) {
+    let h = spawn<T, Unit>(g, take operation);
+    if h.ticket != 0 { release_on_finish(h.ticket); }
 }
 
 fn stream<T, Y, R>(g: Group, operation: T) -> Stream<Y, R> {

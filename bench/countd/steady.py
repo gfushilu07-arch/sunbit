@@ -102,6 +102,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--project", type=Path, default=PROJECT, help="countd source directory to measure")
     parser.add_argument("--backend", choices=["both", "native", "jit"], default="both")
     parser.add_argument("--batches", type=int, help="measured batches per backend after one warm-up")
     parser.add_argument("--normal", type=int, help="ordinary requests per batch before rejections and timeout")
@@ -128,7 +129,7 @@ def main():
         project.mkdir()
         files = ("main.goose", "bit.project", "bit.lock")
         for name in files:
-            shutil.copyfile(PROJECT / name, project / name)
+            shutil.copyfile(args.project / name, project / name)
         lock = (project / "bit.lock").read_bytes()
         opts = ["--project", project / "bit.project", "--locked", "--offline", "-O2"]
 

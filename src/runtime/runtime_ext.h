@@ -490,6 +490,7 @@ GS_API uint8_t gs_task_group_cancel(uint64_t id);
 GS_API uint8_t gs_task_request_cancel(uint64_t id);
 GS_API uint8_t gs_task_cancelled(void);
 typedef void (*gs_task_callback)(uint64_t, int64_t, int64_t, const gs_loc *);
+GS_API void gs_task_release_on_finish(uint64_t id);
 GS_API uint64_t gs_task_spawn(uint64_t group, const gs_loc *at);
 GS_API uint64_t gs_task_stream(uint64_t group, const gs_loc *at);
 GS_API uint64_t gs_task_current(void);

@@ -457,7 +457,7 @@ inline void TypeCheck::CheckCallProtocol(Call *c, const MatchInfo &best) {
     if (!c->scopeop && !c->taskdriver && !ast.IsTaskModule(c->line.fileidx) && !ast.IsStreamModule(c->line.fileidx) && !ast.IsTimeModule(c->line.fileidx) && !ast.IsIOModule(c->line.fileidx) && !ast.IsNetModule(c->line.fileidx) && !ast.IsChannelModule(c->line.fileidx) && ast.IsTaskModule(best.sf->line.fileidx) &&
         !TaskRoot(best.sf) && best.sf->name != "discard" && best.sf->name != "checkpoint" &&
         best.sf->name != "fail" && best.sf->name != "join" && best.sf->name != "cancel" &&
-        best.sf->name != "request_cancel" && best.sf->name != "finished" && best.sf->name != "select" && !TaskSpawn(best.sf))
+        best.sf->name != "request_cancel" && best.sf->name != "finished" && best.sf->name != "below" && best.sf->name != "select" && !TaskSpawn(best.sf))
         Error(c, "the task executor driver is private");
     if (!c->scopeop && !c->taskdriver && !ast.IsTaskModule(c->line.fileidx) && !ast.IsTimeModule(c->line.fileidx) && !ast.IsIOModule(c->line.fileidx) && !ast.IsNetModule(c->line.fileidx) && !ast.IsChannelModule(c->line.fileidx) &&
         ((best.sf->corodriver && best.sf->corodriver->sf->isasync) ||
@@ -1073,11 +1073,15 @@ inline bool TypeCheck::TryMatch(SFunction *sf, Call *c, vector<Val> &argvals, Ma
         auto t = K == 2 ? argvals[1].type : nullptr;
         if (!t || !IsCoroutineFrame(t) || !t->struc->st->coroframe->sf->isasync ||
             (t->struc->st->coroframe->sf->streamitem != nullptr) != (sf->name == "stream")) {
-            why = sf->name == "stream" ? "stream requires a cold async producer" : "spawn requires a cold async operation";
+            why = sf->name == "stream" ? "stream requires a cold async producer" : cat(sf->name, " requires a cold async operation");
             return false;
         }
         auto child = t->struc->st->coroframe;
         FinishCoroutine(child);
+        if (sf->name == "launch" && !child->rets.empty()) {
+            why = "launch requires an async operation without a return value";
+            return false;
+        }
         auto unit = ast.LookupEnum("task::Unit", {});
         if (!unit) Error(c, "spawn requires the standard task::Unit type");
         auto result = child->rets.empty() ? ast.EnumOf(unit, {}, false, c->line) : child->rets.front();
@@ -1085,7 +1089,7 @@ inline bool TypeCheck::TryMatch(SFunction *sf, Call *c, vector<Val> &argvals, Ma
         if (auto item = child->sf->streamitem) {
             WithBindings(child->bindings, [&] { inferred.push_back(Subst(item)); });
         }
-        inferred.push_back(result);
+        if (sf->name != "launch") inferred.push_back(result);
         for (size_t i = 0; i < inferred.size(); ++i) {
             auto name = sf->generics.at(i + 1).name;
             auto bound = find_if(mi.bindings.begin(), mi.bindings.end(), [&](auto &p) { return p.first == name; });

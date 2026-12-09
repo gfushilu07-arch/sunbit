@@ -121,7 +121,7 @@ inline void TypeCheck::CheckResourceUses() {
                     }
                     visit(arg, Borrow);
                     borrowed.push_back(id->vdef);
-                } else if (i == 0 && taskapi && (c->scopeop || TaskSpawn(sf) || sf->name == "cancel"))
+                } else if (i == 0 && taskapi && (c->scopeop || TaskSpawn(sf) || sf->name == "below" || sf->name == "cancel"))
                     visit(arg, GroupReceiver);
                 else if (i == 0 && streamapi && sf->name == "close") visit(arg, StreamOperand);
                 else if (i == 0 && taskapi && sf->name == "join") visit(arg, JoinOperand);
