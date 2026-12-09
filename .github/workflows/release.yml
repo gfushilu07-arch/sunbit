@@ -243,6 +243,7 @@ jobs:
             /test/project_lsp.py
             /test/lsp_protocol.py
             /test/countd_stop.py
+            /test/countd_concurrency.py
             /test/runtime/fixtures/stop_lifecycle.goose
             /test/countd_service.py
             /test/release_preview.py

@@ -3,7 +3,8 @@ import os
 import sys
 from pathlib import Path
 
-from steady import child, current_usage, line
+from steady import child, line
+from toolchain import live_process_usage
 
 
 def fixture():
@@ -33,7 +34,7 @@ def check():
         for phase in (b"ready", b"open", b"closed", b"unmapped"):
             if line(proc.stdout) != phase:
                 raise AssertionError(f"sampler fixture did not reach {phase!r}")
-            samples.append(current_usage(proc))
+            samples.append(live_process_usage(proc))
             proc.stdin.write(b"\n")  # child() uses unbuffered pipes
         if proc.wait(timeout=10) or proc.stderr.read():
             raise AssertionError("sampler fixture failed")

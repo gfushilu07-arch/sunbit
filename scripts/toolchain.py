@@ -616,6 +616,37 @@ def windows_memory_counters(handle):
     return info
 
 
+def live_process_usage(proc):
+    """Read current resident bytes and OS handle/FD count of a live child."""
+    if proc.poll() is not None:
+        raise RuntimeError(f"process exited before sampling: {proc.returncode}")
+    if os.name == "nt":
+        # Popen owns this handle, so sampling does not open a handle in the target.
+        handle = int(proc._handle)
+        count = ctypes.c_uint32()
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        if not kernel.GetProcessHandleCount(ctypes.c_void_p(handle), ctypes.byref(count)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        objects, rss = count.value, windows_memory_counters(handle).WorkingSetSize
+    elif sys.platform == "darwin":
+        pid = str(proc.pid)
+        fields = subprocess.check_output(["/usr/sbin/lsof", "-nP", "-a", "-p", pid, "-Ff"], timeout=15)
+        objects = sum(bool(re.fullmatch(rb"f[0-9]+", field)) for field in fields.splitlines())
+        rss = int(subprocess.check_output(["/bin/ps", "-o", "rss=", "-p", pid], timeout=15)) * 1024
+    elif sys.platform.startswith("linux"):
+        info = Path("/proc") / str(proc.pid)
+        objects = len(list((info / "fd").iterdir()))
+        match = re.search(r"^VmRSS:\s+(\d+) kB$", (info / "status").read_text(), re.M)
+        if match is None:
+            raise RuntimeError("VmRSS is unavailable")
+        rss = int(match[1]) * 1024
+    else:
+        raise RuntimeError(f"no live resource sampler for {sys.platform}")
+    if not objects or not rss:
+        raise ValueError((proc.pid, objects, rss))
+    return {"open_handles" if os.name == "nt" else "open_fds": objects, "rss_bytes": rss}
+
+
 def _peak_windows(handle):
     try:
         return int(windows_memory_counters(handle).PeakWorkingSetSize)

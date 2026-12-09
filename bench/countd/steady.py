@@ -1,6 +1,5 @@
 """Sample one idle, live countd process between batches of verified loopback requests."""
 import argparse
-import ctypes
 import hashlib
 import json
 import os
@@ -19,37 +18,7 @@ sys.path[:0] = [str(ROOT / "test"), str(ROOT / "scripts")]
 from countd_service import PROJECT, request
 from countd_stop import child, line, send
 from release_target import standalone_environment
-from toolchain import windows_memory_counters
-
-
-def current_usage(proc):
-    if proc.poll() is not None:
-        raise RuntimeError(f"service exited early: {proc.returncode}")
-    if os.name == "nt":
-        # Popen owns this handle, so sampling does not open a handle in the target.
-        handle = int(proc._handle)
-        count = ctypes.c_uint32()
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        if not kernel.GetProcessHandleCount(ctypes.c_void_p(handle), ctypes.byref(count)):
-            raise ctypes.WinError(ctypes.get_last_error())
-        objects, rss = count.value, windows_memory_counters(handle).WorkingSetSize
-    elif sys.platform == "darwin":
-        pid = str(proc.pid)
-        fields = subprocess.check_output(["/usr/sbin/lsof", "-nP", "-a", "-p", pid, "-Ff"], timeout=15)
-        objects = sum(bool(re.fullmatch(rb"f[0-9]+", field)) for field in fields.splitlines())
-        rss = int(subprocess.check_output(["/bin/ps", "-o", "rss=", "-p", pid], timeout=15)) * 1024
-    elif sys.platform.startswith("linux"):
-        info = Path("/proc") / str(proc.pid)
-        objects = len(list((info / "fd").iterdir()))
-        match = re.search(r"^VmRSS:\s+(\d+) kB$", (info / "status").read_text(), re.M)
-        if match is None:
-            raise RuntimeError("VmRSS is unavailable")
-        rss = int(match[1]) * 1024
-    else:
-        raise RuntimeError(f"no live resource sampler for {sys.platform}")
-    if not objects or not rss:
-        raise ValueError((proc.pid, objects, rss))
-    return {"open_handles" if os.name == "nt" else "open_fds": objects, "rss_bytes": rss}
+from toolchain import live_process_usage
 
 
 def batch(address, normal):
@@ -81,7 +50,7 @@ def measure(cmd, root, env, batches, normal):
         def snapshot(phase):
             time.sleep(0.1)  # allow the final close callback to run before measuring idle state
             samples.append(dict(phase=phase, accepted=accepted, failed=failed,
-                                **current_usage(proc), seconds=round(time.monotonic() - start, 3)))
+                                **live_process_usage(proc), seconds=round(time.monotonic() - start, 3)))
 
         snapshot("ready")
         for i in range(batches + 1):
