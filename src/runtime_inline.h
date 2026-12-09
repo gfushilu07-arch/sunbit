@@ -4631,6 +4631,10 @@ GS_API int64_t gs_file_errno_kind(int64_t code);
 GS_API int64_t gs_file_reader_read(uint64_t token, int64_t max, gs_rref out);
 GS_API int64_t gs_file_reader_close(uint64_t token);
 extern uint64_t gs_uv_backend_token(void);
+extern uint64_t gs_uv_stop_token(void);
+GS_API int64_t gs_io_stop_enable(uint64_t driver);
+GS_API void gs_io_stop_begin(uint64_t driver);
+GS_API int64_t gs_io_stop_result(void);
 extern int64_t gs_uv_file_errno(int64_t code);
 GS_API void gs_io_open_begin(uint64_t driver, sl_u8 path, int64_t size);
 GS_API void gs_io_create_begin(uint64_t driver, sl_u8 path, int64_t size);
@@ -4759,11 +4763,11 @@ GS_API uint8_t gs_trim_memory(void);
    they spell 0.d1 d2 ... * 10^*point. 0 for zero, NaN and the infinities.
    Behind std's float_text::shortest_digits, for json's format_number. */
 GS_API int64_t gs_f64_digits(double x, sl_u8 dig, int64_t *point);
-/* std's slice_pool (stdlib/slice_pool_internal.goose) keeps its freelist in
+)GSRT"
+R"GSRT(/* std's slice_pool (stdlib/slice_pool_internal.goose) keeps its freelist in
    a checked copy of the runtime's span tree (runtime_os.h): `nodes` is a
    node[>..] of GS_SPAN_NODE-byte nodes, and `tree` its header, a field
-)GSRT"
-R"GSRT(   beside it. A corrupt tree is reported at `at`, where the program called
+   beside it. A corrupt tree is reported at `at`, where the program called
    slice_pool (SFunction::takesloc). */
 GS_API int64_t gs_slice_pool_place(gs_rref nodes, void *tree, int64_t len, int64_t cnt,
                                    const gs_loc *at);
@@ -6406,6 +6410,12 @@ typedef struct {
                     int fd, int64_t offset, unsigned char *bytes, unsigned size,
                     uint8_t *unknown, void **request);
 } gs_io_driver;
+/* Separate capability: a host without stop support keeps its original I/O ABI. */
+typedef struct {
+    const gs_io_driver *io;
+    int (*enable)(void *loop);
+    int (*wait)(void *loop, uint64_t domain, uint64_t job, uint64_t serial, void **request);
+} gs_stop_driver;
 )GSRT"
     ) },
     { "runtime_tasks.h", string_view(
@@ -7880,6 +7890,14 @@ R"GSRT(static void gs_io_dispose(gs_task_slot *s) {
 }
 
 )GSRT"
+R"GSRT(static int gs_io_use_driver(const gs_io_driver *driver) {
+    if (gs_tasks.io_loop) return gs_tasks.io_driver == driver;
+    gs_tasks.io_driver = driver;
+    gs_tasks.io_loop = driver->open_loop(gs_io_complete);
+    return gs_tasks.io_loop != NULL;
+}
+
+)GSRT"
 R"GSRT(static gs_io_operation *gs_io_reserve(uint64_t driver) {
     gs_task_slot *s = gs_task_lookup(gs_tasks.current);
     if (!s || s->io) abort();
@@ -7887,15 +7905,40 @@ R"GSRT(static gs_io_operation *gs_io_reserve(uint64_t driver) {
         gs_task_set_error(s, GS_TASK_CAPACITY);
         return NULL;
     }
-    if (!gs_tasks.io_loop) {
-        gs_tasks.io_driver = (const gs_io_driver *)(uintptr_t)driver;
-        gs_tasks.io_loop = gs_tasks.io_driver->open_loop(gs_io_complete);
-        if (!gs_tasks.io_loop) { gs_task_set_error(s, GS_TASK_CAPACITY); return NULL; }
+    if (!gs_io_use_driver((const gs_io_driver *)(uintptr_t)driver)) {
+        gs_task_set_error(s, GS_TASK_CAPACITY);
+        return NULL;
     }
     s->io = (gs_io_operation *)calloc(1, sizeof *s->io);
     if (!s->io) { gs_task_set_error(s, GS_TASK_CAPACITY); return NULL; }
     s->io->serial = ++gs_tasks.io_serial;
     return s->io;
+}
+
+)GSRT"
+R"GSRT(GS_API int64_t gs_io_stop_enable(uint64_t token) {
+    const gs_stop_driver *driver = (const gs_stop_driver *)(uintptr_t)token;
+    if (!gs_tasks.current || gs_tasks.virtual_clock) return -EINVAL;
+    if (!gs_io_use_driver(driver->io)) return -EBUSY;
+    return driver->enable(gs_tasks.io_loop);
+}
+
+)GSRT"
+R"GSRT(GS_API void gs_io_stop_begin(uint64_t token) {
+    const gs_stop_driver *driver = (const gs_stop_driver *)(uintptr_t)token;
+    gs_io_operation *r = gs_io_reserve((uint64_t)(uintptr_t)driver->io);
+    if (!r) return;
+    r->result = driver->wait(gs_tasks.io_loop, gs_tasks.domain, gs_tasks.current, r->serial, &r->request);
+    if (r->request) ++gs_tasks.io_pending;
+}
+
+)GSRT"
+R"GSRT(GS_API int64_t gs_io_stop_result(void) {
+    gs_task_slot *s = gs_task_lookup(gs_tasks.current);
+    if (!s || !s->io || s->io->request) abort();
+    int64_t result = s->io->result;
+    gs_io_dispose(s);
+    return result;
 }
 
 )GSRT"

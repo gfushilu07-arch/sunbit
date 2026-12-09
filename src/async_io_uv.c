@@ -6,11 +6,13 @@
 #include "runtime/runtime_io_abi.h"
 
 typedef struct { void (*cancel)(void *); } gs_uv_pending;
+typedef struct gs_uv_stop gs_uv_stop;
 typedef struct gs_uv_net_request gs_uv_net_request;
 typedef struct {
     uv_loop_t loop;
     gs_uv_net_request *done_head, *done_tail;
     uv_timer_t timer;
+    gs_uv_stop *stop;
     gs_io_completion complete;
 } gs_uv_loop;
 
@@ -21,6 +23,8 @@ typedef struct {
     uint8_t *unknown_progress;
     uint64_t domain, job, serial;
 } gs_uv_fs;
+
+#include "async_stop_uv.h"
 
 static void *gs_uv_open(gs_io_completion complete) {
     gs_uv_loop *host = (gs_uv_loop *)calloc(1, sizeof *host);
@@ -38,6 +42,7 @@ static void *gs_uv_open(gs_io_completion complete) {
 
 static void gs_uv_close(void *loop) {
     gs_uv_loop *host = (gs_uv_loop *)loop;
+    gs_uv_stop_release(host);
     uv_close((uv_handle_t *)&host->timer, NULL);
     uv_run(&host->loop, UV_RUN_DEFAULT);
     if (uv_loop_close(&host->loop) != 0) abort();
@@ -50,7 +55,7 @@ static void gs_uv_deliver_net(gs_uv_loop *host);
 
 static void gs_uv_poll(void *loop, int64_t timeout_ms) {
     gs_uv_loop *host = (gs_uv_loop *)loop;
-    if (host->done_head) timeout_ms = 0;
+    if (host->done_head || gs_uv_stop_ready(host)) timeout_ms = 0;
     if (timeout_ms > 0) {
         uv_update_time(&host->loop);
         uv_timer_start(&host->timer, gs_uv_timeout, (uint64_t)timeout_ms, 0);
@@ -58,6 +63,7 @@ static void gs_uv_poll(void *loop, int64_t timeout_ms) {
     uv_run(&host->loop, timeout_ms == 0 ? UV_RUN_NOWAIT : UV_RUN_ONCE);
     if (timeout_ms > 0) uv_timer_stop(&host->timer);
     gs_uv_deliver_net(host);
+    gs_uv_stop_deliver(host);
 }
 
 static void gs_uv_fs_done(uv_fs_t *fs) {
@@ -157,7 +163,16 @@ int64_t gs_uv_file_errno(int64_t code) {
     }
 }
 
+static const gs_io_driver gs_uv_io = {
+    gs_uv_open, gs_uv_close, gs_uv_poll, gs_uv_read_at, gs_uv_cancel,
+    gs_uv_open_reader, &gs_uv_network, gs_uv_create_new, gs_uv_write_at
+};
+
 uint64_t gs_uv_backend_token(void) {
-    static const gs_io_driver driver = { gs_uv_open, gs_uv_close, gs_uv_poll, gs_uv_read_at, gs_uv_cancel, gs_uv_open_reader, &gs_uv_network, gs_uv_create_new, gs_uv_write_at };
-    return (uint64_t)(uintptr_t)&driver;
+    return (uint64_t)(uintptr_t)&gs_uv_io;
+}
+
+uint64_t gs_uv_stop_token(void) {
+    static const gs_stop_driver stop = { &gs_uv_io, gs_uv_stop_enable, gs_uv_stop_wait };
+    return (uint64_t)(uintptr_t)&stop;
 }

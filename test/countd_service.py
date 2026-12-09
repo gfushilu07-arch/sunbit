@@ -81,6 +81,7 @@ def main():
     parser.add_argument("--exe", type=Path, required=True)
     parser.add_argument("--project", type=Path, default=PROJECT, help="project to copy and exercise offline")
     parser.add_argument("--target", choices=RELEASE_TARGETS, help="verify the architecture of each native output")
+    parser.add_argument("--check-stop", action="store_true", help="require graceful OS stop, cleanup and handler release")
     parser.add_argument("--observe-stop", action="store_true", help="report native POSIX SIGTERM behavior")
     args = parser.parse_args()
     bit = args.exe.resolve()
@@ -102,12 +103,29 @@ def main():
                 check_release_target(binary, args.target)
             native_env = standalone_environment()
             invalid = subprocess.run([binary, "0"], env=native_env, cwd=root, capture_output=True, timeout=10)
-            if (invalid.returncode, invalid.stdout, invalid.stderr.splitlines()) != (
-                    2, b"", [b"usage: countd [positive-request-count]"]):
+            usage = [[b"usage: countd [--log-accept] [positive-request-count]"]]
+            if not args.check_stop:
+                usage.append([b"usage: countd [positive-request-count]"])  # original project
+            if invalid.returncode != 2 or invalid.stdout or invalid.stderr.splitlines() not in usage:
                 raise AssertionError(invalid)
             exercise([binary, "7"], root, native_env)
             exercise([bit, "run", *flags, opt, "--", "7"], root, env)
             print(f"{opt} native and JIT: counts, request limit, timeout, recovery and clean stop passed", flush=True)
+            if args.check_stop:
+                from countd_stop import dispatch
+                jit = [bit, "run", *flags, opt, "--"]
+                for case in ("idle", "active"):
+                    dispatch(case, [binary], root, native_env)
+                    dispatch(case, jit, root, env)
+                print(f"{opt} native and JIT: idle STOP 0 0 and in-flight STOP 2 1 verified", flush=True)
+        if args.check_stop:
+            fixture = Path(__file__).resolve().parent / "runtime/fixtures/stop_lifecycle.goose"
+            probe = root / ("lifecycle" + bit.suffix)
+            subprocess.run([bit, "build", "--offline", "-O2", "-o", probe, fixture], cwd=root,
+                           env=env, check=True, timeout=120)
+            dispatch("lifecycle", [probe], root, native_env)
+            dispatch("lifecycle", [bit, "run", "--offline", "-O2", fixture], root, env)
+            print("Native and JIT: repeated signals, cancellation and restored process dispositions verified")
         if args.observe_stop and os.name == "posix":
             with server([binary], root, native_env) as (proc, _):
                 proc.send_signal(signal.SIGTERM)

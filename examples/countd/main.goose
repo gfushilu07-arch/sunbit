@@ -1,4 +1,5 @@
 // Count a binary stream ending in a client half-close. The reply is a big-endian u32.
+import io;
 import net;
 import os;
 import task;
@@ -6,6 +7,11 @@ import time;
 
 const limit:     i64 = 65536;
 const too_large: u32 = 4294967295;
+
+// Only the single service executor accesses these counters.
+var accepted:   i64 = 0;
+var successful: i64 = 0;
+var log_accept = false;
 
 async fn count(peer: linear net::Socket) -> bool {
     defer net::close(take peer);
@@ -51,36 +57,58 @@ async fn serve(max_requests: i64) -> i64 {
             if address.family != 4 || address.port == 0 { return -1; }
             print("READY ", address.port);
             if !flush_stdout_checked() { return -1; }
-            var served: i64 = 0;
-            var failed: i64 = 0;
-            while max_requests == 0 || served < max_requests {
+            while max_requests == 0 || accepted < max_requests {
                 match await net::accept(listener) {
                     Opened peer => {
+                        accepted += 1;
+                        if log_accept { write_stderr(str("ACCEPT ", accepted, "\n")); }
                         let ok = await bounded(take peer);
-                        if !ok { failed += 1; }
-                        served += 1;
+                        if ok { successful += 1; }
                     },
                     OpenError code => { return code; },
                 }
             }
-            return failed;
+            return 0;
         },
         OpenError code => { return code; },
+    }
+}
+
+async fn supervised(requests: i64) -> i64 {
+    // Finite batch mode also runs without a console or process signal ownership.
+    if requests != 0 { return await serve(requests); }
+    let armed = io::enable_stop();
+    if armed < 0 { write_stderr(str("countd: cannot enable stop notifications ", armed, "\n")); return armed; }
+    async scope group {
+        let stop = group.spawn(io::wait_stop());
+        let service = group.spawn(serve(0));
+        let winner = await task::select(task::finished(stop), task::finished(service));
+        if winner == 0 {
+            task::request_cancel(service);
+            return await task::join(take stop);
+        } else {
+            task::request_cancel(stop);
+            return await task::join(take service);
+        }
     }
 }
 
 fn main() {
     let argv = args();
     var requests: i64 = 0;
-    if argv.len == 2 {
-        let n, valid = parse_uint(argv[1]);
-        if !valid || n == 0 || n > 2147483647 { write_stderr("usage: countd [positive-request-count]\n"); exit(2); }
+    for i in argv.len {
+        if i == 0 { continue; }
+        if argv[i] == "--log-accept" && !log_accept { log_accept = true; continue; }
+        let n, valid = parse_uint(argv[i]);
+        if !valid || n == 0 || n > 2147483647 || requests != 0 {
+            write_stderr("usage: countd [--log-accept] [positive-request-count]\n"); exit(2);
+        }
         requests = n as i64;
-    } else if argv.len != 1 { write_stderr("usage: countd [positive-request-count]\n"); exit(2); }
-    match task::run(serve(requests)) {
+    }
+    match task::run(supervised(requests)) {
         Completed result => {
-            if result.value < 0 { write_stderr(str("countd: listener error ", result.value, "\n")); exit(1); }
-            print("STOP ", requests, " ", result.value);
+            if result.value < 0 { write_stderr(str("countd: service error ", result.value, "\n")); exit(1); }
+            print("STOP ", accepted, " ", accepted - successful);
             if !flush_stdout_checked() { exit(1); }
         },
         Failed e => { write_stderr(str("countd: task failed ", e.code, "\n")); exit(1); },

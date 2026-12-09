@@ -69,6 +69,13 @@ static void gs_io_dispose(gs_task_slot *s) {
     s->io = NULL;
 }
 
+static int gs_io_use_driver(const gs_io_driver *driver) {
+    if (gs_tasks.io_loop) return gs_tasks.io_driver == driver;
+    gs_tasks.io_driver = driver;
+    gs_tasks.io_loop = driver->open_loop(gs_io_complete);
+    return gs_tasks.io_loop != NULL;
+}
+
 static gs_io_operation *gs_io_reserve(uint64_t driver) {
     gs_task_slot *s = gs_task_lookup(gs_tasks.current);
     if (!s || s->io) abort();
@@ -76,15 +83,37 @@ static gs_io_operation *gs_io_reserve(uint64_t driver) {
         gs_task_set_error(s, GS_TASK_CAPACITY);
         return NULL;
     }
-    if (!gs_tasks.io_loop) {
-        gs_tasks.io_driver = (const gs_io_driver *)(uintptr_t)driver;
-        gs_tasks.io_loop = gs_tasks.io_driver->open_loop(gs_io_complete);
-        if (!gs_tasks.io_loop) { gs_task_set_error(s, GS_TASK_CAPACITY); return NULL; }
+    if (!gs_io_use_driver((const gs_io_driver *)(uintptr_t)driver)) {
+        gs_task_set_error(s, GS_TASK_CAPACITY);
+        return NULL;
     }
     s->io = (gs_io_operation *)calloc(1, sizeof *s->io);
     if (!s->io) { gs_task_set_error(s, GS_TASK_CAPACITY); return NULL; }
     s->io->serial = ++gs_tasks.io_serial;
     return s->io;
+}
+
+GS_API int64_t gs_io_stop_enable(uint64_t token) {
+    const gs_stop_driver *driver = (const gs_stop_driver *)(uintptr_t)token;
+    if (!gs_tasks.current || gs_tasks.virtual_clock) return -EINVAL;
+    if (!gs_io_use_driver(driver->io)) return -EBUSY;
+    return driver->enable(gs_tasks.io_loop);
+}
+
+GS_API void gs_io_stop_begin(uint64_t token) {
+    const gs_stop_driver *driver = (const gs_stop_driver *)(uintptr_t)token;
+    gs_io_operation *r = gs_io_reserve((uint64_t)(uintptr_t)driver->io);
+    if (!r) return;
+    r->result = driver->wait(gs_tasks.io_loop, gs_tasks.domain, gs_tasks.current, r->serial, &r->request);
+    if (r->request) ++gs_tasks.io_pending;
+}
+
+GS_API int64_t gs_io_stop_result(void) {
+    gs_task_slot *s = gs_task_lookup(gs_tasks.current);
+    if (!s || !s->io || s->io->request) abort();
+    int64_t result = s->io->result;
+    gs_io_dispose(s);
+    return result;
 }
 
 static void gs_io_start_open(uint64_t driver, sl_u8 path, int64_t size, uint8_t creating) {

@@ -4,7 +4,7 @@
 
 ## 从源码运行
 
-复制本目录，保留 `bit.project`、`bit.lock` 和 `main.goose`。在副本中用 Sunbit 0.1 源码构建的 `bit` 或已解包的 [snapshot-97d00b2 工具链](https://github.com/gfushilu07-arch/sunbit/actions/runs/48278359755) 运行以下命令。该快照早于本示例，需要另行复制示例源码。
+复制本目录，保留 `bit.project`、`bit.lock` 和 `main.goose`，使用含 `io::enable_stop()` 的本轮源码工具链。旧下载件 [snapshot-97d00b2](https://github.com/gfushilu07-arch/sunbit/actions/runs/48278359755) 可继续使用 Sunbit 提交 `8bf32123` 中的有限请求示例。
 
 ```sh
 bit check --locked --offline
@@ -18,10 +18,10 @@ Windows 使用 `-o countd.exe` 和 `.\countd.exe 1`。也可以用 `bit run --lo
 python3 -c "import socket,sys; s=socket.create_connection(('127.0.0.1',int(sys.argv[1]))); s.sendall(bytes((0,65,255))); s.shutdown(socket.SHUT_WR); f=s.makefile('rb'); print(int.from_bytes(f.read(4),'big')); f.close(); s.close()" 12345
 ```
 
-客户端应打印 `3`。服务处理完一个请求后打印 `STOP 1 0` 并以 0 退出，两个数字分别是已接受和未成功的请求数。监听或执行器失败时进程以 1 退出，命令参数无效时以 2 退出。省略参数会持续服务。当前版本没有向服务传递操作系统停止通知的标准库接口，部署时不能假定发停止信号会完成在途请求。
+客户端应打印 `3`。服务处理完一个请求后打印 `STOP 1 0` 并以 0 退出，两个数字分别是已接受和未成功的请求数。监听或执行器失败时进程以 1 退出，命令参数无效时以 2 退出。省略参数会持续服务，先订阅停止通知，再打印就绪端口。在终端按 Ctrl+C，或者在 POSIX 上向该进程发送 SIGTERM 即可正常停止。Windows 也支持控制台 Ctrl+Break。服务取消在途请求、关闭句柄并输出实际计数，未完成的请求计入失败。加 `--log-accept` 可在标准错误看到每次接受连接的编号。没有可用通知来源时，持续模式会在就绪前报告错误并退出 1。有限请求模式不需要控制台。
 
 ## 自动复验
 
-在仓库根目录运行 `python3 test/countd_service.py --exe /path/to/bit`。客户端与服务分属独立进程。测试在空缓存和临时目录里用项目原锁做检查和离线构建，再运行 JIT 与原生程序的 `-O0`、`-O2`。七个连续连接覆盖空流、分段二进制输入、大小边界、两种超限、超时以及错误后的恢复，最后应得到 `STOP 7 3`。加 `--observe-stop` 可在 POSIX 系统观察原生服务收到 SIGTERM 后的实际结果。
+在仓库根目录运行 `python3 test/countd_service.py --exe /path/to/bit`。客户端与服务分属独立进程。测试在空缓存和临时目录里用项目原锁做检查和离线构建，再运行 JIT 与原生程序的 `-O0`、`-O2`。七个连续连接覆盖空流、分段二进制输入、大小边界、两种超限、超时以及错误后的恢复，最后应得到 `STOP 7 3`。加 `--check-stop` 可验证空闲和在途时的 JIT 与原生停机，并检查通知的注册与释放。[操作系统契约](../../docs/design/sunbit-stop-notifications.md)。
 
 本例是串行处理的本机服务。三秒从接受连接后计算，不保证排队时间、并发吞吐或公网部署行为。[适用场景和后续任务](../../docs/design/sunbit-0.1-workloads.md)

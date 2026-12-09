@@ -41,3 +41,9 @@ typedef struct {
                     int fd, int64_t offset, unsigned char *bytes, unsigned size,
                     uint8_t *unknown, void **request);
 } gs_io_driver;
+/* Separate capability: a host without stop support keeps its original I/O ABI. */
+typedef struct {
+    const gs_io_driver *io;
+    int (*enable)(void *loop);
+    int (*wait)(void *loop, uint64_t domain, uint64_t job, uint64_t serial, void **request);
+} gs_stop_driver;

@@ -45,7 +45,7 @@ def check_loopback(exe, project, *, jit=True, target=None):
                     raise RuntimeError(f"loopback {opt}: exit {r.returncode}, {r.stdout!r} {r.stderr!r}")
 
 
-def check_native_driver(exe, base, cc, extra=()):
+def check_native_driver(exe, base, cc, extra=(), *, stop_owner=False):
     import toolchain as tc
 
     fixtures = tc.REPO_ROOT / "test/runtime/fixtures"
@@ -65,6 +65,14 @@ def check_native_driver(exe, base, cc, extra=()):
         code, out, err = tc.run_capture([app], timeout=45)
         if code or err or out != f"queued write cancellation and physical close verified\nlibuv {version}\n":
             raise RuntimeError(f"real TCP backpressure: {code}\n{out}{err}")
+        if stop_owner and os.name == "posix":
+            probe = root / "stop-owner"
+            ok, log = cc.compile(fixtures / "stop_owner.c", probe, libs=libs, extra=extra)
+            if not ok:
+                raise RuntimeError(log)
+            code, out, err = tc.run_capture([probe], timeout=15)
+            if code or err or out != "stop subscription released and host handler preserved\n":
+                raise RuntimeError(f"stop ownership: {code}\n{out}{err}")
         for level in (0, 2):
             generated = root / "write.c"
             code, out, err = tc.run_capture([exe, f"-O{level}", "--standalone", "-o", generated,
@@ -92,15 +100,17 @@ if __name__ == "__main__":
     parser.add_argument("--project", default=Path(__file__).resolve().parents[1] / "examples/tcp-loopback")
     parser.add_argument("--no-jit", action="store_true")
     parser.add_argument("--release-platform", choices=RELEASE_TARGETS)
+    parser.add_argument("--check-stop-owner", action="store_true", help="also exercise the POSIX stop subscription owner")
     parser.add_argument("--driver", action="store_true", help="also check host backpressure, cancellation and queued accepts")
     args = parser.parse_args()
     check_loopback(args.exe, args.project, jit=not args.no_jit, target=args.release_platform)
-    if args.driver:
+    if args.driver or args.check_stop_owner:
         repo = Path(__file__).resolve().parents[1]
         sys.path.insert(0, str(repo / "scripts"))
         import toolchain as tc
         with tempfile.TemporaryDirectory(prefix="tcp-driver-") as tmp:
-            version = check_native_driver(args.exe, Path(tmp), tc.test_cc(os.environ.get("GOOSE_CC")))
+            version = check_native_driver(args.exe, Path(tmp), tc.test_cc(os.environ.get("GOOSE_CC")),
+                                          stop_owner=args.check_stop_owner)
             print(f"Verified libuv {version} from the packaged static library")
             for fixture in ("async_io/tcp_backlog", "async_io/tcp_deadline", "codegen/async_failure_report"):
                 original = repo / "test" / (fixture + ".goose")

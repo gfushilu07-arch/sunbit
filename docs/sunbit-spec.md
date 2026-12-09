@@ -98,6 +98,9 @@ Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调
 
 可用 `net::listen`、`accept` 和 `connect` 在所属执行器中领取 `linear net::Listener` 或 `linear net::Socket`。在等待前登记 `defer net::close(take peer);`，读、写与半关闭直接 await。写的成功结果带有实际字节数，已提交的写遇到取消时先交付进度，随后在下个检查点传播取消。[TCP 接口及验收](design/sunbit-coroutines.md#c4-的-tcp-接口)
 
+系统服务可在真实执行器中用 `io::enable_stop()` 订阅运维停止通知，再 `await io::wait_stop()`。POSIX 支持 SIGINT/SIGTERM，Windows 支持控制台 Ctrl+C/Ctrl+Break。执行器退出时撤销订阅。当前下载候选尚不包含此接口。[来源掩码、取消规则和宿主边界](design/sunbit-stop-notifications.md)。
+
+
 
 
 当手动协程接收 Reader，或某个 `yield` 位于已登记的 `defer` 作用域内时，构造调用交付一个必须消费的帧。可用 `defer coro::close(take frame);` 登记关闭，再通过原变量调用 start 或 resume。`coro::close(take frame)` 在冷态逆序归还转入的 Reader，在暂停态逆序执行该路径仍有效的清理，在 Done 后只消费帧。沿分支或通过函数移交帧须维持唯一归属。越过协程边界的间接非局部返回在编译期报错。[可执行的文件用例](../test/codegen/coroutine_owned_reader.goose) · [双向恢复与条件清理](../test/codegen/coroutine_suspended_cleanup.goose) · [帧归属诊断](../test/errors_tc/coroutine_frame_ownership.goose)

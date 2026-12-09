@@ -2189,7 +2189,7 @@ int Main(int argc, char **argv) {
         nativepkgs = NativePackagesUsed(ast, cg.usedexterns);
         io_dir.clear();
         for (auto sp : cg.usedexterns)
-            if (sp->sf->cname == "gs_uv_backend_token" || sp->sf->cname == "gs_uv_file_errno")
+            if (sp->sf->cname == "gs_uv_stop_token" || sp->sf->cname == "gs_uv_backend_token" || sp->sf->cname == "gs_uv_file_errno")
                 io_dir = cat(JitLibPath(DirOf(exe)), "/async");
         // Assemble: compiler-set feature defines, the embedded runtime, then
         // the generated program. A program built with a separate runtime

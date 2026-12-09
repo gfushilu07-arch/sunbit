@@ -3060,7 +3060,7 @@ def main():
             r.ok("filecopy: exclusive creation, short writes, cancellation and handle lifetimes")
             check_filescan(exe, HERE.parent / "examples/filescan", jit=jit)
             check_loopback(exe, HERE.parent / "examples/tcp-loopback", jit=jit)
-            check_native_driver(exe, gendir, cc, extra)
+            check_native_driver(exe, gendir, cc, extra, stop_owner=True)
             r.ok("TCP: loopback, half-close, backpressure, partial progress and cancelled writes")
             r.ok("filescan: complete and early stream consumption preserve binary file contents")
             r.ok("async positioned read: offsets, EOF, capacity, cancellation and relocated native binaries")

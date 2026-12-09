@@ -10,6 +10,22 @@ extern fn file_errno(code: i64) -> i64 = "gs_uv_file_errno";
 // Use the code from an async file error. Write progress is carried separately.
 fn error_kind(code: i64) -> file::ErrorKind { return file::error_kind(file_errno(code)); }
 
+// Opt into process stop events for this real-clock executor. Negative values are errors.
+// The positive mask names the installed interrupt and platform stop sources.
+const STOP_INTERRUPT: i64 = 1;  // SIGINT or Ctrl+C
+const STOP_TERMINATE: i64 = 2;  // SIGTERM or Ctrl+Break
+// A stop stays ready until the executor leaves. At most one pending wait is supported.
+extern fn stop_backend() -> u64 = "gs_uv_stop_token";
+extern fn arm_stop(driver: u64) -> i64 = "gs_io_stop_enable";
+extern fn submit_stop(driver: u64) = "gs_io_stop_begin";
+extern fn finish_stop() -> i64 = "gs_io_stop_result";
+fn enable_stop() -> i64 { return arm_stop(stop_backend()); }
+async fn wait_stop() -> i64 {
+    submit_stop(stop_backend());
+    await task::io_wait();
+    return finish_stop();
+}
+
 extern fn backend() -> u64 = "gs_uv_backend_token";
 extern fn submit(driver: u64, token: u64, offset: i64, max: i64) = "gs_io_read_begin";
 extern fn collect(bytes: u8[4096]&) -> i64 = "gs_io_read_take";
