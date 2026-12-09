@@ -1,0 +1,167 @@
+{
+  "platform": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.35",
+  "machine": "x86_64",
+  "python": "3.10.12",
+  "bit": "Sunbit 0.1.0 (Goose baseline 052dc6ff8d749decc0346ee1bb73dc2772385115, build 68e239b6, runtime 516f5133c888)",
+  "native_compiler": "C compiler:   gcc 11.4.0, found on PATH",
+  "optimization": "-O2",
+  "project_sha256": {
+    "main.goose": "fd077102693bdc75069c7cb948a15768da2b5d7f69cb8b72279a2c884745af9c",
+    "bit.project": "3533c199333e6065e4930391d81795fdafdbd85cb092090bd5649cdf256df06e",
+    "bit.lock": "bb4893aaa66aa218b94caee6b75cc9577f296ec6966b256091ee47b0c65c2586"
+  },
+  "runs": {
+    "native": {
+      "pid": 1264771,
+      "normal_per_batch": 256,
+      "oversize_bytes": [
+        65537,
+        131072
+      ],
+      "timeouts_per_batch": 1,
+      "recovery_probes_per_batch": 1,
+      "batches_after_warmup": 8,
+      "samples": [
+        {
+          "phase": "ready",
+          "accepted": 0,
+          "failed": 0,
+          "open_fds": 12,
+          "rss_bytes": 2281472,
+          "seconds": 0.101
+        },
+        {
+          "phase": "warm",
+          "accepted": 260,
+          "failed": 3,
+          "open_fds": 12,
+          "rss_bytes": 2351104,
+          "seconds": 3.3
+        },
+        {
+          "phase": "batch-1",
+          "accepted": 520,
+          "failed": 6,
+          "open_fds": 12,
+          "rss_bytes": 2351104,
+          "seconds": 6.487
+        },
+        {
+          "phase": "batch-2",
+          "accepted": 780,
+          "failed": 9,
+          "open_fds": 12,
+          "rss_bytes": 2351104,
+          "seconds": 9.682
+        },
+        {
+          "phase": "batch-3",
+          "accepted": 1040,
+          "failed": 12,
+          "open_fds": 12,
+          "rss_bytes": 2351104,
+          "seconds": 12.874
+        },
+        {
+          "phase": "batch-4",
+          "accepted": 1300,
+          "failed": 15,
+          "open_fds": 12,
+          "rss_bytes": 2351104,
+          "seconds": 16.069
+        },
+        {
+          "phase": "batch-5",
+          "accepted": 1560,
+          "failed": 18,
+          "open_fds": 12,
+          "rss_bytes": 2351104,
+          "seconds": 19.264
+        },
+        {
+          "phase": "batch-6",
+          "accepted": 1820,
+          "failed": 21,
+          "open_fds": 12,
+          "rss_bytes": 2351104,
+          "seconds": 22.458
+        },
+        {
+          "phase": "batch-7",
+          "accepted": 2080,
+          "failed": 24,
+          "open_fds": 12,
+          "rss_bytes": 2351104,
+          "seconds": 25.652
+        },
+        {
+          "phase": "batch-8",
+          "accepted": 2340,
+          "failed": 27,
+          "open_fds": 12,
+          "rss_bytes": 2351104,
+          "seconds": 28.85
+        }
+      ],
+      "shutdown": "terminate",
+      "stdout": "STOP 2340 27",
+      "exit_code": 0
+    },
+    "jit": {
+      "pid": 1264818,
+      "normal_per_batch": 32,
+      "oversize_bytes": [
+        65537,
+        131072
+      ],
+      "timeouts_per_batch": 1,
+      "recovery_probes_per_batch": 1,
+      "batches_after_warmup": 3,
+      "samples": [
+        {
+          "phase": "ready",
+          "accepted": 0,
+          "failed": 0,
+          "open_fds": 12,
+          "rss_bytes": 25538560,
+          "seconds": 0.101
+        },
+        {
+          "phase": "warm",
+          "accepted": 36,
+          "failed": 3,
+          "open_fds": 12,
+          "rss_bytes": 25612288,
+          "seconds": 3.226
+        },
+        {
+          "phase": "batch-1",
+          "accepted": 72,
+          "failed": 6,
+          "open_fds": 12,
+          "rss_bytes": 25612288,
+          "seconds": 6.346
+        },
+        {
+          "phase": "batch-2",
+          "accepted": 108,
+          "failed": 9,
+          "open_fds": 12,
+          "rss_bytes": 25612288,
+          "seconds": 9.469
+        },
+        {
+          "phase": "batch-3",
+          "accepted": 144,
+          "failed": 12,
+          "open_fds": 12,
+          "rss_bytes": 25612288,
+          "seconds": 12.595
+        }
+      ],
+      "shutdown": "terminate",
+      "stdout": "STOP 144 12",
+      "exit_code": 0
+    }
+  }
+}

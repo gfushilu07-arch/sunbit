@@ -606,17 +606,21 @@ class _PMC(ctypes.Structure):
                 ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
 
 
-def _peak_windows(handle):
-    try:
-        psapi = ctypes.WinDLL("psapi", use_last_error=True)
-    except OSError:
-        return 0
+def windows_memory_counters(handle):
+    """Read the target process's current and peak Windows memory counters."""
+    psapi = ctypes.WinDLL("psapi", use_last_error=True)
     info = _PMC()
     info.cb = ctypes.sizeof(_PMC)
-    if not psapi.GetProcessMemoryInfo(ctypes.c_void_p(handle),
-                                      ctypes.byref(info), info.cb):
+    if not psapi.GetProcessMemoryInfo(ctypes.c_void_p(handle), ctypes.byref(info), info.cb):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return info
+
+
+def _peak_windows(handle):
+    try:
+        return int(windows_memory_counters(handle).PeakWorkingSetSize)
+    except OSError:
         return 0
-    return int(info.PeakWorkingSetSize)
 
 
 def run_measured(exe, args=(), *, stdin_path=None, output_dir=None, env=None):

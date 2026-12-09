@@ -25,3 +25,5 @@ python3 -c "import socket,sys; s=socket.create_connection(('127.0.0.1',int(sys.a
 在仓库根目录运行 `python3 test/countd_service.py --exe /path/to/bit`。客户端与服务分属独立进程。测试在空缓存和临时目录里用项目原锁做检查和离线构建，再运行 JIT 与原生程序的 `-O0`、`-O2`。七个连续连接覆盖空流、分段二进制输入、大小边界、两种超限、超时以及错误后的恢复，最后应得到 `STOP 7 3`。加 `--check-stop` 可验证空闲和在途时的 JIT 与原生停机，并检查通知的注册与释放。[操作系统契约](../../docs/design/sunbit-stop-notifications.md)。
 
 本例是串行处理的本机服务。三秒从接受连接后计算，不保证排队时间、并发吞吐或公网部署行为。[适用场景和后续任务](../../docs/design/sunbit-0.1-workloads.md)
+
+[连续连接的资源测量与复验命令](../../bench/countd/README.md)覆盖正常请求、超限回复和超时取消，附三种系统的逐批样本。

@@ -1,0 +1,167 @@
+{
+  "platform": "Windows-11-10.0.26200-SP0",
+  "machine": "AMD64",
+  "python": "3.13.15",
+  "bit": "Sunbit 0.1.0 (Goose baseline 052dc6ff8d749decc0346ee1bb73dc2772385115, build 68e239b6, runtime 516f5133c888)",
+  "native_compiler": "C compiler:   MSVC 19.44.35224 (toolset 14.44.35207), found in Visual Studio (vcvars64)",
+  "optimization": "-O2",
+  "project_sha256": {
+    "main.goose": "fd077102693bdc75069c7cb948a15768da2b5d7f69cb8b72279a2c884745af9c",
+    "bit.project": "3533c199333e6065e4930391d81795fdafdbd85cb092090bd5649cdf256df06e",
+    "bit.lock": "bb4893aaa66aa218b94caee6b75cc9577f296ec6966b256091ee47b0c65c2586"
+  },
+  "runs": {
+    "native": {
+      "pid": 32796,
+      "normal_per_batch": 256,
+      "oversize_bytes": [
+        65537,
+        131072
+      ],
+      "timeouts_per_batch": 1,
+      "recovery_probes_per_batch": 1,
+      "batches_after_warmup": 8,
+      "samples": [
+        {
+          "phase": "ready",
+          "accepted": 0,
+          "failed": 0,
+          "open_handles": 175,
+          "rss_bytes": 9605120,
+          "seconds": 0.102
+        },
+        {
+          "phase": "warm",
+          "accepted": 260,
+          "failed": 3,
+          "open_handles": 175,
+          "rss_bytes": 9699328,
+          "seconds": 4.323
+        },
+        {
+          "phase": "batch-1",
+          "accepted": 520,
+          "failed": 6,
+          "open_handles": 175,
+          "rss_bytes": 9756672,
+          "seconds": 8.165
+        },
+        {
+          "phase": "batch-2",
+          "accepted": 780,
+          "failed": 9,
+          "open_handles": 175,
+          "rss_bytes": 9756672,
+          "seconds": 11.826
+        },
+        {
+          "phase": "batch-3",
+          "accepted": 1040,
+          "failed": 12,
+          "open_handles": 175,
+          "rss_bytes": 9756672,
+          "seconds": 15.738
+        },
+        {
+          "phase": "batch-4",
+          "accepted": 1300,
+          "failed": 15,
+          "open_handles": 175,
+          "rss_bytes": 9756672,
+          "seconds": 19.834
+        },
+        {
+          "phase": "batch-5",
+          "accepted": 1560,
+          "failed": 18,
+          "open_handles": 175,
+          "rss_bytes": 9756672,
+          "seconds": 24.254
+        },
+        {
+          "phase": "batch-6",
+          "accepted": 1820,
+          "failed": 21,
+          "open_handles": 175,
+          "rss_bytes": 9756672,
+          "seconds": 28.328
+        },
+        {
+          "phase": "batch-7",
+          "accepted": 2080,
+          "failed": 24,
+          "open_handles": 175,
+          "rss_bytes": 9773056,
+          "seconds": 32.4
+        },
+        {
+          "phase": "batch-8",
+          "accepted": 2340,
+          "failed": 27,
+          "open_handles": 175,
+          "rss_bytes": 9773056,
+          "seconds": 36.485
+        }
+      ],
+      "shutdown": "break",
+      "stdout": "STOP 2340 27",
+      "exit_code": 0
+    },
+    "jit": {
+      "pid": 17996,
+      "normal_per_batch": 32,
+      "oversize_bytes": [
+        65537,
+        131072
+      ],
+      "timeouts_per_batch": 1,
+      "recovery_probes_per_batch": 1,
+      "batches_after_warmup": 3,
+      "samples": [
+        {
+          "phase": "ready",
+          "accepted": 0,
+          "failed": 0,
+          "open_handles": 169,
+          "rss_bytes": 31002624,
+          "seconds": 0.101
+        },
+        {
+          "phase": "warm",
+          "accepted": 36,
+          "failed": 3,
+          "open_handles": 169,
+          "rss_bytes": 31096832,
+          "seconds": 3.416
+        },
+        {
+          "phase": "batch-1",
+          "accepted": 72,
+          "failed": 6,
+          "open_handles": 169,
+          "rss_bytes": 31096832,
+          "seconds": 6.678
+        },
+        {
+          "phase": "batch-2",
+          "accepted": 108,
+          "failed": 9,
+          "open_handles": 169,
+          "rss_bytes": 31096832,
+          "seconds": 10.083
+        },
+        {
+          "phase": "batch-3",
+          "accepted": 144,
+          "failed": 12,
+          "open_handles": 169,
+          "rss_bytes": 31096832,
+          "seconds": 13.414
+        }
+      ],
+      "shutdown": "break",
+      "stdout": "STOP 144 12",
+      "exit_code": 0
+    }
+  }
+}
