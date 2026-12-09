@@ -4,9 +4,11 @@ Sunbit 是基于 Goose 开发的独立系统语言，工具链命令为 **`bit`*
 
 同时通过源码 CI 和四平台下载件验收的首个 `linear` 工具链为 `snapshot-80ce965`。[候选与逐平台摘要](design/sunbit-project-packages.md#snapshot-80ce965-四平台候选验收)
 
-## 本次源码工具链新增行为
+## 宿主句柄、包格式 3 与多线程 JIT 的最低候选
 
-普通结构体可整体移交文件、网络和通道句柄。工程清单格式 3 增加测试专用依赖、稳定版本的 `^` 和 `~` 范围。公共 Git 索引的写入端可以按包验证 SSH 签名。这些功能的发行基线待新候选验收。[语言和工程规则、验证程序](design/sunbit-host-bundles-and-package-scopes.md)
+需要以下功能的工程，应使用 `snapshot-9e1eecd` 或更新的已验收工具链。这是首次在 Windows x64、Linux x64、macOS arm64 和 macOS x64 的下载件上一起验证这些功能的候选。[下载、摘要和原锁离线重建](design/sunbit-project-packages.md#snapshot-9e1eecd-四平台候选验收)
+
+普通结构体可整体移交文件、网络和通道句柄。工程清单格式 3 增加测试专用依赖、稳定版本的 `^` 和 `~` 范围。公共 Git 索引的写入端可以按包验证 SSH 签名。[语言和工程规则、验证程序](design/sunbit-host-bundles-and-package-scopes.md)
 
 当前源码中的 `bit run` 和 `bit test --jit` 支持 §11.2 的线程与类型化队列，覆盖上游规范末尾记录的旧 JIT 限制。工作线程使用独立栈和全局变量快照，受控中止可由等待方读取。主程序带着仍在运行的工作线程返回，或任一线程显式退出进程时，命令按原生可执行文件的规则结束。纯 Sunbit 线程程序无需外部 C 编译器；包含待编译 C 源码的包仍使用系统工具链。[实现与验证](design/jit_backend.md#threads)
 

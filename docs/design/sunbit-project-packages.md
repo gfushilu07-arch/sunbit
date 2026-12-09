@@ -293,3 +293,32 @@ python3 test/release_project.py --assets "$downloads" --platform "$target" --ver
 - **线性句柄。** 使用同一份双 Reader 源码对照 JIT、原生程序和带文件事件记录的原生产物，分别运行 `-O0` 和 `-O2`。第二次打开失败时只应关闭第一个 Reader。两个文件都打开后，提前返回与正常返回都应按先后注册的逆序分别关闭一次。源码回归和解包验收共享预期输出和逐次打开、关闭的记录。[Sunbit 用例](../../test/stdlib/host_handle_bundle.goose) · [文件事件预期](../../test/expected/host_handle_bundle.trace)
 
 归档成员检查参考 Go 1.25.0 的 distpack。选版验收对照 Cargo 1.90 的撤回规则，分别运行保留旧锁的构建和没有旧锁的解析，使两种结果可以独立观察。[Go 1.25.0 归档检查](https://github.com/golang/go/blob/go1.25.0/src/cmd/distpack/test.go) · [Cargo 1.90 解析规则](https://github.com/rust-lang/cargo/blob/rust-1.90.0/src/doc/src/reference/resolver.md#yanked-versions)
+
+## snapshot-9e1eecd 四平台候选验收
+
+[候选工作流](https://github.com/gfushilu07-arch/sunbit/actions/runs/48226504386)在提交 `9e1eecdd638ba20594fd3359f04bc5918fa5b716` 上生成了四份工具链。包内 `bit version` 报告 Goose 基线 `052dc6ff8d749decc0346ee1bb73dc2772385115`、运行时 `48cc1d782895`。四个平台均通过下载后的工程验收，Publish 已跳过。[同一提交的源码 CI](https://github.com/gfushilu07-arch/sunbit/actions/runs/48226504514) 中，三个桌面系统的基线、Linux ASan/UBSan 和 Tree-sitter 检查全部通过。[Multica SUNB-5](https://multica.ai/sunbit/issues/01a25588-b9d8-7ef1-962e-5598b438f436)
+
+| 平台与下载后验收日志 | 包内可执行文件格式 | 内层工具链归档 SHA-256 |
+| --- | --- | --- |
+| [windows-x64](https://github.com/gfushilu07-arch/sunbit/actions/runs/48226504386/job/148042403636) | PE32+ AMD64 | `9d140cb6ceebdb42312b38a8fb3a7a8f53b54f31942bb9bd5a0251d84560ba61` |
+| [linux-x64](https://github.com/gfushilu07-arch/sunbit/actions/runs/48226504386/job/148042403653) | ELF64 x86-64 | `93618ce72c30110ddab97381a43becdda8654301c52bcd308764b76edffd63f0` |
+| [macos-arm64](https://github.com/gfushilu07-arch/sunbit/actions/runs/48226504386/job/148042403640) | Mach-O arm64 | `4ce5d53306b6eb6404daf8bbcfb19312a4f17912596fb3fce30eeab4f895c5b4` |
+| [macos-x64](https://github.com/gfushilu07-arch/sunbit/actions/runs/48226504386/job/148042403656) | Mach-O x86_64 | `aa737d708a65e31b94108ba18f4477f71e7d47fd42afcc87b5ab2f3d63a1932d` |
+
+重新下载四份工具链、四份独立 `logq` 和原始 `SHA256SUMS` 后，八个文件的摘要均匹配。每份归档内的 `bit`、`goose`、`logq`、`packidx` 均符合目标架构，独立 `logq` 与包内副本的摘要一致。
+
+- **旧工程升级。** 每个平台从固定的上一版 `80ce9658` 取出 `logq` 和 `packidx`，分别用空缓存执行 `bit build --locked --offline -O2`。独立运行时，两行日志中有一条错误，`logq` 输出 `1`。在验收生成的 Git 索引中，`packidx` 和 `git show-index` 返回相同的对象偏移 `12`。两份旧锁的 SHA-256 分别为 `5f1ab633055d2d6f990d4fbc4ef95cec1e3d4a2aecbc962341c7c22d617a4340` 和 `df7d3fcfcce3e0838208a0f7a74f00522374d77f560f401c4389b0f783808d62`，构建前后逐字节一致。
+- **线程和包。** 隐藏 C 编译器后，JIT 线程用例分别输出 `42`（退出 0）和 `37`（退出 37），与原生程序一致。仅测试可见的包在两个后端通过，生产入口导入会失败。两种 Git 索引格式均拒绝未经授权的发布。撤回后旧锁仍能离线重建并输出 `17`，新解析选中 `1.1.0`。双句柄在部分取得失败、提前返回和正常返回时的关闭顺序在 `-O0` 和 `-O2` 均符合预期。
+
+在 Sunbit 仓库根目录用下列命令复验。需要本平台的 C 工具链、Git、支持 SSH 签名的 OpenSSH、Python 3.12 或更新版本，以及登录后的 GitHub CLI。下载和取出旧源码后，编译与测试均可在本机执行。将最后一条命令的平台名换成本机目标即可。
+
+```sh
+work=$(mktemp -d)
+gh run download 48226504386 -R gfushilu07-arch/sunbit -n SHA256SUMS -D "$work/assets"
+for platform in linux-x64 windows-x64 macos-arm64 macos-x64; do
+  gh run download 48226504386 -R gfushilu07-arch/sunbit -n "sunbit-snapshot-9e1eecd-$platform" -D "$work/assets"
+done
+git archive 80ce96584d90974201a7f02f3ad8bfac62e6b982 examples/logq examples/packidx | tar -x -C "$work"
+python3 test/release_project.py --assets "$work/assets" --version snapshot-9e1eecd \
+  --platform macos-arm64 --require-threaded-jit --require-package-scopes --upgrade-from "$work/examples"
+```

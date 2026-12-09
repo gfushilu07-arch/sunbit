@@ -37,9 +37,10 @@ covers creating a project, running its tests and building the verifier offline.
 
 ### Try a Sunbit candidate
 
-The four-platform candidate `snapshot-80ce965` includes the new resource
-signatures, compiler, standard library and project tools. Sign in to GitHub
-to download the archive for your platform. [Download the candidate](https://github.com/gfushilu07-arch/sunbit/actions/runs/48022640380) · [Archive digests and offline builds](docs/design/sunbit-project-packages.md#snapshot-80ce965-四平台候选验收)
+Use `snapshot-9e1eecd` for threaded `bit run` without a C compiler, moving
+host handles together, test-only dependencies, and signed package indexes with
+version ranges. Sign in to GitHub to download the archive for your platform.
+[Download the candidate](https://github.com/gfushilu07-arch/sunbit/actions/runs/48226504386) · [Archive digests and offline builds](docs/design/sunbit-project-packages.md#snapshot-9e1eecd-四平台候选验收)
 
 Projects pinned to source that still uses `own` can use the previous candidate
 with its bundled standard library. Keep a copy of the original lock when migrating
@@ -56,7 +57,7 @@ the example and count errors in two log records.
 
 ```sh
 ./bit version
-./bit build --offline -O2 examples/logq/main.goose -o rebuilt-logq
+./bit build --project examples/logq/bit.project --locked --offline -O2 -o rebuilt-logq
 printf '%s\n' '{"level":"info"}' '{"level":"error"}' | ./rebuilt-logq --level error --count
 ```
 
@@ -67,7 +68,7 @@ PowerShell to the full path of LLVM-MinGW's `clang.exe` before building.
 
 ```powershell
 .\bit.exe version
-.\bit.exe build --offline -O2 examples/logq/main.goose -o rebuilt-logq.exe
+.\bit.exe build --project examples/logq/bit.project --locked --offline -O2 -o rebuilt-logq.exe
 '{"level":"info"}', '{"level":"error"}' | .\rebuilt-logq.exe --level error --count
 ```
 
@@ -77,7 +78,7 @@ independent acceptance, note the workflow run URL, platform, archive digest,
 The rebuilt executable can be copied to another directory and run on its own.
 Candidates that include `examples/packidx/` also carry a standalone `packidx`
 and the matching source package. To rebuild it, run
-`./bit build --offline -O2 examples/packidx/main.goose -o rebuilt-packidx`
+`./bit build --project examples/packidx/bit.project --locked --offline -O2 -o rebuilt-packidx`
 (on Windows, use `.\bit.exe` and `rebuilt-packidx.exe`).
 See the [packidx guide](examples/packidx/README.md) to compare a query with Git.
 
