@@ -5,13 +5,13 @@ import os
 from pathlib import Path
 import queue
 import re
-import select
 import shutil
 import signal
 import socket
 import subprocess
 import tempfile
 import threading
+import time
 
 from release_target import RELEASE_TARGETS, check_release_target, standalone_environment
 
@@ -58,14 +58,18 @@ def exercise(command, cwd, env):
         request(address, [], 0)
         request(address, [bytes(range(256))] * 256, 65536)
         request(address, [b"a" * 65536, b"b"], 0xffffffff)
-        request(address, [b"next"], 4)
+        request(address, [b"next" * 65], 260)
         request(address, [b"oversized" * 1024] * 32, 0xffffffff)
+        started = time.monotonic()
         with socket.create_connection(address, timeout=15) as idle:
             idle.sendall(b"unfinished")
-            if select.select([idle], [], [], 0.15)[0]:
-                raise AssertionError("request closed or replied before EOF or its deadline")
+            # Start before connect: a slow accept can only extend this interval.
+            # Only small clock/scheduler tolerance is needed at the lower bound.
             if idle.recv(1):
                 raise AssertionError("unfinished request unexpectedly received data")
+            elapsed = time.monotonic() - started
+            if elapsed < 2.85:
+                raise AssertionError(f"three-second request deadline expired after {elapsed:.3f}s")
         request(address, [b"after", b" timeout"], 13)
         out, err = proc.communicate(timeout=15)
         if (proc.returncode, out.splitlines(), err) != (0, [b"STOP 7 3"], b""):
