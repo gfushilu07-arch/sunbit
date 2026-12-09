@@ -2,9 +2,11 @@
 
 `countd` 在 IPv4 回环地址上启动监听，用一个进程最多同时处理四个已接受的连接。每个连接发送一段二进制数据，客户端关闭写端表示数据结束。服务端回复一个大端序的 32 位无符号整数并关闭连接。有效长度为 0 到 65,536 字节，超限回复 `0xffffffff`。服务端逐块读取，超过上限后继续丢弃输入直到 EOF。每个已接受的请求最多占用三秒，耗尽时间后关闭连接，不保证回复。
 
-## 从源码运行
+## 用候选工具链运行
 
-复制本目录，保留 `bit.project`、`bit.lock` 和 `main.goose`，使用同时支持 `g.launch`、`g.below` 和 `io::enable_stop()` 的源码工具链。旧下载件 [snapshot-97d00b2](https://github.com/gfushilu07-arch/sunbit/actions/runs/48278359755) 可继续使用 Sunbit 提交 `8bf32123` 中的有限请求示例。
+从 [`snapshot-cad2e06` 的 Artifacts](https://github.com/gfushilu07-arch/sunbit/actions/runs/48299809995) 下载并校验对应平台的工具链。将解包目录加入 PATH，在包内 `examples/countd` 目录执行下列命令。复制工程到其他目录时，请一起保留 `bit.project`、`bit.lock` 和 `main.goose`。
+
+这是首次在四个平台验收 `g.launch`、`g.below` 和停止通知的候选。使用[上一版 `snapshot-97d00b2`](https://github.com/gfushilu07-arch/sunbit/actions/runs/48278359755) 时，请同时恢复[原来的有限请求示例](https://github.com/gfushilu07-arch/sunbit/tree/8bf32123043402adbf19bc42dc657ce60c1d0a7e/examples/countd)。旧编译器检查本版示例时会在 `clients.below` 处报错。[升级和回退实测](../../docs/design/sunbit-v1-review.md#snapshot-cad2e06-四平台验收)
 
 ```sh
 bit check --locked --offline

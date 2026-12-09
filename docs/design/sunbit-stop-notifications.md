@@ -1,6 +1,6 @@
 # 服务怎样等待操作系统的停止通知
 
-[SUNB-22](https://multica.ai/sunbit/issues/01a25a77-d45c-73b1-882b-804acb2d8e47) · 2026-12-09 · Sunbit 0.1 源码工具链。未为此改动生成下载候选。
+[SUNB-22](https://multica.ai/sunbit/issues/01a25a77-d45c-73b1-882b-804acb2d8e47) · 2026-12-09 · Sunbit 0.1 源码工具链。该接口随后随 [`snapshot-cad2e06`](sunbit-v1-review.md#snapshot-cad2e06-四平台验收) 在四个平台通过解包验收。
 
 ## 应用契约
 

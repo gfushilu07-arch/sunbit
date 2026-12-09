@@ -23,4 +23,4 @@ python3 test/countd_service.py --exe build/bit --check-stop --check-concurrency
 
 持续模式重复八批，每批检查空闲时的句柄数，最后再次填满并发送系统停机事件。服务只应计入四个已经接受的未完成连接，关闭在途和排队的连接，输出 `STOP 44 4` 并退出 0。macOS arm64、Linux x64（Ubuntu / WSL2）和 Windows x64（MSVC 实机）均覆盖原生、JIT 的 `-O0/-O2`。三台环境在这一组八个采样点分别保持 11 个 FD、12 个 FD 和 169 个句柄。绝对值受运行环境影响。
 
-[任务槽复用、组退出和错误报告](../../test/codegen/async_launch.goose)及[活动数票据、无效票据](../../test/codegen/async_group_below.goose)有独立语言用例。吞吐、连接之间的调度延迟上界以及公网服务行为未在本轮测量。[SUNB-25](https://multica.ai/sunbit/issues/01a25ab0-7487-7d77-bdcb-ef351669f369)跟踪从下载候选开始的复验。
+[任务槽复用、组退出和错误报告](../../test/codegen/async_launch.goose)及[活动数票据、无效票据](../../test/codegen/async_group_below.goose)有独立语言用例。吞吐、连接之间的调度延迟上界以及公网服务行为未在本轮测量。[SUNB-25](https://multica.ai/sunbit/issues/01a25ab0-7487-7d77-bdcb-ef351669f369)已从四个平台下载的候选分别完成复验。[归档摘要、停机结果与回退](sunbit-v1-review.md#snapshot-cad2e06-四平台验收)。

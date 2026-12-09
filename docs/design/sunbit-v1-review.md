@@ -2,7 +2,7 @@
 
 2026-12-09，维护者在 [Multica SUNB-12](https://multica.ai/sunbit/issues/01a25588-dccb-7991-906a-d3d2be2ec6c7) 的四平台验收通过后决定进入 **0.1**，暂不进入 v1 稳定化。维护者希望等 Sunbit 足以承担完整的开发需求后再评议 v1。CLI、解析器和文件处理是 0.1 已有证据的起点，不作为缩小 v1 目标的决定。
 
-源码的默认产品版本为 `0.1.0`。本轮已验收的四份二进制以 `snapshot-97d00b2` 标识其确切源码。保留这一标识以便核对下载件。没有创建 `v0.1.0` 标签或正式 Release。全新 CMake 配置采用新的默认值；从旧源码复用构建目录且未自定义版本时，可以用 `cmake -S . -B build -U SUNBIT_VERSION` 清除旧缓存值，再构建 `bit`。
+源码的默认产品版本为 `0.1.0`。进入 0.1 阶段时验收的候选为 `snapshot-97d00b2`。当前已验收的四份二进制标识为 `snapshot-cad2e06`。保留这一标识以便核对下载件。没有创建 `v0.1.0` 标签或正式 Release。全新 CMake 配置采用新的默认值；从旧源码复用构建目录且未自定义版本时，可以用 `cmake -S . -B build -U SUNBIT_VERSION` 清除旧缓存值，再构建 `bit`。
 
 | 范围 | 本轮可复验的行为 | 需要维护者界定的边界 |
 | --- | --- | --- |
@@ -11,6 +11,21 @@
 | 工程和包 | 工程清单格式 1 与格式 3 有回归，旧应用的原锁离线可用。路径、Git 和注册表已有各自的规则 | 分别定义旧清单的读取范围、锁格式如何升级、依赖更新与撤回如何通知、能否回退。注册表服务的运营保障另行界定 |
 | CLI 和 LSP | `bit` 是产品命令。独立进程同时检查 CLI JSON 和 LSP 在 UTF-8、UTF-16 下对清单、旧锁、资源移动的诊断位置。并行 `sumcheck` 保留清单顺序和退出码 | 区分命令、退出码、结构化字段和可能改善的诊断文案。机器接口的兼容策略应独立于编辑器插件 |
 | 平台和交付 | 候选面向 Windows x64、Linux x64、macOS arm64/x64，各自从下载件用原生工具链离线重建 | 公布支持的 OS 和 C 工具链下限、测试频率、支持期及修复流程。跨架构编译、裸机、嵌入式、移动端和更低 OS 版本不从四个下载件推断 |
+
+## snapshot-cad2e06 四平台验收
+
+[SUNB-25](https://multica.ai/sunbit/issues/01a25ab0-7487-7d77-bdcb-ef351669f369) 使用同一个[源码提交](https://github.com/gfushilu07-arch/sunbit/commit/cad2e0681630a4825f2513fc31232105b2283c80) 运行[源码 CI](https://github.com/gfushilu07-arch/sunbit/actions/runs/48299807342) 和[候选工作流](https://github.com/gfushilu07-arch/sunbit/actions/runs/48299809995)。两次运行均通过，Publish 跳过。下载后独立核对了四份工具链归档、四份独立 `logq` 的 SHA-256，以及各归档内 `bit`、`goose`、`logq` 和 `packidx` 的目标架构。包内 `countd` 源码、清单、锁和所用的 `task`、`io` 标准库文件均与候选提交逐字节相同。
+
+| 平台与解包验收日志 | 工具链内层归档 SHA-256 | 八批请求后的空闲描述符或句柄数 |
+| --- | --- | --- |
+| [windows-x64](https://github.com/gfushilu07-arch/sunbit/actions/runs/48299809995/job/148293585116) | `6ca3b3f89dc1dac44518fa226c1b2e206f3fbddcc974f985c1e59ad9b0586bea` | 153, 150, 153, 150 |
+| [linux-x64](https://github.com/gfushilu07-arch/sunbit/actions/runs/48299809995/job/148293585303) | `e48f77195a5b2d1dd4f75ba289408a7d365a13791d0b8b6626210e9be7140d54` | 12, 12, 12, 12 |
+| [macos-arm64](https://github.com/gfushilu07-arch/sunbit/actions/runs/48299809995/job/148293585188) | `00aa1fddc229f6a518104e8a10aceda0dffadc16c35fd1102a62a26d7f94e1cf` | 11, 11, 11, 11 |
+| [macos-x64](https://github.com/gfushilu07-arch/sunbit/actions/runs/48299809995/job/148293585192) | `72fd6cac70678b8d004fd5c2494a111fe247f4763596ee5ada4c7bef2dc0dc55` | 11, 11, 11, 11 |
+
+每行的四个数依次来自原生 `-O0`、JIT `-O0`、原生 `-O2` 和 JIT `-O2`，每组八次测量保持不变。四个平台上，每个客户端都收到了自己发出的字节数。四个名额占满时，第五个连接保持排队，释放一个名额后即可收到回复。有限模式输出 `STOP 5 0`，持续模式满载停机输出 `STOP 44 4`，空闲停机输出 `STOP 0 0`，两次连接中有一个仍未完成时输出 `STOP 2 1`。所有这些停机均以 0 退出。八批测量不能给出长期内存、吞吐或延迟保证。Windows 图形样例未启用强制 GPU 验收。
+
+**保留原锁升级和回退。** 使用[上一版工具链 `snapshot-97d00b2`](https://github.com/gfushilu07-arch/sunbit/actions/runs/48278359755)、本轮工具链、再切回上一版，分别离线重建[同一份有限请求 countd](https://github.com/gfushilu07-arch/sunbit/tree/8bf32123043402adbf19bc42dc657ce60c1d0a7e/examples/countd)。每次客户端发送 16 字节并收到计数 16，服务输出 `STOP 1 0`。源码、清单及原锁均保持不变，锁的 SHA-256 为 `bb4893aaa66aa218b94caee6b75cc9577f296ec6966b256091ee47b0c65c2586`。同样三阶段重建旧版 `logq` 得到 `1, 0`，`packidx` 得到 `12, 439`。只切回旧编译器并保留本轮并发源码时，`clients.below` 会报错，需要同时恢复旧示例源码和配套工具链。[在本机运行 countd](../../examples/countd/README.md)
 
 ## snapshot-97d00b2 四平台验收
 

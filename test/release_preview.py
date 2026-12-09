@@ -10,7 +10,7 @@ from release_target import RELEASE_TARGETS, check_release_target, standalone_env
 
 HERE = Path(__file__).resolve().parent
 # A run and its independently verified inner archive digests travel together.
-CURRENT_ROLLBACK = "snapshot-97d00b2"
+CURRENT_ROLLBACK = "snapshot-cad2e06"
 ACCEPTED = {
     "snapshot-9e1eecd": (48226504386, {
         "windows-x64": "9d140cb6ceebdb42312b38a8fb3a7a8f53b54f31942bb9bd5a0251d84560ba61",
@@ -23,6 +23,12 @@ ACCEPTED = {
         "linux-x64": "ef8a36c4b73891b63e4250b5e529893a4c274e7fbcf648e2ebe9f1e9cd52dbd8",
         "macos-arm64": "827e7b385832cbd7403eab6c4e58a46d8c49f537199519d778a9c2e8b5999f54",
         "macos-x64": "65335e04458b83375f395da4eaec6a8e3afa9300be563fd68afc2279e48455ba",
+    }),
+    "snapshot-cad2e06": (48299809995, {
+        "windows-x64": "6ca3b3f89dc1dac44518fa226c1b2e206f3fbddcc974f985c1e59ad9b0586bea",
+        "linux-x64": "e48f77195a5b2d1dd4f75ba289408a7d365a13791d0b8b6626210e9be7140d54",
+        "macos-arm64": "00aa1fddc229f6a518104e8a10aceda0dffadc16c35fd1102a62a26d7f94e1cf",
+        "macos-x64": "72fd6cac70678b8d004fd5c2494a111fe247f4763596ee5ada4c7bef2dc0dc55",
     }),
 }
 

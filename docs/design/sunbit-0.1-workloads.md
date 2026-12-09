@@ -5,7 +5,7 @@
 | 场景 | 现有证据、运行环境 | 已验证的结果和仍需验证的部分 |
 | --- | --- | --- |
 | CLI、解析和文件处理 | [四平台候选与回退](sunbit-v1-review.md#snapshot-97d00b2-四平台验收)，[filecopy 回归](../../test/filecopy_cli.py) | 原锁的 logq 和 packidx 升级、回退结果一致。文件独占创建、提前返回和关闭失败有专门回归。不能从这些路径推断所有第三方格式及设备均已覆盖。 |
-| 常驻 TCP 服务 | [countd](../../examples/countd/README.md)，[独立客户端](../../test/countd_service.py)，目标与结果见下节 | 可以反复接受连接、限制单次请求时长、拒绝超限输入并继续服务。按请求数正常退出已验证。本轮源码已实现运维信号触发的有序退出。[三种系统的连续连接测量](../../bench/countd/README.md)未见句柄随批次累积。[并发回归](countd-bounded-concurrency.md)已覆盖四个在途连接、补位和满载停机。吞吐、TLS 及数天运行仍待验。 |
+| 常驻 TCP 服务 | [countd](../../examples/countd/README.md)，[独立客户端](../../test/countd_service.py)，目标与结果见下节 | 可以反复接受连接、限制单次请求时长、拒绝超限输入并继续服务。按请求数正常退出已验证。[四平台候选](sunbit-v1-review.md#snapshot-cad2e06-四平台验收)已验证运维信号触发的有序退出。[三种系统的连续连接测量](../../bench/countd/README.md)未见句柄随批次累积。[并发回归](countd-bounded-concurrency.md)已覆盖四个在途连接、补位和满载停机。吞吐、TLS 及数天运行仍待验。 |
 | C 库互操作 | [动态库调用回归](../../test/extern_dylib.py)，[宿主 TCP 驱动测试](../../test/tcp_cli.py) | [Windows、Linux 和 macOS 的源码 CI](https://github.com/gfushilu07-arch/sunbit/actions/runs/48282303705) 包含动态库加载、缺失符号和显式释放测试。countd 通过标准库间接使用 libuv。独立第三方库升级、回调跨线程与卸载顺序，仍需在实际下游工程逐平台验收。 |
 | 依赖交付 | [包作用域验收](../../test/release_package_scopes.py)，[原锁应用重建](../../test/release_project.py) | 四平台候选覆盖应用与测试依赖、签名索引和离线重建。跨组织运行注册表、密钥轮换与恢复仍由 [SUNB-14](https://multica.ai/sunbit/issues/01a25588-e910-7871-ab01-940c11909ecf) 跟踪，多约束选版由 [SUNB-15](https://multica.ai/sunbit/issues/01a25588-ee18-770e-b631-f468aee58d6b) 跟踪。 |
 

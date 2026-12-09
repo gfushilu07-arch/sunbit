@@ -42,12 +42,14 @@ The [countd service](examples/countd/README.md) shows how to build a standalone 
 ### Try a Sunbit candidate
 
 Sunbit has entered the 0.1 series. Fresh source builds report `0.1.0`.
-The verified download reports `snapshot-97d00b2`, which identifies the preview tested below.
-Use it for ordered parallel checksum verification, resource bundles unpacked
-before suspension, and project diagnostics shared by the CLI and standalone LSP.
-Sign in to GitHub to download the artifact for your operating system and CPU.
-[Download the candidate](https://github.com/gfushilu07-arch/sunbit/actions/runs/48278359755) · [Archive digests, compatibility and rollback](docs/design/sunbit-v1-review.md#snapshot-97d00b2-四平台验收).
-The [previous accepted toolchain](https://github.com/gfushilu07-arch/sunbit/actions/runs/48226504386) remains the rollback point for existing `linear` projects.
+The verified candidate reports `snapshot-cad2e06`. It includes the concurrent
+`countd` service, the `g.launch` and `g.below` task group operations, and
+`io::enable_stop()` for graceful shutdown. To try it, add the unpacked
+toolchain to your PATH, open its `examples/countd` directory and follow the
+[countd guide](examples/countd/README.md).
+Sign in to GitHub to [download the candidate](https://github.com/gfushilu07-arch/sunbit/actions/runs/48299809995).
+Check the [archive digest and platform results](docs/design/sunbit-v1-review.md#snapshot-cad2e06-四平台验收) before unpacking.
+The [previous accepted toolchain](https://github.com/gfushilu07-arch/sunbit/actions/runs/48278359755) can rebuild the original finite-request service with its original lock.
 
 Projects pinned to source that still uses `own` can use `snapshot-da4dbf1`
 with its bundled standard library. Keep a copy of the original lock when migrating

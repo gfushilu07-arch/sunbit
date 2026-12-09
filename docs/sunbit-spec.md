@@ -4,7 +4,7 @@ Sunbit 是基于 Goose 开发的独立系统语言，工具链命令为 **`bit`*
 
 同时通过源码 CI 和四平台下载件验收的首个 `linear` 工具链为 `snapshot-80ce965`。[候选与逐平台摘要](design/sunbit-project-packages.md#snapshot-80ce965-四平台候选验收)
 
-当前为 **0.1 阶段**，源码默认版本为 `0.1.0`，已验收的工具链为 `snapshot-97d00b2`。维护者已决定暂不进入 v1 稳定化。[0.1 兼容范围、升级回退与 v1 差距](design/sunbit-v1-review.md)。
+当前为 **0.1 阶段**，源码默认版本为 `0.1.0`，当前通过四平台验收的工具链为 [`snapshot-cad2e06`](design/sunbit-v1-review.md#snapshot-cad2e06-四平台验收)。维护者已决定暂不进入 v1 稳定化。[0.1 兼容范围、升级回退与 v1 差距](design/sunbit-v1-review.md)。
 
 ## 宿主句柄、包格式 3 与多线程 JIT 的最低候选
 
@@ -98,7 +98,7 @@ Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调
 
 可用 `net::listen`、`accept` 和 `connect` 在所属执行器中领取 `linear net::Listener` 或 `linear net::Socket`。在等待前登记 `defer net::close(take peer);`，读、写与半关闭直接 await。写的成功结果带有实际字节数，已提交的写遇到取消时先交付进度，随后在下个检查点传播取消。[TCP 接口及验收](design/sunbit-coroutines.md#c4-的-tcp-接口)
 
-系统服务可在真实执行器中用 `io::enable_stop()` 订阅运维停止通知，再 `await io::wait_stop()`。POSIX 支持 SIGINT/SIGTERM，Windows 支持控制台 Ctrl+C/Ctrl+Break。执行器退出时撤销订阅。当前下载候选尚不包含此接口。[来源掩码、取消规则和宿主边界](design/sunbit-stop-notifications.md)。
+系统服务可在真实执行器中用 `io::enable_stop()` 订阅运维停止通知，再 `await io::wait_stop()`。POSIX 支持 SIGINT/SIGTERM，Windows 支持控制台 Ctrl+C/Ctrl+Break。执行器退出时撤销订阅。四平台下载件从 `snapshot-cad2e06` 起通过此接口的停机与清理验收。[来源掩码、取消规则和宿主边界](design/sunbit-stop-notifications.md)。
 
 
 
@@ -111,7 +111,7 @@ Sunbit C1 支持顶层手动协程。声明 `coro fn f(...) yields Y -> R`，调
 
 在异步函数内写 `async scope g { … }` 可以建立任务组。`let h = g.spawn(f());` 登记冷任务，`await task::join(take h)` 领取一次结果。正常走到组尾会等待未领取的子任务，提前 return、break 或 continue 会清理离开组的后代。`g.cancel()` 请求整组取消，`task::request_cancel(h)` 只向该子任务及其后代发请求。根收到取消时返回 `Cancelled { reason: 1 }`。可用 `task::run(f(), max_children)` 限制该树的子任务槽数。当前任务失败报告第一份错误码，多个失败的聚合按完整方案继续开发。[可运行的两个子任务](../test/codegen/async_sibling_join.goose) · [任务组契约](design/sunbit-coroutines.md#c3-任务组与取消)
 
-长驻作用域可以用 `g.launch(op)` 启动没有返回值的异步任务。正常结束、失败和取消都在组内处理；子任务结束便归还槽位，不能单独 join。持有组的任务可以用 `await task::select(g.below(n))` 等待其尚未结束的直接子任务少于正整数 `n`。它与定时器等票据可以组合；已结束但尚未 join 的任务不计入活动数，仍按 `spawn` 的约定保留结果。票据不会预留名额。外组拥有者、过期票据或非正上限均按无效票据处理。[有界服务设计](design/countd-bounded-concurrency.md)。
+长驻作用域可以用 `g.launch(op)` 启动没有返回值的异步任务。正常结束、失败和取消都在组内处理；子任务结束便归还槽位，不能单独 join。持有组的任务可以用 `await task::select(g.below(n))` 等待其尚未结束的直接子任务少于正整数 `n`。它与定时器等票据可以组合；已结束但尚未 join 的任务不计入活动数，仍按 `spawn` 的约定保留结果。票据不会预留名额。两项操作的最低已验收下载件为 [`snapshot-cad2e06`](design/sunbit-v1-review.md#snapshot-cad2e06-四平台验收)。外组拥有者、过期票据或非正上限均按无效票据处理。[有界服务设计](design/countd-bounded-concurrency.md)。
 
 顶层异步流声明为 `async coro fn f(...) yields Y -> R`。调用只构造冷生产者。任务组的 `g.stream(f())` 登记该生产者，并与子任务共用 `max_children` 容量。导入 `stream` 后，创建流的任务可以直接 `await stream::next(s)`。每次请求交付一个 `Yield { value: Y }` 或唯一的 `Done { value: R }`。省略完成值时，Done 携带 `task::Unit.Value`。当前 Y 和 R 支持固定大小且不含借用或资源的值。两个请求之间生产者保持暂停，已交付 Done 后再请求会以 `task::CLOSED` 结束当前任务。[逐项读取、提前关闭与重复请求](../test/codegen/async_stream.goose)
 
