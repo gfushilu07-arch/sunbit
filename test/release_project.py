@@ -180,9 +180,13 @@ def check_upgrade(bit, work, examples, target, env):
     sample = work / "sample.jsonl"
     sample.write_bytes(b'{"level":"error"}\n{"level":"info"}\n')
     index, offsets = make_index(work, "sha1", env)
-    oid = min(offsets, key=lambda key: int(offsets[key]))
-    for name, args, expected in (("logq", ["--level", "error", "--count", sample], b"1"),
-                                 ("packidx", [index, oid], offsets[oid])):
+    first, *_, last = sorted(offsets, key=lambda key: int(offsets[key]))
+    cases = {
+        "logq": [(["--level", level, "--count", sample], [count])
+                 for level, count in (("error", b"1"), ("debug", b"0"))],
+        "packidx": [([index, first, last], [offsets[first], offsets[last]])],
+    }
+    for name, queries in cases.items():
         project = work / name
         shutil.copytree(examples / name, project)
         lock = project / "bit.lock"
@@ -194,10 +198,15 @@ def check_upgrade(bit, work, examples, target, env):
         run([bit, "build", "--locked", "--offline", "-O2", "-o", binary], project,
             dict(env, SUNBIT_HOME=cache, GOOSE_HOME=cache))
         check_release_target(binary, target)
-        result = run([binary, *args], work, standalone_environment())
-        if result.stdout.splitlines() != [expected] or result.stderr or lock.read_bytes() != original:
-            raise ValueError(f"{name}: locked offline rebuild failed its output or lock check: {result}")
-        print(f"Upgrade from snapshot-80ce965: {name} = {expected.decode()}, lock SHA-256 {locks[name]}", flush=True)
+        if lock.read_bytes() != original:
+            raise ValueError(f"{name}: offline build changed the original lock")
+        observed = []
+        for args, expected in queries:
+            result = run([binary, *args], work, standalone_environment())
+            if result.stdout.splitlines() != expected or result.stderr:
+                raise ValueError(f"{name}: expected {expected!r} for {args}, got {result}")
+            observed.extend(result.stdout.decode("ascii").splitlines())
+        print(f"Upgrade from snapshot-80ce965: {name} = {', '.join(observed)}, lock SHA-256 {locks[name]}", flush=True)
 
 
 def exercise(package, work, assets, target, version, digests, require_threaded_jit, require_package_scopes,
