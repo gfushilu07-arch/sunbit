@@ -237,12 +237,23 @@ jobs:
             /test/release_project.py
             /test/release_target.py
             /test/release_package_scopes.py
+            /test/packidx_cli.py
             /test/public_registry.py
             /test/stdlib/host_handle_bundle.goose
             /test/expected/host_handle_bundle.out
             /test/expected/host_handle_bundle.trace
             /test/runtime/fixtures/file_handles.h
             /scripts/toolchain.py
+      - name: Get the original projects from the previous accepted toolchain
+        uses: actions/checkout@v4
+        with:
+          ref: 80ce96584d90974201a7f02f3ad8bfac62e6b982
+          path: previous
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /examples/logq/
+            /examples/packidx/
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
@@ -256,6 +267,7 @@ jobs:
         run: >-
           python test/release_project.py --assets dist
           --platform ${{ matrix.platform }} --version "${VERSION}" --require-threaded-jit --require-package-scopes
+          --upgrade-from previous/examples
         shell: bash
 
   release:

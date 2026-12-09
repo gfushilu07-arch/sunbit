@@ -169,7 +169,39 @@ fn main() {
           "selected JIT tests reported pass and exit 37", flush=True)
 
 
-def exercise(package, work, assets, target, version, digests, require_threaded_jit, require_package_scopes):
+def check_upgrade(bit, work, examples, target, env):
+    from packidx_cli import make_index
+    work.mkdir()
+    # Original locks shipped in snapshot-80ce965, independently of the candidate under test.
+    locks = {"logq": "5f1ab633055d2d6f990d4fbc4ef95cec1e3d4a2aecbc962341c7c22d617a4340",
+             "packidx": "df7d3fcfcce3e0838208a0f7a74f00522374d77f560f401c4389b0f783808d62"}
+    env = {k: v for k, v in env.items() if not k.upper().startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="")
+    sample = work / "sample.jsonl"
+    sample.write_bytes(b'{"level":"error"}\n{"level":"info"}\n')
+    index, offsets = make_index(work, "sha1", env)
+    oid = min(offsets, key=lambda key: int(offsets[key]))
+    for name, args, expected in (("logq", ["--level", "error", "--count", sample], b"1"),
+                                 ("packidx", [index, oid], offsets[oid])):
+        project = work / name
+        shutil.copytree(examples / name, project)
+        lock = project / "bit.lock"
+        original = lock.read_bytes()
+        if hashlib.sha256(original).hexdigest() != locks[name]:
+            raise ValueError(f"{name}: original lock differs from snapshot-80ce965")
+        cache = str(work / (name + "-cache"))
+        binary = work / ("rebuilt-" + name + bit.suffix)
+        run([bit, "build", "--locked", "--offline", "-O2", "-o", binary], project,
+            dict(env, SUNBIT_HOME=cache, GOOSE_HOME=cache))
+        check_release_target(binary, target)
+        result = run([binary, *args], work, standalone_environment())
+        if result.stdout.splitlines() != [expected] or result.stderr or lock.read_bytes() != original:
+            raise ValueError(f"{name}: locked offline rebuild failed its output or lock check: {result}")
+        print(f"Upgrade from snapshot-80ce965: {name} = {expected.decode()}, lock SHA-256 {locks[name]}", flush=True)
+
+
+def exercise(package, work, assets, target, version, digests, require_threaded_jit, require_package_scopes,
+             upgrade_from):
     suffix = ".exe" if target == "windows-x64" else ""
     bit = package / ("bit" + suffix)
     check_release_target(bit, target)
@@ -186,6 +218,8 @@ def exercise(package, work, assets, target, version, digests, require_threaded_j
     if not identity.startswith(f"Sunbit {version} ("):
         raise ValueError(f"expected Sunbit {version}, got {identity}")
     print(identity, flush=True)
+    if upgrade_from:
+        check_upgrade(bit, work / "upgrade", upgrade_from, target, env)
     if require_threaded_jit or require_package_scopes:
         modules = ["stdlib/std.goose", "stdlib/os.goose"]
         if require_package_scopes:
@@ -285,6 +319,8 @@ def main():
                         help="require the compiler-free threaded project contract in this candidate")
     parser.add_argument("--require-package-scopes", action="store_true",
                         help="require format 3 locks, signed registry selection and linear handle bundles")
+    parser.add_argument("--upgrade-from", type=Path, metavar="EXAMPLES",
+                        help="rebuild logq and packidx from the original snapshot-80ce965 examples directory")
     args = parser.parse_args()
     assets = args.assets.resolve()
     digests = check_assets(assets, args.version)
@@ -299,7 +335,7 @@ def main():
                 src.extractall(work, filter="data")
         package = work / f"sunbit-{args.version}-{args.platform}"
         exercise(package, work, assets, args.platform, args.version, digests,
-                 args.require_threaded_jit, args.require_package_scopes)
+                 args.require_threaded_jit, args.require_package_scopes, args.upgrade_from)
 
 
 if __name__ == "__main__":
