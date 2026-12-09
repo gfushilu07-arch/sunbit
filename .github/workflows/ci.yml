@@ -114,6 +114,7 @@ jobs:
           python test/public_registry.py --exe "$compiler"
           python test/project_cache.py --exe "$compiler"
           python test/project_transactions.py --exe "$compiler"
+          python test/release_rollback.py
           python test/release_retries.py --exe "$compiler"
           python test/logq_cli.py --exe "$compiler" ${{ runner.os == 'Linux' && '--measure' || '' }}
           python test/packidx_cli.py --exe "$compiler"

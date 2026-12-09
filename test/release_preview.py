@@ -1,38 +1,55 @@
 """Contracts exercised with the unpacked Sunbit preview, outside its source tree."""
 import hashlib
 from pathlib import Path
+import argparse
 import sys
 import tarfile
 import zipfile
 
-from release_target import check_release_target, standalone_environment
+from release_target import RELEASE_TARGETS, check_release_target, standalone_environment
 
 HERE = Path(__file__).resolve().parent
-# From the accepted run 48226504386. Verify before extracting or executing.
-PREVIOUS = {
-    "windows-x64": "9d140cb6ceebdb42312b38a8fb3a7a8f53b54f31942bb9bd5a0251d84560ba61",
-    "linux-x64": "93618ce72c30110ddab97381a43becdda8654301c52bcd308764b76edffd63f0",
-    "macos-arm64": "4ce5d53306b6eb6404daf8bbcfb19312a4f17912596fb3fce30eeab4f895c5b4",
-    "macos-x64": "aa737d708a65e31b94108ba18f4477f71e7d47fd42afcc87b5ab2f3d63a1932d",
+# A run and its independently verified inner archive digests travel together.
+CURRENT_ROLLBACK = "snapshot-97d00b2"
+ACCEPTED = {
+    "snapshot-9e1eecd": (48226504386, {
+        "windows-x64": "9d140cb6ceebdb42312b38a8fb3a7a8f53b54f31942bb9bd5a0251d84560ba61",
+        "linux-x64": "93618ce72c30110ddab97381a43becdda8654301c52bcd308764b76edffd63f0",
+        "macos-arm64": "4ce5d53306b6eb6404daf8bbcfb19312a4f17912596fb3fce30eeab4f895c5b4",
+        "macos-x64": "aa737d708a65e31b94108ba18f4477f71e7d47fd42afcc87b5ab2f3d63a1932d",
+    }),
+    "snapshot-97d00b2": (48278359755, {
+        "windows-x64": "c12f302d3ca4ae99def92f6bae503d6d9a09e5b776743b6751cb79ffa9613ca0",
+        "linux-x64": "ef8a36c4b73891b63e4250b5e529893a4c274e7fbcf648e2ebe9f1e9cd52dbd8",
+        "macos-arm64": "827e7b385832cbd7403eab6c4e58a46d8c49f537199519d778a9c2e8b5999f54",
+        "macos-x64": "65335e04458b83375f395da4eaec6a8e3afa9300be563fd68afc2279e48455ba",
+    }),
 }
 
 
+def rollback_asset(version, target):
+    folder = f"sunbit-{version}-{target}"
+    return folder, folder + (".zip" if target == "windows-x64" else ".tar.gz")
+
+
 def previous_package(archive, work, target):
-    folder = "sunbit-snapshot-9e1eecd-" + target
-    ext = ".zip" if target == "windows-x64" else ".tar.gz"
-    if archive.name != folder + ext:
-        raise ValueError(f"expected previous {target} archive, got {archive.name}")
+    for version, (_, pins) in ACCEPTED.items():
+        folder, filename = rollback_asset(version, target)
+        if archive.name == filename:
+            break
+    else:
+        raise ValueError(f"unrecognized rollback archive for {target}: {archive.name}")
     with archive.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != PREVIOUS[target]:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != pins[target]:
             raise ValueError(f"{archive.name}: digest differs from accepted rollback toolchain")
-        if ext == ".zip":
+        stream.seek(0)
+        if archive.suffix == ".zip":
             with zipfile.ZipFile(stream) as z:
                 z.extractall(work)
         else:
-            stream.seek(0)
             with tarfile.open(fileobj=stream, mode="r:gz") as t:
                 t.extractall(work, filter="data")
-    return work / folder
+    return version, work / folder
 
 
 def check_preview(bit, work, env, target, run):
@@ -70,3 +87,12 @@ def check_parallel_sumcheck(app, assets, work, env, expected, run):
     if result.stdout.splitlines() != [b"first: FAILED", b"second: OK"] or result.stderr:
         raise ValueError(f"parallel mismatch handling differs: {result}")
     print("sumcheck --jobs 4: all eight downloads verified in order; corrupt then intact returned exit 1", flush=True)
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Locate the accepted archive for a new candidate comparison.")
+    parser.add_argument("--rollback-target", required=True, choices=RELEASE_TARGETS)
+    args = parser.parse_args()
+    artifact, archive = rollback_asset(CURRENT_ROLLBACK, args.rollback_target)
+    print(f"run={ACCEPTED[CURRENT_ROLLBACK][0]}")
+    print(f"artifact={artifact}")
+    print(f"archive={archive}")

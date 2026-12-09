@@ -236,14 +236,14 @@ def exercise(package, work, assets, target, version, digests, require_threaded_j
     print(identity, flush=True)
     if previous_archive:
         from release_preview import previous_package
-        old = previous_package(previous_archive, work, target)
+        previous_version, old = previous_package(previous_archive, work / "rollback-toolchain", target)
         previous_bit = old / bit.name
         check_release_target(previous_bit, target)
         previous_id = run([previous_bit, "version"], work, env)
-        if not previous_id.stdout.startswith(b"Sunbit snapshot-9e1eecd (") or previous_id.stderr:
+        if not previous_id.stdout.startswith(f"Sunbit {previous_version} (".encode("ascii")) or previous_id.stderr:
             raise ValueError(f"unexpected rollback compiler: {previous_id}")
         check_upgrade(bit, work / "roundtrip", old / "examples", target, env,
-                      previous_bit=previous_bit, source_version="snapshot-9e1eecd")
+                      previous_bit=previous_bit, source_version=previous_version)
     if require_preview:
         for member in ("docs/design/sunbit-v1-review.md", "bench/sumcheck/README.md",
                        "bench/sumcheck/macos-arm64.json", "bench/sumcheck/windows-x64.json"):
@@ -359,7 +359,7 @@ def main():
                         help="rebuild logq and packidx from the original snapshot-80ce965 examples directory")
     parser.add_argument("--require-preview", action="store_true",
                         help="require ordered parallel checksums, pre-await bundle unpacking and CLI/LSP parity")
-    parser.add_argument("--previous-archive", type=Path, help="verified snapshot-9e1eecd archive for upgrade and rollback")
+    parser.add_argument("--previous-archive", type=Path, help="pinned accepted toolchain archive for upgrade and rollback")
     args = parser.parse_args()
     assets = args.assets.resolve()
     digests = check_assets(assets, args.version)

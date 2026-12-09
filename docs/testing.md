@@ -62,6 +62,12 @@ and run the sample suite in PowerShell.
 python samples/run_samples.py --exe "$package/bit.exe" --samples-dir "$package/samples" --cc msvc --require-all-modules --require-gpu --gpu-jobs 1
 ```
 
+For the next candidate, `compare_previous` uses the latest accepted rollback
+toolchain in [release_preview.py](../test/release_preview.py). When promoting
+a snapshot, record its verified run ID and inner archive digests together and
+move `CURRENT_ROLLBACK` to that version. Older entries remain available to
+`release_project.py --previous-archive` for historical comparisons.
+
 When staging from a Git hook, the packager lists tracked files in the Sunbit
 checkout using Git's repository-local variable list. The pack-index tests
 also isolate their temporary Git repositories and the compiler's fetch
