@@ -24,3 +24,7 @@
 旧版服务在 macOS 和 Linux 接收 SIGTERM 后退出 -15，未打印正常路径上的 `STOP`。这个实测缺口由 [SUNB-22](https://multica.ai/sunbit/issues/01a25a77-d45c-73b1-882b-804acb2d8e47) 开发。新源码的空闲和在途停机分别要求 `STOP 0 0` 和 `STOP 2 1`，已接受请求的资源清理后才退出。[新接口、覆盖平台及复验方法](sunbit-stop-notifications.md)。
 
 串行服务还有一个可复验的延迟问题。在 macOS arm64 原生服务上，先让一个已接受的连接不发送 EOF，再让第二个连接发送 4 字节并半关闭。第二个客户端等了 3.003 秒才收到计数，服务最终正常输出 `STOP 2 1`。[SUNB-24](https://multica.ai/sunbit/issues/01a25a9f-a400-7264-8fe4-0078062c23d8) 已实现四个连接的并发上限，慢请求未结束时其他客户端可以完成。[选择依据与实测](countd-bounded-concurrency.md)。
+
+## Sunbit 客户端与服务端的互操作
+
+[SUNB-26](https://multica.ai/sunbit/issues/01a25aea-b8d1-77c1-9396-f52e1b53b5d5) 增加了 [countctl](../../examples/countctl/README.md)。在仓库中可用 `snapshot-cad2e06` 随附的编译器和标准库离线重建客户端和服务端。Windows x64 实机、Ubuntu 22.04 / WSL2、macOS arm64 及 Rosetta 上的 macOS x64 均通过了 JIT 与原生的 `-O0`、`-O2`。每组都向同一服务进程提交空文件、5 字节二进制文件和 65,536 字节的满长文件，客户端分别打印 `0`、`5`、`65536`，服务端输出 `STOP 3 0`。独立对端还逐字节核对了请求内容，并验证客户端拒绝截断、额外数据、错误计数和缺少 EOF 的回复。原锁保持不变。现有候选归档不含这份新增客户端源码。

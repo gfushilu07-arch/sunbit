@@ -14,7 +14,7 @@ bit build --locked --offline -O2 -o countd
 ./countd 1
 ```
 
-Windows 使用 `-o countd.exe` 和 `.\countd.exe 1`。也可以用 `bit run --locked --offline -- 1`。服务就绪后打印 `READY` 和操作系统分配的端口。在另一终端运行以下客户端，将最后的端口换为实际值。
+Windows 使用 `-o countd.exe` 和 `.\countd.exe 1`。也可以用 `bit run --locked --offline -- 1`。服务就绪后打印 `READY` 和操作系统分配的端口。在另一终端可用 Sunbit 客户端 [countctl](../countctl/README.md) 发送文件。也可用以下 Python 命令发送三个字节，将最后的端口换为实际值。
 
 ```sh
 python3 -c "import socket,sys; s=socket.create_connection(('127.0.0.1',int(sys.argv[1]))); s.sendall(bytes((0,65,255))); s.shutdown(socket.SHUT_WR); f=s.makefile('rb'); print(int.from_bytes(f.read(4),'big')); f.close(); s.close()" 12345
