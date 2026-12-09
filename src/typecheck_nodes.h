@@ -452,7 +452,9 @@ inline Val StructLit::Check(TypeCheck &tc, TypeExpr *expected) {
                 if (auto cast = Is<AsCast>(value); cast && cast->implicit) value = cast->child;
                 if (auto neg = Is<Unary>(value); neg && neg->op == T_MINUS &&
                     (Is<IntLit>(neg->child) || Is<FltLit>(neg->child))) value = neg->child;
-                if (!Is<Ident>(value) && !Is<IntLit>(value) && !Is<BoolLit>(value) && !Is<FltLit>(value))
+                // Lowering rewrites a checked local name into a driver frame slot.
+                if (!Is<Ident>(value) && !tc.DriverSlot(value) && !Is<IntLit>(value) &&
+                    !Is<BoolLit>(value) && !Is<FltLit>(value))
                     tc.Error(value, "evaluate bundle metadata before transferring the resources");
             }
         }
@@ -773,25 +775,29 @@ inline Val Yield::Check(TypeCheck &tc, TypeExpr *) {
     }
     if (tc.ClassOf(output) != SC_FIXED || !tc.IsFlat(output))
         tc.Error(this, "a yielded value must be fixed-size and contain no borrow");
+    // Async scopes can introduce implicit waits at their boundaries.
+    const char *point = awaits ? "suspension" : "yield";
     for (size_t i = tc.frames[frameindex].varbase; i < tc.vars.size(); ++i) {
         auto local = tc.vars[i];
         if (tc.reachable && IsResource(local->type)) {
             if (IsGroupHandle(local->type)) continue;
             if (local->moved) continue;  // Its old bytes carry no cleanup obligation.
-            if (IsHandleBundle(local->type)) tc.Error(this, cat("unpack resource bundle ", local->name, " and register each close before suspension"));
-            if (IsNetResult(local->type)) tc.Error(this, cat("consume network open result ", local->name, " before yield"));
+            if (IsHandleBundle(local->type))
+                tc.Error(this, cat("unpack resource bundle ", local->name, " and register each close before suspension"),
+                         {{LocOf(local->line), "resource bundle bound here"}});
+            if (IsNetResult(local->type)) tc.Error(this, cat("consume network open result ", local->name, " before ", point));
             if (IsOpenResult(local->type))
-                tc.Error(this, cat("consume file open result ", local->name, " before yield"),
+                tc.Error(this, cat("consume file open result ", local->name, " before ", point),
                          {{LocOf(local->line), "open result acquired here"}});
             if (IsOwnedChannelResult(local->type))
-                tc.Error(this, cat("consume owning channel result ", local->name, " before yield"));
+                tc.Error(this, cat("consume owning channel result ", local->name, " before ", point));
             if (IsOwnedFrame(local->type))
-                tc.Error(this, cat("cannot store an owning coroutine frame ", local->name, " across yield"));
+                tc.Error(this, cat("cannot store an owning coroutine frame ", local->name, " across ", point));
             if (!local->reserved) {
                 auto kind = IsNetHandle(local->type) ? "network handle" : IsChannelEnd(local->type) ? "channel endpoint"
                           : IsFileWriter(local->type) ? "writer" : "reader";
                 auto origin = IsNetHandle(local->type) ? "handle" : IsChannelEnd(local->type) ? "endpoint" : kind;
-                tc.Error(this, cat(kind, " ", local->name, " has no registered close at yield"),
+                tc.Error(this, cat(kind, " ", local->name, " has no registered close at ", point),
                          {{LocOf(local->line), cat(origin, " acquired here")}});
             }
             continue;

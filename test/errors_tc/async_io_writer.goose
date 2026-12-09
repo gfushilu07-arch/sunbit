@@ -14,7 +14,7 @@ async fn detached_write(writer: linear file::Writer) {
 }
 
 async fn unprotected(writer: linear file::Writer) {
-    // error: writer writer has no registered close at yield
+    // error: writer writer has no registered close at suspension
     print(await io::write_at(writer, 0, "x"));
     file::close(take writer);
 }

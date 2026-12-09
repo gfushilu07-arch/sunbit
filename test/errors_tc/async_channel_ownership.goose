@@ -24,7 +24,7 @@ async fn borrowed_message() {
     channel::close(take b);
 }
 
-// error: channel endpoint tx has no registered close at yield
+// error: channel endpoint tx has no registered close at suspension
 async fn hold(tx: linear channel::Sender<i64>) {
     await task::checkpoint();
     channel::close(take tx);

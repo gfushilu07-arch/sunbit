@@ -34,6 +34,13 @@ def check_reader_closes(exe, base, cc, extra=()):
         ("codegen/async_group_reader", [15, 15, 15],
          sequential((1,)) + [event for n in range(2, 16, 2)
                              for event in (f"+{n}", f"+{n+1}", f"-{n+1}", f"-{n}")]),
+        # Two setup writes, one partial and two full pairs in sync mode,
+        # then the same three async paths and a full pair cancelled mid-wait.
+        # Defers close each full pair in acquisition order.
+        ("codegen/async_bundle_cleanup", [16, 14, 14],
+         sequential((1, 2, 3)) + ["+4", "+5", "-4", "-5", "+6", "+7", "-6", "-7"] +
+         sequential((8,)) + [event for n in (9, 11, 13)
+                             for event in (f"+{n}", f"+{n+1}", f"-{n}", f"-{n+1}")]),
         ("codegen/async_deadline_cleanup", [3, 3, 3], sequential(range(1, 4))),
         ("codegen/async_recursive_reader", [16, 16, 16],
          sequential((1,)) + unwind(range(2, 6)) + unwind(range(6, 9)) + unwind(range(9, 13)) + unwind(range(13, 17))),

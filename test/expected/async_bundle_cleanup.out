@@ -1,0 +1,31 @@
+sync -2
+closed 0 -1
+left 0
+right 0
+sync 7
+closed 0 0
+AB
+left 0
+right 0
+sync 4
+closed 0 0
+Completed { -2 }
+closed 0 -1
+waiting
+resumed
+left 0
+right 0
+Completed { 7 }
+closed 0 0
+waiting
+resumed
+AB
+left 0
+right 0
+Completed { 4 }
+closed 0 0
+waiting
+left 0
+right 0
+Cancelled { 2 }
+closed 0 0

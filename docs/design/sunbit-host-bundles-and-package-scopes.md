@@ -23,6 +23,25 @@ fn finish(inputs: Inputs) {
 
 双 Reader 用例先让第二次打开失败，再分别执行提前返回和读完后返回。真实文件调用记录分别是 `+a -a`、`+a +b -b -a`、`+a +b -b -a`。另一个程序在回环地址开监听器，把监听器、文件和状态一起交给同步函数，读取一个字节、检查实际监听端口，再关闭两个句柄。[文件程序](../../test/stdlib/host_handle_bundle.goose) · [逐句柄关闭验证](../../test/filecopy_cli.py) · [文件与 TCP 程序](../../test/async_io/file_listener_bundle.goose)
 
+### 在异步函数里取得和解包句柄
+
+[SUNB-10](https://multica.ai/sunbit/issues/01a25588-d26d-7ec9-b686-f3fc397b081f) 沿用同一条所有权规则。异步函数可以在一次运行中组装、转交和解包句柄。在可能暂停的 `await` 或 `yield` 处，每个仍持有的句柄都需要有自己的关闭登记。编译器内部将一段代码拆为多个状态时，临时槽可以保留已经移交的组合值的字节。取消时只运行仍有效的清理登记。未解包的组合值仍不能作为冷协程参数传入。
+
+测试设计参考了 [rustc 1.90.0 按暂停状态生成清理路径的实现](https://github.com/rust-lang/rust/blob/1.90.0/compiler/rustc_mir_transform/src/coroutine.rs)、[CPython 3.14.0 异步退出栈的清理顺序用例](https://github.com/python/cpython/blob/v3.14.0/Lib/test/test_contextlib_async.py)及 [AnyIO 4.10.0 的任务组取消用例](https://github.com/agronholm/anyio/blob/4.10.0/tests/test_taskgroups.py)。Sunbit 用已有的虚拟时钟把取消固定在任务挂起期间，避免用宿主线程的调度快慢判定结果。
+
+[同步与异步文件程序](../../test/codegen/async_bundle_cleanup.goose)先开左文件，再开右文件。右边先登记关闭，左边后登记，故两者都取得时左边先关闭。实际的打开和关闭顺序由 [C 标准库调用记录](../../test/runtime_io.py)独立核对。
+
+| 路径 | 可观察结果 | 关闭顺序 |
+| --- | --- | --- |
+| 第二次打开失败 | 同步返回 `-2`，异步完成值也是 `-2` | 只关闭左文件 |
+| 提前返回 | 两个版本都返回 `7`，异步版本先从等待中恢复 | 左、右 |
+| 正常完成 | 两个版本都读到 `AB` 并返回 `4` | 左、右 |
+| 暂停时取消 | 等待 20 ms，虚拟时钟在 5 ms 截止。得到 `Cancelled { 2 }`，不执行恢复后的读取 | 左、右 |
+
+[手动协程对照](../../test/codegen/coroutine_owned_reader.goose)复用同一对句柄。冷帧未启动就关闭时，按参数逆序关闭。恢复到首个 `yield` 后再关闭时，按解包后登记的 `defer` 逆序关闭。
+
+[相邻的拒绝用例](../../test/errors_tc/async_bundle_obligations.goose)检查仍持有整个组合值，以及解包后漏登记一个句柄时的诊断。主诊断标在 `await`，关联位置分别指向组合值绑定和解包声明。异步等待和任务作用域的隐式等待都使用「暂停」描述缺失的清理，手动协程仍指出 `yield`。
+
 ## 测试依赖如何入锁
 
 Cargo 将开发依赖限定在开发目标，依赖库的开发依赖不会自动传播给消费者。Gamage 等人的锁文件研究比较了七个包管理器，讨论了复现、可解释性及锁文件维护成本。Sunbit 的包来源由根工程声明，CLI 和独立 LSP 已有同一套解析器。本次在同一清单中标记测试用途，复用原有路径、Git 和注册表来源语法。[Cargo 开发依赖](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#development-dependencies) · [锁文件研究 v3](https://arxiv.org/abs/2505.04834v3)

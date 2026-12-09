@@ -190,7 +190,7 @@ def split_multi(text, files):
 
 
 def error_markers(path):
-    return re.findall(r"^// error: (.+)$", path.read_text(encoding="utf-8"), re.MULTILINE)
+    return re.findall(r"^[ \t]*// error: (.+)$", path.read_text(encoding="utf-8"), re.MULTILINE)
 
 
 def warning_markers(path):

@@ -5,7 +5,7 @@ import time;
 // error: the deadline after until must have type task::Instant
 async fn integer_deadline() { async scope g until 5 { print(2); } }
 
-// error: reader r has no registered close at yield
+// error: reader r has no registered close at suspension
 async fn unguarded(r: linear file::Reader) {
     async scope g until time::after_ms(0) { file::close(take r); }
 }

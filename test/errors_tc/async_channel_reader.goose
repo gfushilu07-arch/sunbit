@@ -14,7 +14,7 @@ fn skip(result: Result) { match take result { Item => {}, Closed => {} } }
 // error: match each owning channel result variant by value
 fn wildcard(result: Result) { match take result { _ => {} } }
 
-// error: consume owning channel result result before yield
+// error: consume owning channel result result before suspension
 async fn postpone(rx: Inbox) {
     defer channel::close(take rx);
     let result = await channel::recv(rx);

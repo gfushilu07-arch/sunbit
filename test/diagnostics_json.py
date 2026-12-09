@@ -190,6 +190,18 @@ def check_diagnostics_json(exe, base):
                     {(r["message"], r["line"]) for r in diags[0].get("related", []) if r["file"] == name}
                     >= set(notes.items()), f"{name} locates the ownership error and obligation", err)
 
+        name = "async_bundle_obligations.goose"
+        diags, err = both(name, (fixtures / name).read_text(encoding="utf-8"))
+        expected = [(9, "unpack resource bundle pair and register each close before suspension",
+                     "resource bundle bound here", 7),
+                    (17, "reader r has no registered close at suspension", "reader acquired here", 14)]
+        require(len(diags) == len(expected), "one ownership error at each await", err)
+        for d, (line, message, origin, binding) in zip(diags, expected):
+            require((d["file"], d["line"], d["col"], d["endLine"], d["endCol"], d["message"]) ==
+                    (name, line, 5, line, 29, message) and
+                    (name, origin, binding) in {(r["file"], r["message"], r["line"]) for r in d.get("related", [])},
+                    f"await on line {line} points to its own binding", err)
+
         # A temporary has no variable declaration. A store through a merged
         # reference cannot identify which of the possible destinations owns it.
         for name, labels in (

@@ -10,7 +10,7 @@ async fn detached(socket: linear net::Socket) {
 }
 
 async fn missing(listener: linear net::Listener) {
-    // error: network handle listener has no registered close at yield
+    // error: network handle listener has no registered close at suspension
     await task::checkpoint();
     net::close(take listener);
 }

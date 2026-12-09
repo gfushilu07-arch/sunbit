@@ -152,7 +152,11 @@ struct CoroutineLowering {
                 coldslots[v] = storage = called.cold;
             } else tc.FinishCoroutine(child);
         } else if (!IsOwnedHandle(v->type) && !IsOwnedResult(v->type) && !IsGroupHandle(v->type) &&
-                   !tc.CoroutineStaticSlice(v->type, v->ref)) CheckStored(v->type, v->line);
+                   !tc.CoroutineStaticSlice(v->type, v->ref)) {
+            // Internal dispatch states can share a poll. Yield::Check already
+            // requires local bundles to be consumed before an actual suspension.
+            if (!IsHandleBundle(v->type)) CheckStored(v->type, v->line);
+        }
         auto name = ast.Intern(cat("#slot", fields.size()));
         fields.emplace(v, name);
         AddField(name, storage, v->line);

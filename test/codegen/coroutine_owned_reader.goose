@@ -54,9 +54,13 @@ coro fn acquire(id: u64) yields i64 {
     }
 }
 
+struct ReaderPair { left: linear file::Reader, right: linear file::Reader }
+
 coro fn pair(a: linear file::Reader, b: linear file::Reader) yields i64 {
-    defer file::close(take b);
-    defer file::close(take a);
+    let readers = ReaderPair { left: take a, right: take b };
+    let left, right = take readers;
+    defer file::close(take right);
+    defer file::close(take left);
     yield 9;
 }
 
