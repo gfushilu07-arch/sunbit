@@ -259,16 +259,17 @@ jobs:
             /test/expected/host_handle_bundle.trace
             /test/runtime/fixtures/file_handles.h
             /scripts/toolchain.py
-      - name: Get the original projects from the previous accepted toolchain
+      - name: Get the frozen original logq, packidx and finite countd projects
         uses: actions/checkout@v4
         with:
-          ref: 80ce96584d90974201a7f02f3ad8bfac62e6b982
+          ref: 8bf32123043402adbf19bc42dc657ce60c1d0a7e
           path: previous
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /examples/logq/
             /examples/packidx/
+            /examples/countd/
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
@@ -299,7 +300,7 @@ jobs:
         run: |
           extra=()
           if [[ -n "$ROLLBACK_ARCHIVE" ]]; then
-            extra+=(--previous-archive "rollback/$ROLLBACK_ARCHIVE")
+            extra+=(--previous-archive "rollback/$ROLLBACK_ARCHIVE" --countd-baseline previous/examples/countd)
           fi
           python test/release_project.py --assets dist --platform "$TARGET" --version "$VERSION" \
             --require-threaded-jit --require-package-scopes --require-preview --require-countd --require-stop --require-concurrency \

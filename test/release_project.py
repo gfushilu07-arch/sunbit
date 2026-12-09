@@ -218,7 +218,7 @@ def check_upgrade(bit, work, examples, target, env, *, previous_bit=None, source
 
 
 def exercise(package, work, assets, target, version, digests, require_threaded_jit, require_package_scopes,
-             upgrade_from, require_preview=False, previous_archive=None, require_countd=False, require_stop=False, require_concurrency=False):
+             upgrade_from, require_preview=False, previous_archive=None, require_countd=False, require_stop=False, require_concurrency=False, countd_baseline=None):
     suffix = ".exe" if target == "windows-x64" else ""
     bit = package / ("bit" + suffix)
     check_release_target(bit, target)
@@ -245,6 +245,10 @@ def exercise(package, work, assets, target, version, digests, require_threaded_j
             raise ValueError(f"unexpected rollback compiler: {previous_id}")
         check_upgrade(bit, work / "roundtrip", old / "examples", target, env,
                       previous_bit=previous_bit, source_version=previous_version)
+        if countd_baseline:
+            from release_preview import check_countd_rollback
+            check_countd_rollback(previous_bit, bit, countd_baseline, package / "examples/countd",
+                                 work / "countd rollback", env, target, previous_version, run)
     if require_countd or require_stop or require_concurrency:
         here = Path(__file__).resolve().parent
         result = run([sys.executable, here / "countd_service.py", *(["--check-stop"] if require_stop else []),
@@ -370,7 +374,10 @@ def main():
     parser.add_argument("--require-stop", action="store_true", help="verify OS stop handling in the packaged countd")
     parser.add_argument("--require-countd", action="store_true", help="exercise the packaged TCP service project")
     parser.add_argument("--previous-archive", type=Path, help="pinned accepted toolchain archive for upgrade and rollback")
+    parser.add_argument("--countd-baseline", type=Path, help="original finite countd project for a three-stage rollback check")
     args = parser.parse_args()
+    if args.countd_baseline and not args.previous_archive:
+        parser.error("--countd-baseline requires --previous-archive")
     assets = args.assets.resolve()
     digests = check_assets(assets, args.version)
     archive = assets / archive_name(args.version, args.platform)
@@ -384,7 +391,7 @@ def main():
                 src.extractall(work, filter="data")
         package = work / f"sunbit-{args.version}-{args.platform}"
         exercise(package, work, assets, args.platform, args.version, digests,
-                 args.require_threaded_jit, args.require_package_scopes, args.upgrade_from, args.require_preview, args.previous_archive, args.require_countd, args.require_stop, args.require_concurrency)
+                 args.require_threaded_jit, args.require_package_scopes, args.upgrade_from, args.require_preview, args.previous_archive, args.require_countd, args.require_stop, args.require_concurrency, args.countd_baseline)
 
 
 if __name__ == "__main__":

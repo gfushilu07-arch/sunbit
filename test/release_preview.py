@@ -52,6 +52,39 @@ def previous_package(archive, work, target):
     return version, work / folder
 
 
+def check_countd_rollback(previous_bit, bit, original, current, work, env, target, previous_version, run):
+    """Rebuild the same finite service before upgrade, after upgrade and on rollback."""
+    from countd_service import request, server
+    import shutil
+
+    project = work / "source"
+    project.mkdir(parents=True)
+    names = ("main.goose", "bit.project", "bit.lock")
+    baseline = {name: (original / name).read_bytes() for name in names}
+    for name in names:
+        shutil.copyfile(original / name, project / name)
+    if previous_version == "snapshot-97d00b2":
+        # This release predates group readiness. A different failure is not evidence
+        # for the advertised minimum toolchain version.
+        result = run([previous_bit, "check", "--project", current / "bit.project",
+                      "--locked", "--offline"], work, env, expected_code=1)
+        if b"unknown function or member: below" not in result.stderr:
+            raise ValueError(f"unexpected old countd diagnostic: {result.stderr!r}")
+    for stage, compiler in (("baseline", previous_bit), ("upgrade", bit), ("rollback", previous_bit)):
+        app = work / (stage + bit.suffix)
+        run([compiler, "build", "--project", project / "bit.project", "--locked", "--offline",
+             "-O2", "-o", app], work, env)
+        check_release_target(app, target)
+        with server([app, "1"], work, standalone_environment()) as (proc, address):
+            request(address, [b"before", b" and after"], 16)
+            out, err = proc.communicate(timeout=15)
+            if (proc.returncode, out.splitlines(), err) != (0, [b"STOP 1 0"], b""):
+                raise ValueError(f"countd {stage}: {proc.returncode}, {out!r}, {err!r}")
+        if any((project / name).read_bytes() != data for name, data in baseline.items()):
+            raise ValueError(f"countd {stage} changed its original project")
+        print(f"countd {stage}: reply 16, STOP 1 0, lock {hashlib.sha256(baseline['bit.lock']).hexdigest()}", flush=True)
+
+
 def check_preview(bit, work, env, target, run):
     fixture = HERE / "codegen/async_bundle_cleanup.goose"
     expected = (HERE / "expected/async_bundle_cleanup.out").read_bytes()
