@@ -3094,7 +3094,7 @@ inline void TypeCheck::CheckExternSpec(FnSpec *spec) {
         if (!p.type) Error(sf->line, cat("extern fn ", sf->name, ": parameter ", p.name,
                                          " needs a type"));
         auto pt = spec->argtypes[i];
-        ValidateType(pt, sf->line, VT_PARAM);
+        ValidateType(pt, p.line.line ? p.line : sf->line, VT_PARAM);
         string why;
         // A linear value crosses as its bits: the obligation is C's from there.
         auto shape = ast.BorrowedOf(pt);
@@ -3187,7 +3187,8 @@ inline void TypeCheck::CheckExport(SFunction *sf) {
         fail("could not resolve one concrete function signature");
     for (size_t i = 0; i < spec->argtypes.size(); i++) {
         auto t = spec->argtypes[i];
-        ValidateType(t, sf->line, VT_PARAM);
+        auto &p = sf->params[i];
+        ValidateType(t, p.line.line ? p.line : sf->line, VT_PARAM);
         string why;
         if (!ExternParamOk(t, why))
             fail(cat("parameter ", sf->params[i].name, " of type ", TypeStr(t),
@@ -3481,7 +3482,7 @@ inline void TypeCheck::CheckSpecBodyOnce(FnSpec *spec, vector<Val> *argvals, Lin
     for (size_t i = 0; i < sf->params.size(); i++) {
         auto &p = sf->params[i];
         auto pt = spec->argtypes[i];
-        ValidateType(pt, sf->line, VT_PARAM);
+        ValidateType(pt, p.line.line ? p.line : sf->line, VT_PARAM);
         auto vd = NewVar(p.name, pt, p.line.line ? p.line : sf->line, p.isvar,
                          i < oldparams.size() ? oldparams[i] : nullptr);
         vd->isparam = true;
@@ -4325,7 +4326,7 @@ inline FnSpec *TypeCheck::EnsureThreadSpec(SFunction *sf, Line l) {
         if (!p.type)
             Error(l, cat("thread_fn ", sf->name, " needs fully typed parameters"));
         auto t = Subst(p.type);
-        ValidateType(t, sf->line, VT_PARAM);
+        ValidateType(t, p.line.line ? p.line : sf->line, VT_PARAM);
         if (!IsFlat(t))
             Error(l, cat("thread_fn parameters must be flat (§11.2), not ", TypeStr(t)));
         spec->argtypes.push_back(t);

@@ -80,7 +80,7 @@ inline bool RegistryUrl(const string &url) {
 enum class ProjectFiles { RequireEntry, ManifestOnly };
 
 inline ProjectManifest ReadProject(const string &path, const SourceProvider &sources = {},
-                                   ProjectFiles files = ProjectFiles::RequireEntry) {
+                                   ProjectFiles files = ProjectFiles::RequireEntry) try {
     ProjectManifest project;
     project.path = ForwardSlashes(AbsolutePath(path));
     if (auto overlay = sources ? sources(project.path) : nullptr) {
@@ -138,7 +138,8 @@ inline ProjectManifest ReadProject(const string &path, const SourceProvider &sou
     if (files == ProjectFiles::RequireEntry && !(sources && sources(project.entry)) &&
         !filesystem::is_regular_file(project.entry, ec))
         throw problem(entry, cat("entry is not a source file: ", project.entry));
-    for (auto &key : file.order) {
+    for (auto &item : file.order) {
+        auto &key = item.name;
         if (key != "paths" && key != "git" && key != "releases") continue;
         auto &rows = *file.Get(key);
         if (rows.kind != BuildValue::LIST) throw problem(rows, cat(key, " must be a list"));
@@ -194,6 +195,16 @@ inline ProjectManifest ReadProject(const string &path, const SourceProvider &sou
         }
     }
     return project;
+} catch (CompileError &e) {
+    // A test entry and the application can report the same manifest error.
+    // Both must use the manifest's URI and its own source coordinates.
+    if (e.diags.empty()) {
+        Diagnostic d;
+        d.text = d.message = e.msg;
+        e.diags.push_back(std::move(d));
+    }
+    for (auto &d : e.diags) d.externalfile = path;
+    throw;
 }
 
 }  // namespace goose

@@ -466,7 +466,7 @@ struct Workspace {
 
     // A place as the protocol's range: where the compiler gave no end, the
     // name at the start, or one byte; where no column, the line's text.
-    static void WriteRangeOf(JsonOut &j, const DiagLoc &w, const TextIndex &t) {
+    static void WriteRangeOf(JsonOut &j, const DiagLoc &w, const TextIndex &t, size_t firstprefix = 0) {
         auto line = max(0, w.line - 1);
         auto ltext = t.LineText(line);
         size_t sc = 0, ec = 0;
@@ -491,12 +491,12 @@ struct Workspace {
         j.Key("start");
         j.BeginObject();
         j.Member("line", (int64_t)line);
-        j.Member("character", (int64_t)ProtocolCol(ltext, sc));
+        j.Member("character", (int64_t)(ProtocolCol(ltext, sc) + (line == 0 ? firstprefix : 0)));
         j.EndObject();
         j.Key("end");
         j.BeginObject();
         j.Member("line", (int64_t)eline);
-        j.Member("character", (int64_t)ProtocolCol(t.LineText(eline), ec));
+        j.Member("character", (int64_t)(ProtocolCol(t.LineText(eline), ec) + (eline == 0 ? firstprefix : 0)));
         j.EndObject();
         j.EndObject();
     }
@@ -541,6 +541,37 @@ struct Workspace {
         return p;
     }
 
+    // A diagnostic in a file outside the source index. File-wide errors
+    // have no line to underline; the protocol still requires a range.
+    PublishedDiagnostic RenderUnindexed(const Diagnostic &d) {
+        JsonOut j;
+        j.BeginObject();
+        if (!d.externalfile.empty() && d.where.line > 0) {
+            string disk;
+            auto text = TextOf(d.externalfile);
+            if (!text) { LoadSource(d.externalfile, disk); text = &disk; }
+            TextIndex index;
+            // ReadProject strips a BOM before lexing. If the client included
+            // it in its buffer, account for it in first-line LSP positions.
+            string_view parsed = *text;
+            size_t firstprefix = 0;
+            if (parsed.starts_with("\xEF\xBB\xBF")) {
+                firstprefix = ProtocolCol(parsed, 3);
+                parsed.remove_prefix(3);
+            }
+            index.Index(parsed);
+            WriteRangeOf(j, d.where, index, firstprefix);
+        } else {
+            j.Key("range");
+            j.Raw("{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}}");
+        }
+        j.Member("severity", (int64_t)(d.warning ? 2 : 1));
+        j.Member("source", "goose");
+        j.Member("message", d.message);
+        j.EndObject();
+        return { j.s, j.s.size() };
+    }
+
     // A file's diagnostics, as every root reaching it last gave them: what
     // they report alike once, and an empty list, so the editor drops the
     // ones before, where they give none or no root reaches the file.
@@ -575,12 +606,14 @@ struct Workspace {
         auto &ast = *an.ast;
         map<int, vector<const Diagnostic *>> perfile;
         vector<const Diagnostic *> nowhere;
+        map<string, vector<PublishedDiagnostic>> published;
         for (auto &d : an.diags) {
-            if (d.where.fileidx >= 0 && d.where.fileidx < (int)ast.sources.size() && d.where.line > 0)
+            if (!d.externalfile.empty()) {
+                published[UriOfPath(d.externalfile)].push_back(RenderUnindexed(d));
+            } else if (d.where.fileidx >= 0 && d.where.fileidx < (int)ast.sources.size() && d.where.line > 0)
                 perfile[d.where.fileidx].push_back(&d);
             else nowhere.push_back(&d);
         }
-        map<string, vector<PublishedDiagnostic>> published;
         for (size_t i = 0; i < ast.sources.size(); i++) {
             auto &diags = published[an.files[i].uri];
             for (auto d : perfile[(int)i]) diags.push_back(RenderDiagnostic(*d, an, (int)i));
@@ -588,27 +621,7 @@ struct Workspace {
         }
         if (ast.sources.empty() && !nowhere.empty()) {
             auto &diags = published[UriOfPath(r.path)];
-            string contents;
-            TextIndex index;
-            if (r.project) {
-                if (auto text = TextOf(r.path)) contents = *text;
-                else LoadSource(r.path, contents);
-                index.Index(contents);
-            }
-            for (auto d : nowhere) {
-                JsonOut j;
-                j.BeginObject();
-                if (r.project) WriteRangeOf(j, d->where, index);
-                else {
-                    j.Key("range");
-                    j.Raw("{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}}");
-                }
-                j.Member("severity", (int64_t)(d->warning ? 2 : 1));
-                j.Member("source", "goose");
-                j.Member("message", d->message);
-                j.EndObject();
-                diags.push_back({ j.s, j.s.size() });
-            }
+            for (auto d : nowhere) diags.push_back(RenderUnindexed(*d));
         }
         swap(r.published, published);
         for (auto &[uri, diags] : r.published) PublishDiagnostics(uri);

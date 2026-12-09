@@ -93,6 +93,7 @@ struct Diagnostic {
     struct Related { DiagLoc where; string message; };
     vector<Related> related;
     string text;                // As the terminal shows it.
+    string externalfile;        // File outside Ast::sources, e.g. a manifest or lock.
 };
 
 // The text the terminal shows for d: `file:line: error: message` (the message

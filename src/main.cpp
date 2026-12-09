@@ -1214,8 +1214,8 @@ string HelpText(const string &topic) { return DriverText(HelpTemplate(topic)); }
 // the terminal would have shown.
 string DiagnosticsJson(const vector<Diagnostic> &diags, const Ast *ast, const string &input = "") {
     string s = "[";
-    auto where = [&](const DiagLoc &w) {
-        const string *file = &input;
+    auto where = [&](const DiagLoc &w, const string &fallback) {
+        const string *file = &fallback;
         if (ast && w.fileidx >= 0 && w.fileidx < (int)ast->sources.size())
             file = &ast->sources[w.fileidx].first;
         if (file->empty()) return;
@@ -1230,13 +1230,13 @@ string DiagnosticsJson(const vector<Diagnostic> &diags, const Ast *ast, const st
         Append(s, i ? ",\n  {" : "\n  {", "\"severity\": \"", d.warning ? "warning" : "error",
                "\", \"message\": ");
         JsonQuote(s, d.message);
-        where(d.where);
+        where(d.where, d.externalfile.empty() ? input : d.externalfile);
         if (!d.related.empty()) {
             s += ", \"related\": [";
             for (size_t j = 0; j < d.related.size(); j++) {
                 Append(s, j ? ", {" : "{", "\"message\": ");
                 JsonQuote(s, d.related[j].message);
-                where(d.related[j].where);
+                where(d.related[j].where, input);
                 s += "}";
             }
             s += "]";

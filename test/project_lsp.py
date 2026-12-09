@@ -3,6 +3,7 @@ import argparse
 import os
 from pathlib import Path
 import json
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -120,7 +121,7 @@ def check(bit, work):
         lockfile.unlink()
         changed(lockfile)
         assert not definition(test_uri)
-        assert any("bit lock" in d["message"] for d in client.published[test_uri.lower()])
+        assert any("bit lock" in d["message"] for d in client.published[manifest_uri.lower()])
         lock()
         changed(lockfile)
         points_to("first")
@@ -151,6 +152,7 @@ def check(bit, work):
         changed()
         assert not definition()
         assert any("format" in d["message"] for d in client.published[manifest_uri.lower()])
+        assert not client.published.get(test_uri.lower()), client.published.get(test_uri.lower())
         manifest.write_text(config, encoding="utf-8")
         lock()
         changed()
@@ -193,10 +195,213 @@ def check(bit, work):
             client.p.wait()
 
 
+def check_trial_diagnostics(bit, work):
+    """Compare one saved CLI project to its unsaved LSP buffers in both encodings."""
+    folder = work / "字节计数 🧪"
+    shutil.copytree(Path(__file__).resolve().parents[1] / "docs/trials/bytecount", folder)
+    entry, counter = folder / "main.goose", folder / "counter/counter.goose"
+    manifest, lockfile = folder / "bit.project", folder / "bit.lock"
+    original_lock = lockfile.read_bytes()
+    normal = {file: file.read_text(encoding="utf-8") for file in (entry, counter, manifest)}
+
+    def message(item):
+        # Windows file URIs normalize the drive letter. Compare only that
+        # known path prefix case-insensitively; keep all diagnostic text exact.
+        text = item["message"]
+        path = folder.as_posix()
+        if os.name == "nt" and folder.drive.endswith(":"):
+            text = text.replace(path[0].lower() + path[1:], path[0].upper() + path[1:])
+        return text
+
+    def cli(code=0):
+        result = subprocess.run([bit, "check", "--locked", "--offline", "--diagnostics", "json"],
+                                cwd=folder, capture_output=True, timeout=30)
+        assert result.returncode == code and not result.stderr, result
+        diagnostics = json.loads(result.stdout)
+        assert bool(diagnostics) == bool(code), diagnostics
+        return diagnostics
+
+    for encoding in ("utf-16", "utf-8"):
+        client = Client(bit, work)
+        versions = {}
+
+        def edit(file, text):
+            uri = uri_of(file)
+            version = versions[file] = versions.get(file, 0) + 1
+            if version == 1:
+                client.send("textDocument/didOpen", {"textDocument": {
+                    "uri": uri, "languageId": "goose", "version": version, "text": text}}, request=False)
+            else:
+                client.send("textDocument/didChange", {"textDocument": {"uri": uri, "version": version},
+                            "contentChanges": [{"text": text}]}, request=False)
+
+        def published(file):
+            client.request("workspace/symbol", {"query": "finish"})
+            return client.published.get(uri_of(file).lower(), [])
+
+        def span(text, token, line):
+            start = text.splitlines()[line - 1].index(token)
+            prefix = text.splitlines()[line - 1][:start]
+            def width(s):
+                return len(s.encode("utf-8")) if encoding == "utf-8" else len(s.encode("utf-16-le")) // 2
+            return (len(prefix.encode()) + 1, {"line": line - 1, "character": width(prefix)},
+                    {"line": line - 1, "character": width(prefix + token)})
+
+        try:
+            caps = {"textDocument": {"publishDiagnostics": {"relatedInformation": True}}}
+            if encoding == "utf-8":
+                caps["general"] = {"positionEncodings": ["utf-8"]}
+            init = client.request("initialize", {"capabilities": caps,
+                                  "workspaceFolders": [{"uri": uri_of(folder), "name": folder.name}]})
+            assert init["capabilities"]["positionEncoding"] == encoding, init
+            client.send("initialized", {}, request=False)
+            for file in (entry, counter):
+                edit(file, normal[file])
+            assert not published(entry) and not published(counter)
+            cli()
+
+            transfer = "let n = finish(take reader);"
+            moved = normal[counter].replace(transfer, transfer + "\n            /* 中🪴 */ file::close(take reader);")
+            bad_borrow = normal[counter].replace("reader: linear file::Reader",
+                                                 "\n          /* 中🪴 */ reader: const file::Reader&")
+            imported = "/* 中🪴 */ import oracle;\n" + normal[entry]
+            for file, text, token, line, label in (
+                (counter, bad_borrow, "reader", next(i for i, v in enumerate(bad_borrow.splitlines(), 1)
+                                                      if "reader: const file::Reader&" in v),
+                 "To transfer ownership, use a linear file::Reader parameter and pass the handle with take"),
+                (counter, moved, "reader", next(i for i, v in enumerate(moved.splitlines(), 1) if "中🪴" in v),
+                 "resource reader was already moved"),
+                (entry, imported, "import oracle;", 1, "test-only package oracle cannot be imported by the application"),
+            ):
+                edit(file, text)
+                ls, = [d for d in published(file) if label in d["message"]]
+                cli()  # The unsaved edit has not changed the compiler's disk input.
+                file.write_text(text, encoding="utf-8")
+                item, = [d for d in cli(1) if label in d["message"]]
+                col, start, end = span(text, token, line)
+                assert Path(item["file"]).resolve() == file and message(item) == message(ls), item
+                assert (item["line"], item["col"]) == (line, col) and ls["range"]["start"] == start, (item, ls)
+                if "endCol" in item:
+                    assert (item["endLine"], item["endCol"]) == (line, col + len(token.encode())), item
+                assert ls["range"]["end"] == end, ls
+                if text == moved:
+                    for prefix, anchor, word in (("previous move at ", transfer, "take reader"),
+                                                 ("resource acquired at ", "Opened reader", "reader")):
+                        note, = [r for r in item["related"] if r["message"].startswith(prefix)]
+                        matches = [r["location"] for r in ls["relatedInformation"] if message(r) == message(note)]
+                        assert len(matches) == 1, (note, ls["relatedInformation"])
+                        loc, = matches
+                        n = next(i for i, v in enumerate(text.splitlines(), 1) if anchor in v)
+                        byte, begin, finish = span(text, word, n)
+                        assert (note["line"], note["col"]) == (n, byte) and Path(note["file"]).resolve() == file, note
+                        assert loc == {"uri": uri_of(file), "range": {"start": begin, "end": finish}}, loc
+                edit(file, normal[file])
+                assert not published(file)
+                file.write_text(normal[file], encoding="utf-8")
+                cli()
+
+            # The key and its value can be on different lines. Editors
+            # sometimes send an explicit BOM and sometimes omit it.
+            for bom in ("", "\ufeff"):
+                prefix = "/* 中🪴 */ "
+                body = bom + prefix + "unknown_option =\n  1;\n" + normal[manifest]
+                edit(manifest, body)
+                diag, = published(manifest)
+                cli()
+                manifest.write_text(body, encoding="utf-8")
+                err, = cli(1)
+                key = "unknown_option"
+                col, _, _ = span(body.removeprefix(bom), key, 1)
+                _, start, end = span(body, key, 1)
+                assert (folder / err["file"]).resolve() == manifest and key in err["message"], err
+                assert (err.get("line"), err.get("col"), err.get("endLine"), err.get("endCol")) == (
+                    1, col, 1, col + len(key)), err
+                assert diag["range"] == {"start": start, "end": end}, diag
+                edit(manifest, normal[manifest])
+                assert not published(manifest)
+                manifest.write_text(normal[manifest], encoding="utf-8")
+                cli()
+
+            # The graph can also become stale after sources have been parsed.
+            # Its diagnostic must not be published on the first parsed file.
+            smaller = "fn main() {}\n"
+            edit(entry, smaller)
+            ls, = published(lockfile)
+            assert not published(entry) and "reachable packages" in ls["message"], ls
+            entry.write_text(smaller, encoding="utf-8")
+            err, = cli(1)
+            assert Path(err["file"]).resolve() == lockfile and message(err) == message(ls), err
+            entry.write_text(normal[entry], encoding="utf-8")
+            edit(entry, normal[entry])
+            assert not published(lockfile)
+            cli()
+
+            # A manifest overlay invalidates the saved lock; diagnostics belong
+            # to that lock even when no source has been parsed. Saving only
+            # the manifest makes the same error visible to the CLI.
+            renamed = normal[manifest].replace('"bytecount"', '"renamed"')
+            edit(manifest, renamed)
+            ls, = published(lockfile)
+            assert not published(manifest) and not published(entry)
+            cli()
+            manifest.write_text(renamed, encoding="utf-8")
+            err, = cli(1)
+            assert Path(err["file"]).resolve() == lockfile and "line" not in err and "run bit lock" in err["message"], err
+            origin = {"line": 0, "character": 0}
+            assert message(ls) == message(err) and ls["range"] == {"start": origin, "end": origin}, ls
+            subprocess.run([bit, "lock", "--offline"], cwd=folder, check=True, capture_output=True, timeout=30)
+            def lock_changed(kind=2):
+                client.send("workspace/didChangeWatchedFiles", {"changes": [
+                    {"uri": uri_of(lockfile), "type": kind}]}, request=False)
+            lock_changed()
+            assert not published(lockfile)
+            cli()
+            manifest.write_text(normal[manifest], encoding="utf-8")
+            edit(manifest, normal[manifest])
+            lockfile.write_bytes(original_lock)
+            lock_changed()
+            assert not published(lockfile) and not published(entry) and not published(counter)
+            cli()
+            # A malformed saved lock is a file-wide diagnostic. A missing
+            # lock has no document to open, so identify the project's manifest.
+            for missing in (False, True):
+                if missing:
+                    lockfile.unlink()
+                else:
+                    lockfile.write_text("{}", encoding="utf-8")
+                lock_changed(3 if missing else 2)
+                target, other = (manifest, lockfile) if missing else (lockfile, manifest)
+                ls, = published(target)
+                err, = cli(1)
+                assert not published(other) and message(err) == message(ls), ls
+                assert Path(err["file"]).resolve() == target and "line" not in err, err
+            lockfile.mkdir()  # A lock path which exists but cannot be read as a file.
+            try:
+                lock_changed(1)
+                ls, = published(lockfile)
+                err, = cli(1)
+                assert "cannot read" in err["message"] and message(ls) == message(err), (ls, err)
+                assert Path(err["file"]).resolve() == lockfile, err
+            finally:
+                lockfile.rmdir()
+            lockfile.write_bytes(original_lock)
+            lock_changed()
+            assert not published(manifest) and not published(lockfile)
+            cli()
+            client.request("shutdown", None)
+            client.send("exit", None, request=False)
+            assert client.p.wait(timeout=10) == 0
+        finally:
+            if client.p.poll() is None:
+                client.p.kill()
+                client.p.wait()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
     args = parser.parse_args()
     with TemporaryDirectory() as tmp:
         check(args.exe.resolve(), Path(tmp).resolve())
+        check_trial_diagnostics(args.exe.resolve(), Path(tmp).resolve())
     print("Sunbit project LSP checks passed")

@@ -3669,7 +3669,7 @@ struct TypeCheck {
         for (size_t i = 0; i < sf->params.size(); i++) {
             auto &p = sf->params[i];
             auto t = spec->argtypes[i];
-            ValidateType(t, sf->line, VT_PARAM);
+            ValidateType(t, p.line.line ? p.line : sf->line, VT_PARAM);
             RootArg ra;
             RootArg noview;
             noview.cls = -1;

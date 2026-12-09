@@ -732,8 +732,12 @@ inline void TypeCheck::ValidateType(TypeExpr *t, Line l, int pos) {
          !(IsNetHandle(t) && ast.IsNetModule(l.fileidx)) &&
          !(IsFileHandle(t) && ast.IsIOModule(l.fileidx)) &&
          !(IsChannelEnd(t) && ast.IsChannelModule(l.fileidx)) &&
-         !(IsGroupHandle(t) && (ast.IsTaskModule(l.fileidx) || ast.IsStreamModule(l.fileidx))))))
+         !(IsGroupHandle(t) && (ast.IsTaskModule(l.fileidx) || ast.IsStreamModule(l.fileidx)))))) {
+        if (pos == VT_POINTEE && IsOwnedHandle(t))
+            Error(l, cat("ordinary references cannot borrow this handle. To transfer ownership, use a ",
+                         TypeStr(t), " parameter and pass the handle with take"));
         Error(l, "a resource cannot be stored in this location or borrowed by ordinary reference");
+    }
     if (t->lq) ValidateLinear(t, l, pos);
     switch (t->kind) {
         case TY_GENERIC:

@@ -24,7 +24,7 @@ fn parent(r: linear file::Reader) -> i64 {
     return 0;
 }
 
-// error: a resource cannot be stored in this location or borrowed by ordinary reference
+// error: ordinary references cannot borrow this handle
 fn ordinary_borrow(r: const file::Reader&) {}
 
 // error: the representation of an owned file reader is private

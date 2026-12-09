@@ -333,6 +333,17 @@ collects them. A `--diagnostics json` flag on `check` prints the
 structures as one JSON array on stdout (the writer from `lsp_rpc.h`), for
 scripts and for the extension's fallback path.
 
+Sunbit project manifests and locks can fail before any source file has an
+index. The resolver attaches the metadata path to the diagnostic at that
+point. For source imports the import span remains the target. Both the CLI
+and LSP consume that identity, and only the protocol writer converts byte
+columns into the negotiated units. This follows the separation of compiler
+notes and protocol locations used in [clangd 21.1.0](https://github.com/llvm/llvm-project/blob/llvmorg-21.1.0/clang-tools-extra/clangd/Diagnostics.cpp)
+and the coordinate and range conventions of [LSP 3.17](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/).
+The [project protocol tests](../../test/project_lsp.py) compare saved and
+unsaved versions of the same trial, including the empty publication after
+repair. See the [diagnostic examples](../command_line.md#project-diagnostics-in-sunbit).
+
 **D. Recovery.** Two independent halves.
 
 *D1, the parser.* `ParseBlockBody` and `ParseTopDecl` catch a

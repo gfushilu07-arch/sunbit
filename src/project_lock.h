@@ -273,20 +273,35 @@ struct ProjectResolution {
         return relative;
     }
 
+    // Metadata errors have no source-file index. Preserve their target for
+    // JSON and LSP; an error while resolving an import still belongs to it.
+    [[noreturn]] static void FileError(const string &path, const string &message) {
+        Diagnostic d;
+        d.externalfile = path;
+        d.text = d.message = message;
+        throw CompileError { message, { std::move(d) } };
+    }
+
+    [[noreturn]] void StaleLock(const string &what) const {
+        FileError(lockfile, cat(lockfile, " is stale (", what, "): run bit lock"));
+    }
+
     void Read() {
-        auto contents = ReadFileSnapshot(lockfile);
+        optional<string> contents;
+        try { contents = ReadFileSnapshot(lockfile); }
+        catch (CompileError &e) { FileError(lockfile, e.msg); }
         if (!contents) {
-            if (mode != WriteLock) throw CompileError { cat("missing ", lockfile, ": run bit lock") };
+            if (mode != WriteLock) FileError(project.path, cat("missing ", lockfile, ": run bit lock"));
             return;
         }
         try {
             if (contents->find('\0') != string::npos) throw CompileError { "NUL in lock file" };
             previous = ProjectLock::Decode(ParseJson(*contents), &previous_tests, &previous_test_names);
         }
-        catch (CompileError &e) { throw CompileError { cat(lockfile, ": ", e.msg) }; }
+        catch (CompileError &e) { FileError(lockfile, cat(lockfile, ": ", e.msg)); }
         if (mode == WriteLock) original = std::move(contents);
         if (mode != WriteLock && (previous.name != current.name || previous.entry != current.entry))
-            Stale("project name or entry");
+            StaleLock("project name or entry");
         if (mode == TestLock) {
             VerifyTestRoots();
             test_imports = previous_test_names;
@@ -296,7 +311,7 @@ struct ProjectResolution {
     }
 
     void VerifyTestRoots() const {
-        if (previous_test_names != project.test_packages) Stale("test_packages changed; run bit lock");
+        if (previous_test_names != project.test_packages) StaleLock("test_packages changed");
     }
 
     [[noreturn]] void Stale(const string &what) const {
@@ -321,7 +336,7 @@ struct ProjectResolution {
             return;
         }
         if (previous.roots != current.roots || previous.packages != current.packages)
-            Stale("reachable packages or import requirements changed");
+            StaleLock("reachable packages or import requirements changed");
     }
 
     void CheckUpdates(const ProjectLock &graph) const {

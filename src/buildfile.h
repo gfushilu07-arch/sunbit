@@ -19,7 +19,8 @@ struct BuildValue {
 struct BuildFile {
     string path;
     map<string, BuildValue> entries;
-    vector<string> order;            // The keys as written, for messages that list them.
+    struct Key { string name; DiagLoc where; };
+    vector<Key> order;               // In source order, with the span of the key itself.
 
     const BuildValue *Get(const string &key) const {
         auto it = entries.find(key);
@@ -65,11 +66,16 @@ struct BuildFile {
 
     // Rejects a key outside `known`, naming the known ones.
     void CheckKeys(const vector<string> &known) const {
-        for (auto &k : order) {
+        for (auto &[k, where] : order) {
             if (std::find(known.begin(), known.end(), k) != known.end()) continue;
             string list;
             for (auto &n : known) Append(list, list.empty() ? "" : ", ", n);
-            throw CompileError { cat(path, ": unknown key ", k, " (the keys are ", list, ")") };
+            Diagnostic d;
+            d.externalfile = path;
+            d.where = where;
+            d.message = cat("unknown key ", k, " (the keys are ", list, ")");
+            d.text = RenderDiagnostic(d, path, {});
+            throw CompileError { d.text, { d } };
         }
     }
 };
@@ -118,6 +124,8 @@ inline BuildFile ParseBuildFile(const string &path, const string &source) {
     while (lex.tok != T_EOF) {
         if (lex.tok != T_IDENT) lex.Error("expected a key (an identifier) at the start of an entry");
         string key(lex.attr);
+        auto col = 1 + (int)(lex.attr.data() - lex.toklinestart);
+        DiagLoc where { -1, lex.tokline, col, lex.tokline, col + (int)key.size() };
         if (bf.entries.count(key)) lex.Error(cat("the key ", key, " is given twice"));
         lex.Next();
         if (lex.tok != T_ASSIGN) lex.Error(cat("expected = after the key ", key));
@@ -126,7 +134,7 @@ inline BuildFile ParseBuildFile(const string &path, const string &source) {
         if (lex.tok != T_SEMI) lex.Error(cat("expected ; after the value of ", key));
         lex.Next();
         bf.entries[key] = std::move(value);
-        bf.order.push_back(key);
+        bf.order.push_back({ std::move(key), where });
     }
     return bf;
 }

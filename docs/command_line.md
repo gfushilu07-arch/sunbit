@@ -289,6 +289,32 @@ these locations as `relatedInformation`.
 An error that is not about the program, such as a missing C compiler, has a
 message and text only.
 
+### Project diagnostics in Sunbit
+
+`bit check --locked --offline --diagnostics json` checks the saved project.
+`bit lsp` also checks unsaved source and manifest text, using the saved lock.
+For the same project state the two commands identify the same file. CLI
+columns count UTF-8 bytes starting at one. LSP positions start at zero and
+count UTF-16 code units by default, or UTF-8 bytes when negotiated.
+
+| What went wrong | Where to look and how to recover |
+| --- | --- |
+| A regular function declares `r: const file::Reader&` | The parameter diagnostic explains ownership transfer. If the function will consume the reader, declare `r: linear file::Reader`, call it with `take r`, and close or transfer the reader in that function. If the caller must retain it, perform the supported read there and pass the bytes. |
+| A handle was moved twice | The error marks the second use. CLI `related` and LSP `relatedInformation` locate the first move and where the handle was acquired. |
+| Production code imports a test-only package | The diagnostic marks the import. Keep the import in the test, or change the dependency declaration and regenerate the lock if it belongs in production. |
+| The project identity or resolved graph differs from the saved lock | The file-wide diagnostic identifies `bit.lock`. Check the intended changes, then run `bit lock`. A failure while resolving a specific source import can still point directly to that import. |
+| The lock is missing, or its contents are malformed | A missing lock is reported on `bit.project`. Run `bit lock` to create it. A malformed lock is reported on the saved `bit.lock` itself. Restore a valid lock before retrying. |
+
+An unknown manifest key is underlined at its name, even when its value starts
+on another line. The compiler skips an initial UTF-8 BOM. If the editor sends
+that character as part of the manifest, LSP ranges account for it.
+
+When the error applies to a whole file, the CLI includes `file` and omits
+line and column. LSP requires a range, so it uses an empty range at the start
+of that document. To reproduce both interfaces against the bytecount project,
+run `python3 test/project_lsp.py --exe build/bit` from the repository root.
+[Multica SUNB-9](https://multica.ai/sunbit/issues/01a25588-cd25-797d-8267-17b350562e72)
+
 ## 7. Packages
 
 A program that imports a package that has not been fetched yet fetches it
