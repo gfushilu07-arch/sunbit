@@ -242,6 +242,7 @@ jobs:
             /docs/trials/bytecount/
             /test/project_lsp.py
             /test/lsp_protocol.py
+            /test/countd_service.py
             /test/release_preview.py
             /test/codegen/async_bundle_cleanup.goose
             /test/expected/async_bundle_cleanup.out
@@ -298,7 +299,7 @@ jobs:
             extra+=(--previous-archive "rollback/$ROLLBACK_ARCHIVE")
           fi
           python test/release_project.py --assets dist --platform "$TARGET" --version "$VERSION" \
-            --require-threaded-jit --require-package-scopes --require-preview \
+            --require-threaded-jit --require-package-scopes --require-preview --require-countd \
             --upgrade-from previous/examples "${extra[@]}"
         shell: bash
 

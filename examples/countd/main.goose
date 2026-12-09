@@ -1,0 +1,89 @@
+// Count a binary stream ending in a client half-close. The reply is a big-endian u32.
+import net;
+import os;
+import task;
+import time;
+
+const limit:     i64 = 65536;
+const too_large: u32 = 4294967295;
+
+async fn count(peer: linear net::Socket) -> bool {
+    defer net::close(take peer);
+    var total: i64 = 0;
+    loop {
+        match await net::read_some(peer) {
+            Data part => {
+                // Drain through EOF so the peer can finish sending and reliably read the rejection.
+                if total <= limit { total += part.len; }
+            },
+            Eof => { break; },
+            ReadError e => { return false; },
+        }
+    }
+    let value = if total > limit { too_large } else { total as u32 };
+    let reply: u8[4] = [(value >> 24) as! u8, (value >> 16) as! u8, (value >> 8) as! u8, value as! u8];
+    var sent: i64 = 0;
+    while sent < reply.len {
+        match await net::write_some(peer, reply[sent..]) {
+            Written n => { if n.count <= 0 { return false; } sent += n.count; },
+            WriteError e => { return false; },
+        }
+    }
+    let closed = await net::shutdown_write(peer);
+    return closed >= 0 && total <= limit;
+}
+
+async fn bounded(peer: linear net::Socket) -> bool {
+    async scope group {
+        let job = group.spawn(count(take peer));
+        let ready = await task::select(task::finished(job), time::ready_at(time::after_ms(3000)));
+        if ready == 0 { return await task::join(take job); }
+        task::request_cancel(job);
+    }
+    return false;
+}
+
+async fn serve(max_requests: i64) -> i64 {
+    match await net::listen(net::loopback(0)) {
+        Opened listener => {
+            defer net::close(take listener);
+            let address = net::local_addr(listener);
+            if address.family != 4 || address.port == 0 { return -1; }
+            print("READY ", address.port);
+            if !flush_stdout_checked() { return -1; }
+            var served: i64 = 0;
+            var failed: i64 = 0;
+            while max_requests == 0 || served < max_requests {
+                match await net::accept(listener) {
+                    Opened peer => {
+                        let ok = await bounded(take peer);
+                        if !ok { failed += 1; }
+                        served += 1;
+                    },
+                    OpenError code => { return code; },
+                }
+            }
+            return failed;
+        },
+        OpenError code => { return code; },
+    }
+}
+
+fn main() {
+    let argv = args();
+    var requests: i64 = 0;
+    if argv.len == 2 {
+        let n, valid = parse_uint(argv[1]);
+        if !valid || n == 0 || n > 2147483647 { write_stderr("usage: countd [positive-request-count]\n"); exit(2); }
+        requests = n as i64;
+    } else if argv.len != 1 { write_stderr("usage: countd [positive-request-count]\n"); exit(2); }
+    match task::run(serve(requests)) {
+        Completed result => {
+            if result.value < 0 { write_stderr(str("countd: listener error ", result.value, "\n")); exit(1); }
+            print("STOP ", requests, " ", result.value);
+            if !flush_stdout_checked() { exit(1); }
+        },
+        Failed e => { write_stderr(str("countd: task failed ", e.code, "\n")); exit(1); },
+        Cancelled => { write_stderr("countd: cancelled\n"); exit(1); },
+    }
+}

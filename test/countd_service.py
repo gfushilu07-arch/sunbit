@@ -1,0 +1,117 @@
+"""Run an offline Sunbit TCP service against an independent loopback client."""
+import argparse
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import queue
+import re
+import select
+import shutil
+import signal
+import socket
+import subprocess
+import tempfile
+import threading
+
+from release_target import RELEASE_TARGETS, check_release_target, standalone_environment
+
+PROJECT = Path(__file__).resolve().parents[1] / "examples/countd"
+
+
+@contextmanager
+def server(command, cwd, env):
+    with subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        try:
+            lines = queue.Queue()
+            reader = threading.Thread(target=lambda: lines.put(proc.stdout.readline()), daemon=True)
+            reader.start()
+            try:
+                first = lines.get(timeout=45)
+            except queue.Empty as error:
+                raise RuntimeError(f"no readiness line from {command}") from error
+            match = re.fullmatch(rb"READY ([1-9][0-9]*)\r?\n", first)
+            if not match:
+                proc.kill()
+                raise RuntimeError(f"unexpected startup: {first!r}, {proc.communicate(timeout=5)}")
+            yield proc, ("127.0.0.1", int(match[1]))
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=10)
+            reader.join(timeout=5)
+
+
+def request(address, chunks, expected):
+    with socket.create_connection(address, timeout=15) as sock:
+        for chunk in chunks:
+            sock.sendall(chunk)
+        sock.shutdown(socket.SHUT_WR)
+        with sock.makefile("rb") as incoming:
+            # The fifth byte must be EOF, including on an over-limit request.
+            reply = incoming.read(5)
+        if reply != expected.to_bytes(4, "big"):
+            raise AssertionError(f"wanted {expected}, got {reply!r}")
+
+
+def exercise(command, cwd, env):
+    with server(command, cwd, env) as (proc, address):
+        request(address, [], 0)
+        request(address, [bytes(range(256))] * 256, 65536)
+        request(address, [b"a" * 65536, b"b"], 0xffffffff)
+        request(address, [b"next"], 4)
+        request(address, [b"oversized" * 1024] * 32, 0xffffffff)
+        with socket.create_connection(address, timeout=15) as idle:
+            idle.sendall(b"unfinished")
+            if select.select([idle], [], [], 0.15)[0]:
+                raise AssertionError("request closed or replied before EOF or its deadline")
+            if idle.recv(1):
+                raise AssertionError("unfinished request unexpectedly received data")
+        request(address, [b"after", b" timeout"], 13)
+        out, err = proc.communicate(timeout=15)
+        if (proc.returncode, out.splitlines(), err) != (0, [b"STOP 7 3"], b""):
+            raise AssertionError((command, proc.returncode, out, err))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--exe", type=Path, required=True)
+    parser.add_argument("--project", type=Path, default=PROJECT, help="project to copy and exercise offline")
+    parser.add_argument("--target", choices=RELEASE_TARGETS, help="verify the architecture of each native output")
+    parser.add_argument("--observe-stop", action="store_true", help="report native POSIX SIGTERM behavior")
+    args = parser.parse_args()
+    bit = args.exe.resolve()
+    with tempfile.TemporaryDirectory(prefix="sunbit count service ") as tmp:
+        root = Path(tmp)
+        project = root / "source"
+        shutil.copytree(args.project, project, ignore=shutil.ignore_patterns(".bit.lock.guard"))
+        original = (project / "bit.lock").read_bytes()
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("SUNBIT_", "GOOSE_"))}
+        if "GOOSE_CC" in os.environ:
+            env["GOOSE_CC"] = os.environ["GOOSE_CC"]
+        env.update(SUNBIT_HOME=str(root / "cache"), GOOSE_HOME=str(root / "cache"))
+        flags = ["--project", project / "bit.project", "--locked", "--offline"]
+        subprocess.run([bit, "check", *flags], cwd=root, env=env, check=True, timeout=120)
+        for opt in ("-O0", "-O2"):
+            binary = root / ("countd" + opt + bit.suffix)
+            subprocess.run([bit, "build", *flags, opt, "-o", binary], cwd=root, env=env, check=True, timeout=120)
+            if args.target:
+                check_release_target(binary, args.target)
+            native_env = standalone_environment()
+            invalid = subprocess.run([binary, "0"], env=native_env, cwd=root, capture_output=True, timeout=10)
+            if (invalid.returncode, invalid.stdout, invalid.stderr.splitlines()) != (
+                    2, b"", [b"usage: countd [positive-request-count]"]):
+                raise AssertionError(invalid)
+            exercise([binary, "7"], root, native_env)
+            exercise([bit, "run", *flags, opt, "--", "7"], root, env)
+            print(f"{opt} native and JIT: counts, request limit, timeout, recovery and clean stop passed", flush=True)
+        if args.observe_stop and os.name == "posix":
+            with server([binary], root, native_env) as (proc, _):
+                proc.send_signal(signal.SIGTERM)
+                out, err = proc.communicate(timeout=10)
+                print(f"Native SIGTERM while accepting: exit {proc.returncode}, stdout {out!r}, stderr {err!r}")
+        if original != (project / "bit.lock").read_bytes():
+            raise AssertionError("offline check, run or build changed the original lock")
+
+
+if __name__ == "__main__":
+    main()

@@ -37,6 +37,8 @@ Rebuild the verifier from the current source to check multiple archives with
 The [unpacked candidate guide](docs/packages.md#use-an-unpacked-candidate-for-a-new-project)
 covers creating a project, running its tests and building the verifier offline.
 
+The [countd service](examples/countd/README.md) shows how to build a standalone loopback TCP server, cancel a stalled request, and keep serving.
+
 ### Try a Sunbit candidate
 
 Sunbit has entered the 0.1 series. Fresh source builds report `0.1.0`.

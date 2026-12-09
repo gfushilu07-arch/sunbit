@@ -52,4 +52,4 @@ printf '%s\n' '{"level":"error"}' '{"level":"info"}' > records.jsonl
 
 **用于生产选型时的差距。** 项目已有私有和签名索引实现，跨组织公共注册表的运行、密钥轮换与恢复仍是 [SUNB-14](https://multica.ai/sunbit/issues/01a25588-e910-7871-ab01-940c11909ecf) 的条件任务。下游确实遇到多个传递依赖的版本约束时，再由 [SUNB-15](https://multica.ai/sunbit/issues/01a25588-ee18-770e-b631-f468aee58d6b) 验证解析策略。做长期维护的产品还需要明确哪个团队负责兼容性回归、平台回归和后续修复。[正式版任务 SUNB-13](https://multica.ai/sunbit/issues/01a25588-e266-7810-975b-1ed8c29f5c61) 要求维护者确认范围、平台和维护责任，并单独作出发布决定。
 
-0.1 阶段由 [SUNB-21](https://multica.ai/sunbit/issues/01a25a5b-7a62-7061-957a-339982f03333) 先验证可开发哪些项目。下一项验收将选择一个非 CLI 工程，离线构建，覆盖成功与失败后的清理，并记录第一个实际阻碍。在后续 v1 评审中，由维护者根据项目需求判断完整性。Rust 源码和 crate 直接兼容、LLVM 后端及自举目前均未列作 0.1 的承诺。
+0.1 阶段由 [SUNB-21](https://multica.ai/sunbit/issues/01a25a5b-7a62-7061-957a-339982f03333) 先验证可开发哪些项目。已用 TCP 服务验证独立客户端、离线构建、请求失败后的清理和恢复。[各场景的证据与停止信号缺口](sunbit-0.1-workloads.md)。在后续 v1 评审中，由维护者根据项目需求判断完整性。Rust 源码和 crate 直接兼容、LLVM 后端及自举目前均未列作 0.1 的承诺。
