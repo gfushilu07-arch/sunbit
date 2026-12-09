@@ -1,0 +1,20 @@
+{
+  "format": 3,
+  "testPackages": ["oracle"],
+  "application": {
+  "format": 1,
+  "project": {"name":"bytecount","entry":"main.goose"},
+  "roots": ["counter"],
+  "packages": [
+    {"name":"counter","kind":"path","path":"counter","requires":[]}
+  ]
+},
+  "tests": {
+  "format": 1,
+  "project": {"name":"bytecount","entry":"main.goose"},
+  "roots": ["oracle"],
+  "packages": [
+    {"name":"oracle","kind":"path","path":"oracle","requires":[]}
+  ]
+}
+}

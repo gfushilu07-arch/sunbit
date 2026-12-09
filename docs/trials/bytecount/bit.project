@@ -1,0 +1,5 @@
+format = 3;
+name = "bytecount";
+entry = "main.goose";
+paths = [["counter", "./counter"], ["oracle", "./oracle"]];
+test_packages = ["oracle"];

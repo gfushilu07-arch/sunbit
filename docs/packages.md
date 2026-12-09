@@ -146,7 +146,7 @@ project with no tests reports `0 passed, 0 failed`. By default tests use the
 application's locked direct packages and dependency edges. In manifest format 3,
 declare the source of a fixture package in `paths`, `git` or `releases`, then
 add `test_packages = ["fixture"];`. Run `bit lock` to record the application
-and test graphs in one file. Production imports of that package fail.
+and test graphs in one file. Production imports of that package fail. The [bytecount trial](trials/bytecount/README.md) shows a worker using a file reader and a test-only package, with an offline test you can run against a downloaded compiler.
 `bit fetch --locked` prepares both graphs for offline use. Adding a test using
 already locked dependencies requires no change to the lock. If the manifest or lock changes during a run,
 rerun the suite against the new inputs.
