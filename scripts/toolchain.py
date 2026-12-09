@@ -619,23 +619,26 @@ def _peak_windows(handle):
     return int(info.PeakWorkingSetSize)
 
 
-def run_measured(exe, args=(), *, stdin_path=None):
+def run_measured(exe, args=(), *, stdin_path=None, output_dir=None, env=None):
     """Run `exe` once and report wall time, peak memory, output and exit code.
 
+    output_dir selects where to put <exe>.stdout and <exe>.stderr (beside the
+    executable by default). env, when given, is the child process environment.
     Output goes through files rather than pipes: it is read back whole anyway,
     and on the POSIX side the process is spawned directly so that wait4 can
     hand back that one child's resource usage. Peak memory has to be asked for
     while the process is still a handle we hold -- Windows reports zero for it
     once the process is gone, which is exactly when we want to ask."""
     exe = Path(exe)
-    outf, errf = exe.parent / (exe.name + ".stdout"), exe.parent / (exe.name + ".stderr")
+    directory = Path(output_dir) if output_dir is not None else exe.parent
+    outf, errf = directory / (exe.name + ".stdout"), directory / (exe.name + ".stderr")
     argv = [str(exe)] + [str(a) for a in args]
     if IS_WINDOWS:
         stdin_f = open(stdin_path, "rb") if stdin_path else subprocess.DEVNULL
         try:
             with open(outf, "wb") as fo, open(errf, "wb") as fe:
                 start = time.perf_counter()
-                p = subprocess.Popen(argv, stdin=stdin_f, stdout=fo, stderr=fe)
+                p = subprocess.Popen(argv, stdin=stdin_f, stdout=fo, stderr=fe, env=env)
                 p.wait()
                 ms = (time.perf_counter() - start) * 1000.0
                 # Popen keeps the process handle open until it is collected, so
@@ -653,7 +656,7 @@ def run_measured(exe, args=(), *, stdin_path=None):
              os.O_RDONLY, 0o644),
         ]
         start = time.perf_counter()
-        pid = os.posix_spawn(str(exe), argv, os.environ, file_actions=actions)
+        pid = os.posix_spawn(str(exe), argv, os.environ if env is None else env, file_actions=actions)
         _, status, usage = os.wait4(pid, 0)
         ms = (time.perf_counter() - start) * 1000.0
         # ru_maxrss is bytes on the BSDs, kilobytes on Linux.

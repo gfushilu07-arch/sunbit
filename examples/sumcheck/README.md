@@ -28,6 +28,14 @@ bit run --locked --offline -O2 -- --jobs 4 /path/to/SHA256SUMS
 
 `--jobs N` 接受 1 到 64 之间的十进制整数，默认 1，沿用串行路径。每个文件的 SHA-256 仍按字节顺序计算。多个文件可以同时读取，正常输出和诊断始终由主线程按清单顺序写出。某行损坏时，先报告前面的结果，再报告该行的错误，并继续处理后续记录。`--jobs` 和 `--only` 可以任意先后给出，均须放在清单路径之前。同时使用时仍先验证整份清单，再在主线程读取唯一选中的文件。旧二进制若在 `--help` 里没有列出 `--jobs`，需用本版源码重建。已用 `snapshot-9e1eecd` 的四个平台工具链验证这种重建方式。
 
+### 如何选线程数
+
+- 只有一个归档或使用 `--only` 时，直接运行 `./sumcheck SHA256SUMS` 或 `./sumcheck --only NAME SHA256SUMS`。一个文件的 SHA-256 始终由一个线程计算。
+- 清单中有多个大归档时，可以从 `./sumcheck --jobs 4 SHA256SUMS` 开始。在 8 个各 4 MiB 的文件上，原生程序吞吐由 110 升至 296 MiB/s（Apple M1），由 300 升至 965 MiB/s（Windows i7-13700F）。
+- 小文件很多时，先在自己的文件和磁盘上对照默认值与 `--jobs 4`。校验 1,024 个各 1 KiB 的文件时，Windows 原生版在四线程下更快，Mac 原生版的四线程中位耗时反而更高。经常执行同一工具时，可以先 `bit build --locked --offline -O2 -o sumcheck`，省去每次 JIT 启动的开销。
+
+保留显式并行选项，默认仍为串行。以上是热缓存测量。冷盘和网络盘的结果可能不同。[完整测量方法、JIT 与原生对照、波动和内存](../../bench/sumcheck/README.md)
+
 ## 清单格式与退出码
 
 每行依次为 64 个十六进制字符、一个空格、一个模式字符和完整文件名。模式字符可以是空格或 `*`，两种模式都按原始字节读取归档。文件名须为同目录下的单个 UTF-8 名称，可包含起始和中间空格。名称最多 8126 字节，非法 UTF-8 会报告格式错误。为让同一清单在各平台指向同一文件，拒绝尾部空格或点、ASCII 控制字符、Windows 禁用字符及设备名（如 `NUL`、`COM1` 和 `LPT².zip`）。旧清单若使用这些名称，请先重命名文件再生成清单。支持 LF、CRLF 及末行省略换行；清单至少包含一条记录，每条最多 8192 字节（另计换行符）。空白行也会报告行号。这个格式对应发行任务在一个目录生成的未转义清单。[清单生成步骤](https://github.com/gfushilu07-arch/sunbit/blob/ea3d70419686a5196815f6f009327c108162391d/.github/workflows/release.yml)
@@ -46,4 +54,4 @@ bit run --locked --offline -O2 -- --jobs 4 /path/to/SHA256SUMS
 
 选型参考了 [Go 的有界文件摘要示例](https://go.dev/blog/pipelines#bounded-parallelism)、[CPython 3.14.0 中带缓冲上限的 Executor.map](https://github.com/python/cpython/blob/v3.14.0/Lib/concurrent/futures/_base.py) 和 [b3sum 1.8.2 的线程选项](https://github.com/BLAKE3-team/BLAKE3/blob/1.8.2/b3sum/src/main.rs)。这里复用现有 Sunbit 线程、队列和 SHA-256 标准库。只有能按序输出时才扩大已读取的范围，代价是慢文件可能让一部分线程暂时空闲。命名管道回归用例在 POSIX 上构造这种情况，同时检查两个文件确实能并发打开。
 
-在 Apple M1 上用原生 `-O2` 读取 12 个各 4 MiB 的文件，预热后轮换执行顺序，四次耗时中位数为旧版串行 0.281 秒、新版默认 0.276 秒、两个工作线程 0.145 秒、四个工作线程 0.091 秒。计时含进程启动，文件已在系统缓存中。机械盘、冷缓存或单个大文件的收益需另外测量。验收记录见 [Multica SUNB-8](https://multica.ai/sunbit/issues/01a25588-c874-79d7-b3d0-e85d5dc5a330)。
+在 Apple M1 上用原生 `-O2` 读取 12 个各 4 MiB 的文件，预热后轮换执行顺序，四次耗时中位数为旧版串行 0.281 秒、新版默认 0.276 秒、两个工作线程 0.145 秒、四个工作线程 0.091 秒。计时含进程启动，文件已在系统缓存中。机械盘和冷缓存的收益尚未测量，单个大文件已纳入上面的双机对照。验收记录见 [Multica SUNB-8](https://multica.ai/sunbit/issues/01a25588-c874-79d7-b3d0-e85d5dc5a330)。
