@@ -1011,7 +1011,8 @@ Options:
   --offline             Read local metadata only (always in effect).
 )";
     if (sunbit_driver && topic == "test") return
-R"(usage: bit test [--project FILE] [--locked] [--offline] [--jit | --native] [-O0 | -O1 | -O2] [--list] [TEST_FILE ...]
+R"(usage: bit test [--project FILE] [--locked] [--offline] [--jit | --native] [-O0 | -O1 | -O2]
+                [--debug | -g | --debug-info] [--stats] [--list] [TEST_FILE ...]
 
 Check the application, then run each tests/*_test.goose entry in its own process.
 Tests run from the manifest directory. A failed entry does not stop the others.
@@ -1026,7 +1027,12 @@ Options:
   --jit                 Run with TinyCC (the default).
   --native              Build and run with the system C compiler.
   -O0, -O1, -O2         Set the Sunbit inlining level for the application check
-                        and test entries (default -O2). The last level wins.
+                        and test entries. The last level wins (default -O2,
+                        or -O0 with -g unless explicitly set).
+  --debug               Enable runtime overflow, conversion and tag checks.
+  -g, --debug-info      Also generate source-level debugging information.
+  --stats               Print compiler statistics for the application check
+                        and compiled tests to stderr.
 )";
     if (sunbit_driver && topic == "init") return
 R"(usage: bit init [DIRECTORY]

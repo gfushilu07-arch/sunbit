@@ -146,7 +146,7 @@ Cargo 在 `rust-1.90.0` 的 `cargo init` 中会探测现有源文件来选择目
 
 ### 应用作者的工程测试
 
-`bit test [--project FILE] [--locked] [--offline] [--jit | --native] [-O0 | -O1 | -O2] [--list] [TEST_FILE ...]` 先检查应用及其现有锁，再按文件名顺序处理清单旁 `tests/` 直属的 `*_test.goose` 普通文件。每个文件是带 `fn main()` 的独立程序；子目录可放夹具，符号链接不参加自动发现。测试进程从清单目录启动，普通模块导入从应用入口目录解析，相对导入从测试文件所在目录解析。
+`bit test [--project FILE] [--locked] [--offline] [--jit | --native] [-O0 | -O1 | -O2] [--debug | -g | --debug-info] [--stats] [--list] [TEST_FILE ...]` 先检查应用及其现有锁，再按文件名顺序处理清单旁 `tests/` 直属的 `*_test.goose` 普通文件。每个文件是带 `fn main()` 的独立程序；子目录可放夹具，符号链接不参加自动发现。测试进程从清单目录启动，普通模块导入从应用入口目录解析，相对导入从测试文件所在目录解析。
 
 默认使用 JIT，线程等需要系统 C 编译器的测试可选原生模式。每个入口独立运行，单个程序的编译错误、断言或非零退出不会阻止其余入口。继续使用语言已有的 `assert` 和源位置。报告逐项结果和通过／失败计数，全部通过或零项时退出 0，参数、工程、发现、编译或运行失败退出 1。缺失锁或过期锁即使在零测试时也报错。
 
@@ -158,9 +158,17 @@ Cargo 随 Rust 1.90 发布的集成测试按目录发现独立目标；Go 1.25 �
 
 #### 选择工程测试的优化级别 · 2026-12-10
 
-[SUNB-29](https://multica.ai/sunbit/issues/01a25e36-7fed-79ab-9e85-6986fe5bb85f) 来自 SQLite 工程在两个后端对照优化级别的需要。Cargo 0.91.0 的测试命令复用编译配置，Zig 0.14.1 的测试入口也接受已有的优化模式。Sunbit 复用 `bit run` 和 `bit build` 已有的 `-O0`、`-O1`、`-O2`，省略时保持默认 `-O2`，重复指定时最后一个生效。无需新增构建配置、包依赖或锁字段。[Cargo 测试实现](https://github.com/rust-lang/cargo/blob/0.91.0/src/bin/cargo/commands/test.rs) · [Zig 驱动](https://github.com/ziglang/zig/blob/0.14.1/src/main.zig)
+[SUNB-29](https://multica.ai/sunbit/issues/01a25e36-7fed-79ab-9e85-6986fe5bb85f) 来自 SQLite 工程在两个后端对照优化级别的需要。Cargo 0.91.0 的测试命令复用编译配置，Zig 0.14.1 的测试入口也接受已有的优化模式。Sunbit 复用 `bit run` 和 `bit build` 已有的 `-O0`、`-O1`、`-O2`，普通构建省略时保持默认 `-O2`，重复指定时最后一个生效。无需新增构建配置、包依赖或锁字段。[Cargo 测试实现](https://github.com/rust-lang/cargo/blob/0.91.0/src/bin/cargo/commands/test.rs) · [Zig 驱动](https://github.com/ziglang/zig/blob/0.14.1/src/main.zig)
 
 应用预检和每个测试都使用选定的级别。`--list` 同样预检应用，但只列举测试文件。[工程回归](../../test/project_test_levels.py) 使用一个由两个调用方共享的数组读取函数。在 `-O0` 下，检查器无法证明 `checkfree` 调用中的下标安全。在 `-O1` 和 `-O2` 下，内联后的循环能证明下标范围。分别将用例放在应用和测试入口，便可发现驱动只把参数传到其中一处的问题。
+
+#### 调试工程测试 · 2026-12-10
+
+[SUNB-30](https://multica.ai/sunbit/issues/01a25e3e-ae64-7919-89b9-96e3387183e8) 解决用同一工程复查整数溢出时的差异。Cargo 0.91.0 的测试入口沿用构建配置，其中溢出检查可以单独设置。Zig 0.14.1 将运行时检查与优化组合成多种模式。Sunbit 的驱动已经分别实现调试检查、调试信息和内联级别。工程测试将选项交给同一编译器处理，保留原有默认值与锁格式。此次没有增加依赖。[Cargo 测试入口](https://github.com/rust-lang/cargo/blob/0.91.0/src/bin/cargo/commands/test.rs) · [Cargo 溢出检查](https://doc.rust-lang.org/cargo/reference/profiles.html#overflow-checks) · [Zig 驱动](https://github.com/ziglang/zig/blob/0.14.1/src/main.zig)
+
+`--debug` 开启[规范 §9.3](../goose_spec.md) 的运行时检查。`-g` 与 `--debug-info` 还启用源码调试信息，省略显式级别时取 `-O0`。`--stats` 把应用预检及测试编译的统计写入标准错误，便于核对实际内联级别。列举测试时只有预检产生统计。[回归](../../test/project_test_debug.py) 在同一个溢出用例上对照两种后端的默认执行与调试执行，核对源文件行号、后续测试的结果、每个编译进程报告的级别及锁文件字节。
+
+2026-12-10 从源码构建了 Windows x64（MSVC 19.44）、Linux x64（Ubuntu 22.04 / WSL2，GCC 11.4）、macOS arm64 和 macOS x64（Rosetta）的工具链。四个目标均通过 JIT 和原生专项回归。每次调试执行都报告数组累加溢出在用例第 6 行，后续正常用例继续通过。macOS arm64 另用本地发行目录的 `bit` 离线复验。尚未生成包含该功能的托管候选。
 
 #### 按失败报告中的路径重跑 · 2026-12-05
 

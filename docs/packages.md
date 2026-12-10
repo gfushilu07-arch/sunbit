@@ -116,9 +116,20 @@ compiler, including tests that start threads.
 From a source build that lists optimization levels in `bit help test`, run
 `bit test --native -O0 --locked --offline` to test without automatic inlining.
 Choose `-O0`, `-O1` or `-O2` with either backend. The last level on the command
-line applies to the application check and every selected test. The default is
-`-O2`. These flags select the Sunbit optimizer level and leave the system C
-compiler's flags unchanged.
+line applies to the application check and every selected test. These flags
+select the Sunbit optimizer level and leave the system C compiler's flags unchanged.
+
+If `bit help test` lists `--debug`, use `bit test --debug tests/arithmetic_test.goose`
+to enable the same runtime overflow, conversion and tag checks as `bit run --debug`.
+A failing entry reports its source location and the suite continues with the next entry.
+The default inlining level stays at `-O2`. To include source-level debugging information
+use `-g` (also spelled `--debug-info`), which enables the checks and defaults to `-O0`.
+An explicit level overrides that default regardless of flag order.
+
+To see which level the compiler used, run `bit test --native -g -O1 --stats`.
+The application check and each compiled test write their compiler statistics to
+stderr. The per-test results and final summary stay on stdout. With `--list --stats`,
+only the application is compiled for checking and stdout contains just the selected paths.
 
 With a toolchain supporting file selection, copy a path from a failure report to
 rerun that entry, for example `bit test tests/arithmetic_test.goose --native`.

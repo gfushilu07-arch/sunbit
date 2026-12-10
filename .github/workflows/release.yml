@@ -176,6 +176,7 @@ jobs:
           python test/countctl_cli.py --exe "$package/bit$suffix" --examples "$package/examples" \
             --target "${{ matrix.platform }}"
           python -O test/project_test_levels.py --exe "$package/bit$suffix"
+          python -O test/project_test_debug.py --exe "$package/bit$suffix"
           python test/dbtables_cli.py --exe "$package/bit$suffix" --project "$package/examples/dbtables" \
             --target "${{ matrix.platform }}"
           python test/filescan_cli.py --exe "$package/bit$suffix" --project "$package/examples/filescan" \
