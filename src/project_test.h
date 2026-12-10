@@ -20,6 +20,54 @@ inline void FlushProjectTestReport() {
         throw CompileError { "cannot write test report to stdout" };
 }
 
+// POSIX names may contain bytes that have no UTF-8 spelling. Retain their
+// identity for selection instead of letting JSON replacement merge two paths.
+inline void ProjectTestJsonPath(JsonOut &out, string_view path) {
+    auto rest = path;
+    while (!rest.empty()) {
+        auto seq = Utf8CharAt(rest.data(), rest.data() + rest.size());
+        if (seq.empty()) {
+            out.Key("path"); out.Null();
+            out.Key("path_bytes"); out.BeginArray();
+            for (unsigned char c : path) out.Int(c);
+            out.EndArray();
+            return;
+        }
+        rest.remove_prefix(seq.size());
+    }
+    out.Member("path", path);
+}
+
+// The caller checks the project snapshot before publishing either document.
+// With no exit codes this is discovery, including when the suite is empty.
+inline void WriteProjectTestJson(const vector<string> &entries, const vector<int> *codes = nullptr) {
+    JsonOut out;
+    out.BeginObject();
+    out.Member("format", 1);
+    out.Member("mode", codes ? "run" : "list");
+    out.Key("tests"); out.BeginArray();
+    size_t passed = 0;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        out.BeginObject();
+        ProjectTestJsonPath(out, cat("tests/", entries[i]));
+        if (codes) {
+            int code = (*codes)[i];
+            out.Member("status", code == 0 ? "passed" : "failed");
+            out.Member("exit_code", code);
+            if (code == 0) ++passed;
+        }
+        out.EndObject();
+    }
+    out.EndArray();
+    if (codes) {
+        out.Member("passed", (int64_t)passed);
+        out.Member("failed", (int64_t)(entries.size() - passed));
+    }
+    out.EndObject();
+    puts(out.s.c_str());
+    FlushProjectTestReport();
+}
+
 inline vector<string> ProjectTestsIn(const string &root) {
     vector<string> names;
     auto dir = filesystem::path(root) / "tests";
@@ -43,13 +91,14 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
     string manifest, backend;
     vector<string> compiler_options;
     set<string> selected;
-    bool offline = false, list = false;
+    bool offline = false, list = false, json = false;
     for (size_t i = 0; i < args.size(); ++i) {
         const auto &arg = args[i];
         if (arg == "--project" && manifest.empty() && i + 1 < args.size() &&
             !args[i + 1].empty() && args[i + 1].front() != '-') manifest = args[++i];
         else if (arg == "--offline") offline = true;
         else if (arg == "--list") list = true;
+        else if (arg == "--json") json = true;
         else if (arg == "--locked") continue;
         else if ((arg == "--native" || arg == "--jit") && (backend.empty() || backend == arg)) backend = arg;
         // Let the regular compiler apply debug defaults and repeated -O flags.
@@ -110,13 +159,17 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
         };
         if (list) {
             check_snapshot();
-            for (const auto &name : entries) puts(ProjectTestDisplay(cat("tests/", name)).c_str());
-            FlushProjectTestReport();
+            if (json) WriteProjectTestJson(entries);
+            else {
+                for (const auto &name : entries) puts(ProjectTestDisplay(cat("tests/", name)).c_str());
+                FlushProjectTestReport();
+            }
             return 0;
         }
         size_t failed = 0;
+        vector<int> codes;
+        if (json) codes.reserve(entries.size());
         for (const auto &name : entries) {
-            auto path = ProjectTestDisplay(cat("tests/", name));
             bool native = backend == "--native";
             vector<string> command { exe, native ? "--sunbit-test-native" : "--sunbit-test-jit", name };
             command.insert(command.end(), options.begin(), options.end());
@@ -134,15 +187,21 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
             }
             auto code = invoke(command);
             if (native && code == 0) code = invoke({ binary });
-            if (code != 0) {
-                ++failed;
-                printf("FAIL %s (exit %d)\n", path.c_str(), code);
-            } else printf("ok %s\n", path.c_str());
-            FlushProjectTestReport();
+            if (code != 0) ++failed;
+            if (json) codes.push_back(code);
+            else {
+                auto path = ProjectTestDisplay(cat("tests/", name));
+                if (code != 0) printf("FAIL %s (exit %d)\n", path.c_str(), code);
+                else printf("ok %s\n", path.c_str());
+                FlushProjectTestReport();
+            }
         }
         check_snapshot();
-        printf("%zu passed, %zu failed\n", entries.size() - failed, failed);
-        FlushProjectTestReport();
+        if (json) WriteProjectTestJson(entries, &codes);
+        else {
+            printf("%zu passed, %zu failed\n", entries.size() - failed, failed);
+            FlushProjectTestReport();
+        }
         return failed ? 1 : 0;
     } catch (const CompileError &e) {
         fprintf(stderr, "bit test: %s\n", e.msg.c_str());

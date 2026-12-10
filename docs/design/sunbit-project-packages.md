@@ -146,7 +146,7 @@ Cargo 在 `rust-1.90.0` 的 `cargo init` 中会探测现有源文件来选择目
 
 ### 应用作者的工程测试
 
-`bit test [--project FILE] [--locked] [--offline] [--jit | --native] [-O0 | -O1 | -O2] [--debug | -g | --debug-info] [--stats] [--list] [TEST_FILE ...]` 先检查应用及其现有锁，再按文件名顺序处理清单旁 `tests/` 直属的 `*_test.goose` 普通文件。每个文件是带 `fn main()` 的独立程序；子目录可放夹具，符号链接不参加自动发现。测试进程从清单目录启动，普通模块导入从应用入口目录解析，相对导入从测试文件所在目录解析。
+`bit test [--project FILE] [--locked] [--offline] [--jit | --native] [-O0 | -O1 | -O2] [--debug | -g | --debug-info] [--stats] [--list] [--json] [TEST_FILE ...]` 先检查应用及其现有锁，再按文件名顺序处理清单旁 `tests/` 直属的 `*_test.goose` 普通文件。每个文件是带 `fn main()` 的独立程序；子目录可放夹具，符号链接不参加自动发现。测试进程从清单目录启动，普通模块导入从应用入口目录解析，相对导入从测试文件所在目录解析。
 
 默认使用 JIT，线程等需要系统 C 编译器的测试可选原生模式。每个入口独立运行，单个程序的编译错误、断言或非零退出不会阻止其余入口。继续使用语言已有的 `assert` 和源位置。报告逐项结果和通过／失败计数，全部通过或零项时退出 0，参数、工程、发现、编译或运行失败退出 1。缺失锁或过期锁即使在零测试时也报错。
 
@@ -169,6 +169,14 @@ Cargo 随 Rust 1.90 发布的集成测试按目录发现独立目标；Go 1.25 �
 `--debug` 开启[规范 §9.3](../goose_spec.md) 的运行时检查。`-g` 与 `--debug-info` 还启用源码调试信息，省略显式级别时取 `-O0`。`--stats` 把应用预检及测试编译的统计写入标准错误，便于核对实际内联级别。列举测试时只有预检产生统计。[回归](../../test/project_test_debug.py) 在同一个溢出用例上对照两种后端的默认执行与调试执行，核对源文件行号、后续测试的结果、每个编译进程报告的级别及锁文件字节。
 
 2026-12-10 从源码构建了 Windows x64（MSVC 19.44）、Linux x64（Ubuntu 22.04 / WSL2，GCC 11.4）、macOS arm64 和 macOS x64（Rosetta）的工具链。四个目标均通过 JIT 和原生专项回归。每次调试执行都报告数组累加溢出在用例第 6 行，后续正常用例继续通过。macOS arm64 另用本地发行目录的 `bit` 离线复验。尚未生成包含该功能的托管候选。
+
+#### 供 CI 和 AI 工具读取的测试报告 · 2026-12-10
+
+[SUNB-31](https://multica.ai/sunbit/issues/01a25e49-d52b-72dd-a2a4-bb072b4edb62) 让调用方通过 `bit test --json` 和 `bit test --list --json` 取得可直接重跑的路径，无需解析人读的转义和报告文字。Go 1.25 的 test2json 为消费方区分测试动作和程序输出，CTest 3.31 为发现结果提供带版本的 JSON 对象。Sunbit 沿用已有的双流约定。在完成选择、执行和锁文件复核后，把带 `format` 版本的单个文档写入 stdout，程序日志仍实时发往 stderr。运行期间只额外保存各项的退出码，最终用驱动已有的 JSON 写入器序列化。文本模式保留原来的逐项报告。[Go test2json 实现](https://github.com/golang/go/blob/go1.25.0/src/cmd/internal/test2json/test2json.go) · [CTest 3.31 测试发现格式](https://cmake.org/cmake/help/v3.31/manual/ctest.1.html#show-as-json-object-model)
+
+若文件名无法按 UTF-8 解码，直接替换无效字节会使两个文件得到相同的路径。此时附上原始字节数组，消费方可恢复完整路径。应用预检或锁复核失败时不发布结果。测试自身失败时保留完整报告，命令退出 1。[格式与示例](../packages.md#reading-a-json-test-report) · [双后端回归](../../test/project_test_json.py)
+
+2026-12-10 已从源码在 Windows x64 实机、Linux x64（Ubuntu 22.04 / WSL2）、macOS arm64 和 macOS x64（Rosetta）验证 JIT 与原生报告。macOS arm64 的本地发行目录也通过离线重建和报告复验。
 
 #### 按失败报告中的路径重跑 · 2026-12-05
 

@@ -1012,7 +1012,7 @@ Options:
 )";
     if (sunbit_driver && topic == "test") return
 R"(usage: bit test [--project FILE] [--locked] [--offline] [--jit | --native] [-O0 | -O1 | -O2]
-                [--debug | -g | --debug-info] [--stats] [--list] [TEST_FILE ...]
+                [--debug | -g | --debug-info] [--stats] [--list] [--json] [TEST_FILE ...]
 
 Check the application, then run each tests/*_test.goose entry in its own process.
 Tests run from the manifest directory. A failed entry does not stop the others.
@@ -1021,6 +1021,7 @@ Paths are relative to the manifest. Each selected file runs once in filename ord
 
 Options:
   --list                List selected paths without compiling or running the tests.
+  --json                Write a versioned JSON list or result document to stdout.
   --project FILE        Read this manifest (default ./bit.project).
   --locked              Require the application lock (the default).
   --offline             Use only packages already available locally.

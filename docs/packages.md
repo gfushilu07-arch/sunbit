@@ -158,6 +158,7 @@ diagnostics go to stderr. Per-entry results and the final counts go to stdout.
 Paths containing ASCII control characters appear as quoted Sunbit string
 literals so that each result fits on one line. Pass the actual filename to
 rerun such a test. A write error on stdout fails the command.
+
 A compile error or nonzero program exit fails that entry and the runner
 continues. The command exits 1 on failure and 0 when all tests pass. A valid
 project with no tests reports `0 passed, 0 failed`. By default tests use the
@@ -173,6 +174,29 @@ When you open the project directory as an LSP workspace folder, `bit lsp`
 analyzes an open `tests/NAME_test.goose` as a test entry with that same lock.
 Definitions and diagnostics follow the editor buffer. Saving a new lock or
 changing workspace folders updates the test's dependency resolution.
+
+#### Reading a JSON test report
+
+On a toolchain that lists `--json` in `bit help test`, run `bit test --locked --offline --json`
+to write one JSON document to stdout. Test output, compiler diagnostics and `--stats`
+go to stderr. For a project containing the arithmetic test above, the result is
+
+```json
+{"format":1,"mode":"run","tests":[{"path":"tests/arithmetic_test.goose","status":"passed","exit_code":0}],"passed":1,"failed":0}
+```
+
+Use `bit test --list --json` to discover paths. Its document has `"mode":"list"` and the same
+ordered `tests` array, with only the path fields on each entry and no counts. Empty suites
+produce an empty array. UTF-8 paths are strings relative to the manifest. On a filesystem
+that permits other byte sequences, such an entry has `"path":null` and a `path_bytes` array
+containing the unsigned bytes of the entire relative path. Either representation identifies
+the entry exactly for reruns.
+
+In run mode, each failed entry has `"status":"failed"` and the worker's nonzero exit code.
+The command exits 1 if any test fails and still emits the complete report.
+An invalid selection, failed application check, or changed manifest or lock exits 1
+without a JSON document. A caller should parse stdout when present and check the exit
+code as well. An output error can leave an incomplete document.
 
 ### Selecting an application manifest
 
