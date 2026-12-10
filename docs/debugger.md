@@ -32,6 +32,10 @@ checks and C debug information, and in addition:
   these; Goose support in a debugger reads them from the map. Its format
   is at the top of `src/codegen_debugmap.h`.
 
+A native build keeps the source-level debug C file and map together in the program's cache directory.
+A later build without `-g` writes its C file under `generated/`, preserving that pair.
+Another `-g` build of the same entry updates both files. Explicit C output paths remain caller-selected.
+
 The map is written with the C and changes none of it. Without `-g`
 nothing above happens: the C, `--debug`'s included, is what it was.
 `goose run -g` gives the same C to the JIT, which has no debugger; there a

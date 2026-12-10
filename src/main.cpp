@@ -2303,7 +2303,9 @@ int Main(int argc, char **argv) {
                 fprintf(stderr, "cannot create the build directory %s\n", builddir.c_str());
                 return 1;
             }
-            outfile = cat(builddir, "/", PathStem(file), ".c");
+            // A previously built executable may still refer to the -g C and its
+            // adjacent map. Keep that path even when rebuilding without -g.
+            outfile = cat(builddir, debuginfo ? "/" : "/generated/", PathStem(file), ".c");
         }
         program.clear();
         astp.reset();

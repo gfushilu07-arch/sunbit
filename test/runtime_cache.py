@@ -87,7 +87,7 @@ def _check_case(exe, compiler, base, debug):
         for i in range(1, 4):
             workers.append(subprocess.Popen(command(f"concurrent_{i}"), cwd=base, env=env,
                                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT))
-        wait_for(lambda: len(list(home.glob("build/prog/*/concurrent_*.c"))) == 4,
+        wait_for(lambda: len(list(home.glob("build/prog/*/generated/concurrent_*.c"))) == 4,
                  "concurrent builders did not generate their programs")
         (base / "release").touch()
         for worker in workers:

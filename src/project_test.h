@@ -82,6 +82,8 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
         auto invoke = [&](const vector<string> &command) {
             auto result = RunProcess(command, root, false, stderr);
             if (!result.started) fprintf(stderr, "%s\n", result.output.c_str());
+            // RunProcess has drained the child and flushed its forwarded output.
+            if (ferror(stderr)) throw CompileError { "cannot write test diagnostics to stderr" };
             return result.code;
         };
         vector<string> options { "--project", manifest, "--locked" };

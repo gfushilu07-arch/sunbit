@@ -1,8 +1,10 @@
 """Run project tests with runtime checks and observe the level used by each compiler worker."""
 import argparse
+import json
 import os
 from pathlib import Path
 import re
+import subprocess
 from tempfile import TemporaryDirectory
 
 from project_test_levels import expect_report
@@ -57,6 +59,29 @@ def check(bit, work):
     listed = suite("--list", "--debug-info", "--stats")
     expect_report(listed, [first.encode(), second.encode()])
     stats(listed, b"-O0")
+    # A plain native rebuild must preserve the generated source paired with a debug map.
+    suite("--native", "-g", second)
+    maps = list((work / "cache").rglob("z_ok_test.debug.json"))
+    if len(maps) != 1:
+        raise AssertionError(maps)
+    debug_map = maps[0]
+    debug_c = debug_map.with_name("z_ok_test.c")
+    saved = (debug_c.read_bytes(), debug_map.read_bytes())
+    if not json.loads(saved[1])["functions"] or b"z_ok_test.goose" not in saved[0]:
+        raise AssertionError("missing source information in native debug build")
+    (project / second).write_text('fn main() { print("ordinary build"); }\n')
+    for flags in ((), ("--debug",)):
+        expect_report(suite("--native", second, *flags), [b"ok tests/z_ok_test.goose", b"1 passed, 0 failed"],
+                      b"ordinary build")
+        if (debug_c.read_bytes(), debug_map.read_bytes()) != saved:
+            raise AssertionError("native rebuild replaced the source or map of the preceding -g build")
+
+    # Statistics must actually reach the requested stream, even during enumeration.
+    with lock.open("rb") as readonly:
+        r = subprocess.run([bit, "test", "--locked", "--offline", "--list", "--stats"], cwd=project,
+                           env=env, stderr=readonly, stdout=subprocess.PIPE, timeout=30)
+    if r.returncode != 1 or r.stdout:
+        raise AssertionError(r)
     if lock.read_bytes() != original:
         raise AssertionError("debug runs changed bit.lock")
 

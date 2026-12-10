@@ -171,7 +171,9 @@ beyond those in [§5](#5-options-for-run-build-and-check):
 
 Everything a build makes along the way goes under `GOOSE_HOME`. The program's
 C, objects and logs go in `build/prog/<name>-<hash>/`, one directory per
-root file. The runtime object is compiled the first time a C compiler is
+root file. With `-g`, the generated C and source map sit together at the top of
+that directory. Other native builds write their C under `generated/`. The
+runtime object is compiled the first time a C compiler is
 used, once per compiler and per release or debug configuration, into
 `build/runtime/`. When a compile or link fails, the error shows the command
 and what it printed, and says where the log is.
