@@ -80,7 +80,15 @@ def check(bit, work):
         raise AssertionError("test reporting modified bit.lock")
     changer = "tests/change_test.goose"
     (root / changer).write_text('import os;\nfn main() { assert(append_file("bit.lock", "\\n")); }\n')
-    without_report(suite(changer, code=1), b"manifest or lock changed")
+    restorer = "tests/restore_test.goose"
+    (root / "saved.lock").write_bytes(original)
+    (root / restorer).write_text('import os;\nfn main() { var b: u8[>..] = []; '
+                                 'assert(read_file("saved.lock", b)); assert(write_file("bit.lock", b)); }\n')
+    for backend in ("--jit", "--native"):
+        without_report(suite(backend, changer, restorer, code=1), b"manifest or lock changed")
+        if lock.read_bytes() != original + b"\n":
+            raise AssertionError("the second test ran after the first one changed the lock")
+        lock.write_bytes(original)
     lock.unlink()
     without_report(suite("--list", code=1), b"bit.lock")
 

@@ -194,7 +194,9 @@ the entry exactly for reruns.
 
 In run mode, each failed entry has `"status":"failed"` and the worker's nonzero exit code.
 The command exits 1 if any test fails and still emits the complete report.
-An invalid selection, failed application check, or changed manifest or lock exits 1
+The runner compares the manifest and lock bytes after each worker, including the native build
+before it launches the test executable. An invalid selection, failed application check, or
+change observed at a worker boundary exits 1
 without a JSON document. A caller should parse stdout when present and check the exit
 code as well. An output error can leave an incomplete document.
 

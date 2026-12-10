@@ -125,6 +125,10 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
         const auto lockfile = cat(root, "bit.lock");
         const auto manifest_before = ReadFileSnapshot(manifest);
         const auto lock_before = ReadFileSnapshot(lockfile);
+        auto check_snapshot = [&] {
+            if (ReadFileSnapshot(manifest) != manifest_before || ReadFileSnapshot(lockfile) != lock_before)
+                throw CompileError { "manifest or lock changed during bit test: rerun the suite" };
+        };
         // Child processes start in the project even when invoked from elsewhere.
         const auto home = AbsolutePath(GooseHome());
         SetEnvVar(HomeVariable(), home);
@@ -133,6 +137,9 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
             if (!result.started) fprintf(stderr, "%s\n", result.output.c_str());
             // RunProcess has drained the child and flushed its forwarded output.
             if (ferror(stderr)) throw CompileError { "cannot write test diagnostics to stderr" };
+            // Stop at the worker that changed the inputs, before a later
+            // worker can consume that change or restore the original bytes.
+            check_snapshot();
             return result.code;
         };
         vector<string> options { "--project", manifest, "--locked" };
@@ -153,10 +160,6 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
             }
             entries.assign(selected.begin(), selected.end());
         }
-        auto check_snapshot = [&] {
-            if (ReadFileSnapshot(manifest) != manifest_before || ReadFileSnapshot(lockfile) != lock_before)
-                throw CompileError { "manifest or lock changed during bit test: rerun the suite" };
-        };
         if (list) {
             check_snapshot();
             if (json) WriteProjectTestJson(entries);
