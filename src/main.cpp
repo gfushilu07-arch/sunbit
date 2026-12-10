@@ -1011,7 +1011,7 @@ Options:
   --offline             Read local metadata only (always in effect).
 )";
     if (sunbit_driver && topic == "test") return
-R"(usage: bit test [--project FILE] [--locked] [--offline] [--jit | --native] [--list] [TEST_FILE ...]
+R"(usage: bit test [--project FILE] [--locked] [--offline] [--jit | --native] [-O0 | -O1 | -O2] [--list] [TEST_FILE ...]
 
 Check the application, then run each tests/*_test.goose entry in its own process.
 Tests run from the manifest directory. A failed entry does not stop the others.
@@ -1025,6 +1025,8 @@ Options:
   --offline             Use only packages already available locally.
   --jit                 Run with TinyCC (the default).
   --native              Build and run with the system C compiler.
+  -O0, -O1, -O2         Set the Sunbit inlining level for the application check
+                        and test entries (default -O2). The last level wins.
 )";
     if (sunbit_driver && topic == "init") return
 R"(usage: bit init [DIRECTORY]
@@ -1870,9 +1872,7 @@ int Main(int argc, char **argv) {
             }
             return 0;
         }
-        else if (arg == "-O0") optlevel = 0;
-        else if (arg == "-O1") optlevel = 1;
-        else if (arg == "-O2") optlevel = 2;
+        else if (int level = OptimizationFlagLevel(arg); level >= 0) optlevel = level;
         else if (arg == "-o" && i + 1 < argc) outname = argv[++i];
         else if (arg == "--header" && i + 1 < argc) headername = argv[++i];
         else if (arg == "--include" && i + 1 < argc) includenames.push_back(argv[++i]);

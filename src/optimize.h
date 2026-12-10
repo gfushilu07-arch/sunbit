@@ -60,6 +60,11 @@ namespace goose {
 // are the ones a default run would print (their Optimizer, lsp_workspace.h).
 constexpr int DEFAULTOPTLEVEL = 2;
 
+constexpr int OptimizationFlagLevel(string_view arg) {
+    return arg.size() == 3 && arg.starts_with("-O") && arg[2] >= '0' && arg[2] <= '2'
+        ? arg[2] - '0' : -1;
+}
+
 struct BaseCaseInliner;   // optimize_basecase.h.
 struct Reassociator;      // optimize_reassoc.h.
 

@@ -113,6 +113,13 @@ with `bit test --project path/to/bit.project --offline`. The default backend
 is JIT. Use `--native` to compile and execute each test with the system C
 compiler, including tests that start threads.
 
+From a source build that lists optimization levels in `bit help test`, run
+`bit test --native -O0 --locked --offline` to test without automatic inlining.
+Choose `-O0`, `-O1` or `-O2` with either backend. The last level on the command
+line applies to the application check and every selected test. The default is
+`-O2`. These flags select the Sunbit optimizer level and leave the system C
+compiler's flags unchanged.
+
 With a toolchain supporting file selection, copy a path from a failure report to
 rerun that entry, for example `bit test tests/arithmetic_test.goose --native`.
 You can pass several paths in one command. Paths refer to the manifest

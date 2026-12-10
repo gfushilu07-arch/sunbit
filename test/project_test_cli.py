@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from packidx_cli import run
+from project_test_levels import optimization_levels
 
 
 def check(bit, work):
@@ -112,7 +113,7 @@ def check(bit, work):
     spaced.write_text("fn main() { assert(true); }\n")
     assert suite("--list", spaced_path).stdout.splitlines() == [spaced_path.encode()]
     for backend in ("--jit", "--native"):
-        single = run([bit, "test", spaced_path, backend, "--offline"], cwd=project, env=env)
+        single = run([bit, "test", spaced_path, backend, "-O0", "--offline"], cwd=project, env=env)
         assert single.stdout.splitlines() == [f"ok {spaced_path}".encode(), b"1 passed, 0 failed"], single
     spaced.unlink()
 
@@ -275,5 +276,6 @@ if __name__ == "__main__":
     parser.add_argument("--exe", type=Path, required=True)
     args = parser.parse_args()
     with TemporaryDirectory() as tmp:
+        optimization_levels(args.exe.resolve(), Path(tmp).resolve())
         check(args.exe.resolve(), Path(tmp).resolve())
     print("Sunbit application test CLI checks passed")

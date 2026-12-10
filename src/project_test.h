@@ -40,7 +40,7 @@ inline vector<string> ProjectTestsIn(const string &root) {
 }
 
 inline int RunProjectTests(const string &exe, const vector<string> &args) {
-    string manifest, backend;
+    string manifest, backend, optimization;
     set<string> selected;
     bool offline = false, list = false;
     for (size_t i = 0; i < args.size(); ++i) {
@@ -51,6 +51,7 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
         else if (arg == "--list") list = true;
         else if (arg == "--locked") continue;
         else if ((arg == "--native" || arg == "--jit") && (backend.empty() || backend == arg)) backend = arg;
+        else if (OptimizationFlagLevel(arg) >= 0) optimization = arg;
         else if (!arg.starts_with("-")) {
             auto path = ForwardSlashes(arg);
             string_view entry = path;
@@ -82,6 +83,7 @@ inline int RunProjectTests(const string &exe, const vector<string> &args) {
         };
         vector<string> options { "--project", manifest, "--locked" };
         if (offline) options.push_back("--offline");
+        if (!optimization.empty()) options.push_back(optimization);
         vector<string> check { exe, "check" };
         check.insert(check.end(), options.begin(), options.end());
         if (invoke(check) != 0) return 1;

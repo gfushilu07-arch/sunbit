@@ -146,7 +146,7 @@ Cargo 在 `rust-1.90.0` 的 `cargo init` 中会探测现有源文件来选择目
 
 ### 应用作者的工程测试
 
-`bit test [--project FILE] [--locked] [--offline] [--jit | --native] [--list] [TEST_FILE ...]` 先检查应用及其现有锁，再按文件名顺序处理清单旁 `tests/` 直属的 `*_test.goose` 普通文件。每个文件是带 `fn main()` 的独立程序；子目录可放夹具，符号链接不参加自动发现。测试进程从清单目录启动，普通模块导入从应用入口目录解析，相对导入从测试文件所在目录解析。
+`bit test [--project FILE] [--locked] [--offline] [--jit | --native] [-O0 | -O1 | -O2] [--list] [TEST_FILE ...]` 先检查应用及其现有锁，再按文件名顺序处理清单旁 `tests/` 直属的 `*_test.goose` 普通文件。每个文件是带 `fn main()` 的独立程序；子目录可放夹具，符号链接不参加自动发现。测试进程从清单目录启动，普通模块导入从应用入口目录解析，相对导入从测试文件所在目录解析。
 
 默认使用 JIT，线程等需要系统 C 编译器的测试可选原生模式。每个入口独立运行，单个程序的编译错误、断言或非零退出不会阻止其余入口。继续使用语言已有的 `assert` 和源位置。报告逐项结果和通过／失败计数，全部通过或零项时退出 0，参数、工程、发现、编译或运行失败退出 1。缺失锁或过期锁即使在零测试时也报错。
 
@@ -155,6 +155,12 @@ Cargo 在 `rust-1.90.0` 的 `cargo init` 中会探测现有源文件来选择目
 Cargo 随 Rust 1.90 发布的集成测试按目录发现独立目标；Go 1.25 按后缀识别测试源码并隔离测试进程。Go 作者对分项失败的讨论强调，单个失败之后仍要看见其余用例的结果。Sunbit 结合固定目录和后缀，直接复用现有编译器、断言和系统进程，无需增加框架依赖。[Cargo 目标规则](https://github.com/rust-lang/cargo/blob/rust-1.90.0/src/doc/src/reference/cargo-targets.md#integration-tests) · [Go 1.25 测试驱动](https://github.com/golang/go/blob/go1.25.0/src/cmd/go/internal/test/test.go) · [Go 作者关于分项测试的说明](https://go.dev/blog/subtests)
 
 2025 年关于顺序依赖测试的实证研究通过重排测试暴露了共享状态的影响。Sunbit 的进程隔离覆盖内存和退出状态；各入口仍共享工程目录，写磁盘的测试须自行管理夹具。[论文原文](https://arxiv.org/abs/2501.12680)
+
+#### 选择工程测试的优化级别 · 2026-12-10
+
+[SUNB-29](https://multica.ai/sunbit/issues/01a25e36-7fed-79ab-9e85-6986fe5bb85f) 来自 SQLite 工程在两个后端对照优化级别的需要。Cargo 0.91.0 的测试命令复用编译配置，Zig 0.14.1 的测试入口也接受已有的优化模式。Sunbit 复用 `bit run` 和 `bit build` 已有的 `-O0`、`-O1`、`-O2`，省略时保持默认 `-O2`，重复指定时最后一个生效。无需新增构建配置、包依赖或锁字段。[Cargo 测试实现](https://github.com/rust-lang/cargo/blob/0.91.0/src/bin/cargo/commands/test.rs) · [Zig 驱动](https://github.com/ziglang/zig/blob/0.14.1/src/main.zig)
+
+应用预检和每个测试都使用选定的级别。`--list` 同样预检应用，但只列举测试文件。[工程回归](../../test/project_test_levels.py) 使用一个由两个调用方共享的数组读取函数。在 `-O0` 下，检查器无法证明 `checkfree` 调用中的下标安全。在 `-O1` 和 `-O2` 下，内联后的循环能证明下标范围。分别将用例放在应用和测试入口，便可发现驱动只把参数传到其中一处的问题。
 
 #### 按失败报告中的路径重跑 · 2026-12-05
 
