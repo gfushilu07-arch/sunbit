@@ -34,6 +34,7 @@ def listener():
 
 def wire_case(cmd, env, work, source, data, reply, error=None, *, hold_open=False):
     with listener() as (sock, port):
+        started = time.monotonic()
         p = subprocess.Popen([*cmd, port, source], cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             peer, _ = sock.accept()
@@ -52,7 +53,11 @@ def wire_case(cmd, env, work, source, data, reply, error=None, *, hold_open=Fals
                     peer.sendall(part)
                 if not hold_open:
                     peer.shutdown(socket.SHUT_WR)
-                out, err = p.communicate(timeout=12)
+                # The network deadline starts between process launch and accept.
+                # Include JIT startup only in the conservative lower bound.
+                out, err = p.communicate(timeout=7 if hold_open else 12)
+                if hold_open and time.monotonic() - started < 4.75:
+                    raise AssertionError("client expired before its five-second network deadline")
             result(p.returncode, out, err, int(error is not None), b"" if error else f"{len(data)}\n".encode(), error)
         finally:
             if p.poll() is None:
