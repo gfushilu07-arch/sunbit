@@ -4,7 +4,7 @@
 
 ## 用两个终端试运行
 
-在仓库根目录构建本版 `bit`，将构建目录加入 PATH，使用同一提交的标准库。当前客户端调用了新增的 `net::parse_ip`。
+下载 `snapshot-10d9ee0`，将解包目录加入 PATH，在包含以下 `examples` 的目录中运行命令。也可以从仓库源码构建同版编译器和标准库。这个候选首次在四个平台验收了 `net::parse_ip` 和 `--address`。[候选下载](https://github.com/gfushilu07-arch/sunbit/actions/runs/48509949267)
 
 在第一个终端启动一次性服务。
 

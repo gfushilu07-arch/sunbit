@@ -177,7 +177,7 @@ changing workspace folders updates the test's dependency resolution.
 
 #### Reading a JSON test report
 
-On a toolchain that lists `--json` in `bit help test`, run `bit test --locked --offline --json`
+The first four-platform candidate with JSON project test reports is [`snapshot-10d9ee0`](https://github.com/gfushilu07-arch/sunbit/actions/runs/48509949267). Run `bit test --locked --offline --json`
 to write one JSON document to stdout. Test output, compiler diagnostics and `--stats`
 go to stderr. For a project containing the arithmetic test above, the result is
 

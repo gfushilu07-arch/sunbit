@@ -2,7 +2,7 @@
 
 2026-12-09，维护者在 [Multica SUNB-12](https://multica.ai/sunbit/issues/01a25588-dccb-7991-906a-d3d2be2ec6c7) 的四平台验收通过后决定进入 **0.1**，暂不进入 v1 稳定化。维护者希望等 Sunbit 足以承担完整的开发需求后再评议 v1。CLI、解析器和文件处理是 0.1 已有证据的起点，不作为缩小 v1 目标的决定。
 
-源码的默认产品版本为 `0.1.0`。进入 0.1 阶段时验收的候选为 `snapshot-97d00b2`。当前已验收的四份二进制标识为 `snapshot-cad2e06`。保留这一标识以便核对下载件。没有创建 `v0.1.0` 标签或正式 Release。全新 CMake 配置采用新的默认值；从旧源码复用构建目录且未自定义版本时，可以用 `cmake -S . -B build -U SUNBIT_VERSION` 清除旧缓存值，再构建 `bit`。
+源码的默认产品版本为 `0.1.0`。进入 0.1 阶段时验收的候选为 `snapshot-97d00b2`。当前已验收的四份二进制标识为 `snapshot-10d9ee0`。保留这一标识以便核对下载件。没有创建 `v0.1.0` 标签或正式 Release。全新 CMake 配置采用新的默认值；从旧源码复用构建目录且未自定义版本时，可以用 `cmake -S . -B build -U SUNBIT_VERSION` 清除旧缓存值，再构建 `bit`。
 
 | 范围 | 本轮可复验的行为 | 需要维护者界定的边界 |
 | --- | --- | --- |
@@ -11,6 +11,23 @@
 | 工程和包 | 工程清单格式 1 与格式 3 有回归，旧应用的原锁离线可用。路径、Git 和注册表已有各自的规则 | 分别定义旧清单的读取范围、锁格式如何升级、依赖更新与撤回如何通知、能否回退。注册表服务的运营保障另行界定 |
 | CLI 和 LSP | `bit` 是产品命令。独立进程同时检查 CLI JSON 和 LSP 在 UTF-8、UTF-16 下对清单、旧锁、资源移动的诊断位置。并行 `sumcheck` 保留清单顺序和退出码 | 区分命令、退出码、结构化字段和可能改善的诊断文案。机器接口的兼容策略应独立于编辑器插件 |
 | 平台和交付 | 候选面向 Windows x64、Linux x64、macOS arm64/x64，各自从下载件用原生工具链离线重建 | 公布支持的 OS 和 C 工具链下限、测试频率、支持期及修复流程。跨架构编译、裸机、嵌入式、移动端和更低 OS 版本不从四个下载件推断 |
+
+## snapshot-10d9ee0 四平台验收
+
+2026-12-10，四个平台使用同一修订完成源码 CI 和下载件验收。分别下载并核对了四份工具链和四份独立 `logq` 的 SHA-256。归档内 `bit`、`goose`、`logq`、`packidx` 的架构符合各自目标。`countctl` 与 `dbtables` 的项目文件和 `stdlib/net.goose` 与候选提交逐字节相同。[源码修订](https://github.com/gfushilu07-arch/sunbit/commit/10d9ee078c36db7146fdedcbe9695def7cd0e6bb) · [CI](https://github.com/gfushilu07-arch/sunbit/actions/runs/48509923417) · [候选下载](https://github.com/gfushilu07-arch/sunbit/actions/runs/48509949267) · [SUNB-33](https://multica.ai/sunbit/issues/01a25f16-8739-7040-9529-fbfc12437d2a)
+
+| 目标 | 工具链归档 SHA-256 | SQLite 版本整数 | 验收日志 |
+| --- | --- | --- | --- |
+| windows-x64 | `ab16050718c0494e18fa9e2910b8954d431d264aa6f1a7a6bb4c338278ab324a` | 3053004 | [包内测试](https://github.com/gfushilu07-arch/sunbit/actions/runs/48509949267/job/149025385843) · [升级和回退](https://github.com/gfushilu07-arch/sunbit/actions/runs/48509949267/job/149029491000) |
+| linux-x64 | `b14d15c4ce1a1006493f4e54925d79be8fd56f85a936caa9aeaaa891b0196a14` | 3037002 | [包内测试](https://github.com/gfushilu07-arch/sunbit/actions/runs/48509949267/job/149025385668) · [升级和回退](https://github.com/gfushilu07-arch/sunbit/actions/runs/48509949267/job/149029491121) |
+| macos-arm64 | `b73fafbc033378c105fb07f457fe0e3ba417c0534a628ae1fdcf567c218919a5` | 3043002 | [包内测试](https://github.com/gfushilu07-arch/sunbit/actions/runs/48509949267/job/149025385984) · [升级和回退](https://github.com/gfushilu07-arch/sunbit/actions/runs/48509949267/job/149029490950) |
+| macos-x64 | `2e990b9b85dfc8b6c72d77d030e5c3f5e578fc29196f6c15f869189dcc458621` | 3043002 | [包内测试](https://github.com/gfushilu07-arch/sunbit/actions/runs/48509949267/job/149025385194) · [升级和回退](https://github.com/gfushilu07-arch/sunbit/actions/runs/48509949267/job/149029491088) |
+
+首轮候选在 Linux x64 优化构建中发现 `bit test --jit -g` 打印溢出诊断后超时。将 GCC 的浮点选项与帧指针选项一同在宿主构建中设置后，Ubuntu 22.04 上连续三次恢复了正确的源码栈和退出码 1。包内工程回归核对 `next` 与 `main` 的源码行。[首次运行](https://github.com/gfushilu07-arch/sunbit/actions/runs/48507169715) · [工程调试回归](../../test/project_test_debug.py)
+
+这是首个四平台验收 `net::parse_ip`、`countctl --address` 和 `bit test --json` 的候选。每个目标都在空缓存中从原锁重建客户端，并在 JIT 与原生的 `-O0/-O2` 下与独立的 IPv4、IPv6 对端交换文件和四字节计数。Windows 托管环境完成了实机环境受限的 `::1` 成功收发。SQLite 只读查询也通过了四种执行组合。工程测试覆盖列举、失败子项的退出码和子进程改动锁时的报告行为。[网络用例](../../test/countctl_cli.py) · [数据库用例](../../test/dbtables_cli.py) · [测试报告用例](../../test/project_test_json.py)
+
+**升级与回退。** 使用 `snapshot-cad2e06`、本候选，再切回 `snapshot-cad2e06`，三个阶段以原锁离线重建有限请求版 `countd`。客户端分别收到计数 0、16、257，服务均以 `STOP 3 0` 正常退出。旧 `logq` 在两个输入上得到 1、0，`packidx` 得到 12、439。回退使用 `--address` 的新客户端时，须同时恢复旧客户端源码和配套标准库。旧工具链检查新源码会报告找不到 `net::parse_ip`。[上一候选](https://github.com/gfushilu07-arch/sunbit/actions/runs/48299809995) · [原始有限请求工程](https://github.com/gfushilu07-arch/sunbit/tree/8bf32123043402adbf19bc42dc657ce60c1d0a7e/examples/countd)
 
 ## snapshot-cad2e06 四平台验收
 

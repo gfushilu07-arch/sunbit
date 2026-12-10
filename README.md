@@ -43,14 +43,15 @@ The [dbtables client](examples/dbtables/README.md) counts tables in an existing 
 ### Try a Sunbit candidate
 
 Sunbit has entered the 0.1 series. Fresh source builds report `0.1.0`.
-The verified candidate reports `snapshot-cad2e06`. It includes the concurrent
-`countd` service, the `g.launch` and `g.below` task group operations, and
-`io::enable_stop()` for graceful shutdown. To try it, add the unpacked
-toolchain to your PATH, open its `examples/countd` directory and follow the
-[countd guide](examples/countd/README.md).
-Sign in to GitHub to [download the candidate](https://github.com/gfushilu07-arch/sunbit/actions/runs/48299809995).
-Check the [archive digest and platform results](docs/design/sunbit-v1-review.md#snapshot-cad2e06-四平台验收) before unpacking.
-The [previous accepted toolchain](https://github.com/gfushilu07-arch/sunbit/actions/runs/48278359755) can rebuild the original finite-request service with its original lock.
+The verified candidate is `snapshot-10d9ee0`. Its `examples/countctl` client
+accepts IPv4 and IPv6 addresses, `examples/dbtables` queries the host SQLite
+library, and `bit test --json` reports locked project tests. All four targets
+rebuilt the examples offline. Add the unpacked directory to your PATH and
+follow the [countctl guide](examples/countctl/README.md).
+Sign in to GitHub to [download the candidate](https://github.com/gfushilu07-arch/sunbit/actions/runs/48509949267).
+The [archive hashes and platform results](docs/design/sunbit-v1-review.md#snapshot-10d9ee0-四平台验收)
+identify the exact downloads. The [previous candidate](https://github.com/gfushilu07-arch/sunbit/actions/runs/48299809995) can rebuild
+the original finite-request service with its original lock.
 
 Projects pinned to source that still uses `own` can use `snapshot-da4dbf1`
 with its bundled standard library. Keep a copy of the original lock when migrating

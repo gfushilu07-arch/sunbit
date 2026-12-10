@@ -50,6 +50,14 @@ def run(argv, cwd, env, expected_code=0, timeout=180):
             try:
                 process.wait(timeout)
             except subprocess.TimeoutExpired as expired:
+                # Python 3.10 (Ubuntu 22.04) has no exception notes. Keep the
+                # TimeoutExpired and make the worker's last output visible there too.
+                def note(message):
+                    if hasattr(expired, "add_note"):
+                        expired.add_note(message)
+                    else:
+                        print(message, file=sys.stderr)
+
                 try:
                     if os.name == "nt":
                         taskkill = Path(os.environ["SystemRoot"]) / "System32/taskkill.exe"
@@ -60,13 +68,13 @@ def run(argv, cwd, env, expected_code=0, timeout=180):
                 except ProcessLookupError:
                     pass
                 except (OSError, subprocess.SubprocessError) as error:
-                    expired.add_note(f"could not terminate the process tree: {error}")
+                    note(f"could not terminate the process tree: {error}")
                 finally:
                     process.kill()
                     process.wait()
                 for name, stream in (("stdout", out), ("stderr", err)):
                     stream.seek(max(0, stream.seek(0, os.SEEK_END) - 4096))
-                    expired.add_note(f"{name} tail: {stream.read()!r}")
+                    note(f"{name} tail: {stream.read()!r}")
                 raise
         out.seek(0)
         err.seek(0)

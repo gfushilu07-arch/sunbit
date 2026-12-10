@@ -4,7 +4,7 @@
 
 ## 运行
 
-从 Sunbit 仓库根目录执行。源码可用 `snapshot-cad2e06` 工具链和随附标准库构建。把路径换成已有的数据库文件。
+从仓库根目录或解包后的工具链目录执行。[候选 `snapshot-10d9ee0`](https://github.com/gfushilu07-arch/sunbit/actions/runs/48509949267) 首次随包提供本工程。已有源码也可以用 `snapshot-cad2e06` 工具链和随附标准库构建。把路径换成已有的数据库文件。
 
 ```sh
 bit run --project examples/dbtables/bit.project --locked --offline -- existing.sqlite
