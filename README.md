@@ -38,6 +38,7 @@ The [unpacked candidate guide](docs/packages.md#use-an-unpacked-candidate-for-a-
 covers creating a project, running its tests and building the verifier offline.
 
 The [countd service](examples/countd/README.md) shows how to build a standalone loopback TCP server, cancel a stalled request, and keep serving. Its [countctl client](examples/countctl/README.md) sends a binary file and verifies the reply.
+The [dbtables client](examples/dbtables/README.md) counts tables in an existing database using the host SQLite library.
 
 ### Try a Sunbit candidate
 

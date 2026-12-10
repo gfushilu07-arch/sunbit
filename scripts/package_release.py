@@ -19,6 +19,7 @@ directory:
   examples/logq/, logq[.exe]  the JSON Lines tool and its Sunbit sources
   examples/packidx/, packidx[.exe]  the Git index reader and its Sunbit package
   examples/{filescan,tcp-loopback,filecopy,countd,countctl}/  source for the asynchronous I/O examples
+  examples/dbtables/    read-only SQLite client and its platform library mappings
   examples/packstat/, examples/packwhere/  projects using the sibling packidx/packindex library
   examples/sumcheck/   source and lock for the release checksum verifier
   scripts/             local project generator, private registry checker and workflow template
@@ -248,7 +249,7 @@ def stage_release(build, config, exe, suffix, out):
                 "scripts/setup_pack_projects.py", "scripts/check_registry.py", "scripts/registry-review.yml",
                 "scripts/public_registry_pre_receive.py"):
         copy_file(REPO_ROOT / rel, out / rel)
-    for name in (*EXAMPLE_PROGRAMS, "filescan", "tcp-loopback", "filecopy", "countd", "countctl", "packstat", "packwhere", "sumcheck"):
+    for name in (*EXAMPLE_PROGRAMS, "filescan", "tcp-loopback", "filecopy", "countd", "countctl", "dbtables", "packstat", "packwhere", "sumcheck"):
         copy_tracked(f"examples/{name}", out)
     collect_licenses(REPO_ROOT / "third_party", out / "licenses")
 
