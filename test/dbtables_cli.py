@@ -61,6 +61,9 @@ def exercise(bit, source, work, target, libraries):
     literal = work / "file:literal.db"
     if os.name != "nt":
         shutil.copyfile(db, literal)
+    # Use a separate fixture so read-only output descriptors and SQLite locks never interact.
+    output_sink = work / "read-only-output"
+    output_sink.touch()
     versions = []
     for library in ([*libraries, libraries[0]] if libraries else [None]):
         if library:
@@ -71,6 +74,19 @@ def exercise(bit, source, work, target, libraries):
             if not version.isdigit() or int(version) < 3000000:
                 raise ValueError(f"unexpected SQLite version {version!r}")
             observed.add(int(version))
+            invoke(cmd, ["--help"], work, run_env, output=[b"usage: dbtables FILE | --sqlite-version"])
+            for arg in ("--help", "--sqlite-version", db):
+                with output_sink.open("rb") as sink:
+                    p = subprocess.run([*cmd, arg], cwd=work, env=run_env, stdout=sink,
+                                       stderr=subprocess.PIPE, timeout=30)
+                if p.returncode != 1 or p.stderr.splitlines() != [b"dbtables: cannot write stdout"]:
+                    raise AssertionError((cmd, arg, p.returncode, p.stderr))
+            writer = sqlite3.connect(db)
+            try:
+                writer.execute("BEGIN EXCLUSIVE")
+                invoke(cmd, [db], work, run_env, 1, [], b"(SQLite 5)")
+            finally:
+                writer.close()
             invoke(cmd, [db], work, run_env, output=[b"2"])
             invoke(cmd, [empty], work, run_env, output=[b"0"])
             invoke(cmd, [broken], work, run_env, 1, [], b"not a database")

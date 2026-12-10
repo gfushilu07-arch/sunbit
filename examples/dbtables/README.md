@@ -13,7 +13,7 @@ bit build --project examples/dbtables/bit.project --locked --offline -O2 -o dbta
 ./dbtables existing.sqlite
 ```
 
-Windows 的构建输出名用 `dbtables.exe`，运行 `.\dbtables.exe existing.sqlite`。成功时只打印十进制表数并退出 0。文件不存在或 SQLite 报错时，诊断写入标准错误并退出 1。参数个数有误或路径为空时退出 2。`--sqlite-version` 打印实际载入库的版本整数，例如 `3053003` 表示 3.53.3。
+Windows 的构建输出名用 `dbtables.exe`，运行 `.\dbtables.exe existing.sqlite`。成功时只打印十进制表数并退出 0。文件不存在、SQLite 报错或标准输出写入失败时，诊断写入标准错误并退出 1。若另一个连接持有排他锁，工具报告 SQLite 错误码 5。释放锁后可直接重试。参数个数有误或路径为空时退出 2。`--sqlite-version` 打印实际载入库的版本整数，例如 `3053003` 表示 3.53.3。
 
 ## 主机依赖与 ABI
 

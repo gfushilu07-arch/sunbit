@@ -51,13 +51,20 @@ fn count_tables(db: u64, total: i64&) -> bool {
     return complete;
 }
 
+fn finish_output() {
+    if !flush_stdout_checked() {
+        write_stderr("dbtables: cannot write stdout\n");
+        exit(1);
+    }
+}
+
 fn main() {
     let argv = args();
     if argv.len != 2 { write_stderr(usage); exit(2); }
-    if argv[1] == "--help" { write_stdout(usage); return; }
+    if argv[1] == "--help" { write_stdout(usage); finish_output(); return; }
     if argv[1] == "--sqlite-version" {
         print(sqlite3_libversion_number());
-        if !flush_stdout_checked() { exit(1); }
+        finish_output();
         return;
     }
     if argv[1].len == 0 { write_stderr(usage); exit(2); }
@@ -79,5 +86,5 @@ fn main() {
     if closed != 0 { report_error("cannot close file", closed, db); }
     if !ok || closed != 0 { exit(1); }
     print(total);
-    if !flush_stdout_checked() { exit(1); }
+    finish_output();
 }
