@@ -1,4 +1,4 @@
-// Send one binary file to countd on the local machine and verify its reply.
+// Send one binary file to countd at a numeric IP address and verify its reply.
 import binary;
 import file;
 import net;
@@ -6,7 +6,7 @@ import os;
 import task;
 import time;
 
-const usage = "usage: countctl PORT FILE\n";
+const usage = "usage: countctl [--address IP] PORT FILE\n";
 const limit: i64 = 65536;
 // The input file is closed before connecting. The single network task only reads these bytes.
 var payload: u8[>..] = [];
@@ -67,9 +67,9 @@ async fn exchange(peer: linear net::Socket) -> i64 {
     return value;
 }
 
-async fn query(port: u16) -> i64 {
+async fn query(address: net::Address) -> i64 {
     async scope g until time::after_ms(5000) {
-        match await net::connect(net::loopback(port)) {
+        match await net::connect(address) {
             Opened peer => { return await exchange(take peer); },
             OpenError code => { write_stderr(str("countctl: cannot connect (", code, ")\n")); return -1; },
         }
@@ -80,11 +80,18 @@ async fn query(port: u16) -> i64 {
 fn main() {
     let argv = args();
     if argv.len == 2 && argv[1] == "--help" { write_stdout(usage); return; }
-    if argv.len != 3 { write_stderr(usage); exit(2); }
-    let port, ok = parse_uint(argv[1]);
+    let explicit = argv.len == 5 && argv[1] == "--address";
+    if !explicit && argv.len != 3 { write_stderr(usage); exit(2); }
+    let port, ok = parse_uint(argv[argv.len - 2]);
     if !ok || port == 0 || port > 65535 { write_stderr(usage); exit(2); }
-    if !load(argv[2]) { exit(1); }
-    match task::run(query(port as u16)) {
+    var address = net::loopback(port as u16);
+    if explicit {
+        let parsed, valid = net::parse_ip(argv[2], port as u16);
+        if !valid { error("invalid numeric IP address"); exit(2); }
+        address = parsed;
+    }
+    if !load(argv[argv.len - 1]) { exit(1); }
+    match task::run(query(address)) {
         Completed n => {
             if n.value < 0 { exit(1); }
             print(n.value);

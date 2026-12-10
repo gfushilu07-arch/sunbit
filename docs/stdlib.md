@@ -14,6 +14,7 @@
 - [math](#math)
 - [os](#os)
 - [ffi](#ffi)
+- [net — numeric IP addresses](#numeric-ip-addresses)
 - [binary](#binary)
 - [sha256](#sha256)
 - [base64](#base64)
@@ -1383,6 +1384,22 @@ extern "SDL2" {
 }
 if SDL_Init(0x20) < 0 { abort(str("SDL: ", ffi::cstr(SDL_GetError()))); }
 ```
+
+## Numeric IP addresses
+
+With `import net;`, `let address, ok = net::parse_ip(text, port);` parses a
+byte slice and a separate `u16` port. On success, `address.family` is 4 or 6,
+`address.bytes` holds the address in network order (the last twelve bytes
+are zero for IPv4), and `address.port` preserves the supplied port. On
+failure, `ok` is false and `address.family` is zero.
+
+IPv4 takes four decimal octets, 0 through 255, with no leading zeros.
+IPv6 accepts eight hexadecimal groups, a single `::` replacing one or
+more groups, and a final dotted IPv4 address occupying two groups.
+An optional decimal IPv6 zone such as `fe80::1%3` sets `address.scope`
+to a `u32` interface index. Its default is zero. Hostnames, interface
+names, whitespace, URI brackets and appended IPv4 ports fail parsing.
+Parsing performs no DNS lookup or socket I/O.
 
 ## binary
 

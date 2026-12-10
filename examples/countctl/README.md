@@ -1,10 +1,10 @@
 # countctl 文件字节计数客户端
 
-`countctl PORT FILE` 把一个二进制文件发给本机 IPv4 回环地址上的 [countd](../countd/README.md)。服务端回复的字节数与文件一致、且回复恰好在四字节后结束时，客户端才打印十进制计数并以 0 退出。输入文件可以为空，最大为 65,536 字节。标准输出可直接用于脚本。
+`countctl PORT FILE` 把一个二进制文件发给本机 IPv4 回环地址上的 [countd](../countd/README.md)。也可以用 `countctl --address IP PORT FILE` 指定讲同一协议的 IPv4 或 IPv6 对端。服务端回复的字节数与文件一致、且回复恰好在四字节后结束时，客户端才打印十进制计数并以 0 退出。输入文件可以为空，最大为 65,536 字节。标准输出可直接用于脚本。
 
 ## 用两个终端试运行
 
-在仓库根目录，用 [`snapshot-cad2e06` 的工具链](https://github.com/gfushilu07-arch/sunbit/actions/runs/48299809995) 或包含相同接口的源码工具链运行以下命令。`countctl` 源码在当前仓库；上述历史归档内只有服务端。把解包目录加入 PATH，并保留其中的标准库。
+在仓库根目录构建本版 `bit`，将构建目录加入 PATH，使用同一提交的标准库。当前客户端调用了新增的 `net::parse_ip`。
 
 在第一个终端启动一次性服务。
 
@@ -21,6 +21,8 @@ bit run --project examples/countctl/bit.project --locked --offline -- 12345 requ
 
 Windows PowerShell 可用 `[IO.File]::WriteAllBytes("$PWD/request.bin", [byte[]](97,98,99))` 创建相同文件，再执行同一条 `bit run` 命令。客户端应打印 `3`，服务端应打印 `STOP 1 0`。需要独立可执行文件时，运行 `bit build --project examples/countctl/bit.project --locked --offline -O2 -o countctl`，Windows 输出名用 `countctl.exe`。
 
+若服务端监听 IPv6 回环地址，第二个命令末尾改为 `--address ::1 12345 request.bin`。仓库自带的 `countd` 默认监听 `127.0.0.1`。IP 与十进制端口分别传入。
+
 ## 输入、输出和错误
 
 - 客户端在连接前读取并关闭输入文件，读到第 65,537 个字节即拒绝。读取失败或文件超限不会占用服务端的连接名额。
@@ -30,5 +32,7 @@ Windows PowerShell 可用 `[IO.File]::WriteAllBytes("$PWD/request.bin", [byte[]]
 ## 设计和复验
 
 [SUNB-26](https://multica.ai/sunbit/issues/01a25aea-b8d1-77c1-9396-f52e1b53b5d5) 沿用 [OpenBSD 7.7 nc 的 `-N` 行为](https://man.openbsd.org/OpenBSD-7.7/nc.1)，让服务端从写半关闭识别请求边界。[Go 1.25 的 `io.ReadFull`](https://github.com/golang/go/blob/go1.25.0/src/io/io.go) 将定长数据收齐与传输分片分开。countd 协议还要求四字节后紧接 EOF，因此客户端会多读一次，并对整个交换设置期限。实现只依赖 Sunbit 的标准库。
+
+[SUNB-32](https://multica.ai/sunbit/issues/01a25efd-6f0c-73ec-ad15-ada295b640c4) 采用严格十进制 IPv4 和网络字节序的 IPv6，覆盖压缩和末尾的 IPv4。Go 的 netip 也区分数值解析与名称解析，Rust 的 SocketAddrV6 支持数字 scope ID。libuv 的 IPv6 转换会跳过 zone 后缀；Sunbit 在标准库里显式校验并保留这个字段，解析过程无需创建执行器或加载宿主网络库。[Go 1.25 netip](https://github.com/golang/go/blob/go1.25.0/src/net/netip/netip.go) · [Rust 1.90 地址解析](https://github.com/rust-lang/rust/blob/1.90.0/library/core/src/net/parser.rs) · [libuv 1.53.0 inet](https://github.com/libuv/libuv/blob/v1.53.0/src/inet.c)
 
 在仓库根目录运行 `python3 test/countctl_cli.py --exe /path/to/bit`。测试从空缓存离线构建独立客户端和服务端，并用另一个可控制回复的 TCP 对端检查载荷字节、分段、截断、多余字节、拒绝标记和超时。

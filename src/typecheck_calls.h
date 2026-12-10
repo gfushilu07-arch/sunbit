@@ -427,7 +427,7 @@ inline void TypeCheck::CheckCallProtocol(Call *c, const MatchInfo &best) {
     }
     if (NetFunction(best.sf) && !ast.IsNetModule(c->line.fileidx) && !c->scopeop) {
         static const set<string_view> api = { "listen", "accept", "connect", "local_addr", "close", "read_some",
-                                              "write_some", "shutdown_write", "ipv4", "ipv6", "loopback" };
+                                              "write_some", "shutdown_write", "ipv4", "ipv6", "loopback", "parse_ip" };
         if (!api.count(best.sf->name)) Error(c, "the network driver is private");
     }
     if (IOFunction(best.sf) && !ast.IsIOModule(c->line.fileidx) && !c->scopeop && best.sf->name != "read_at" &&

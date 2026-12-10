@@ -24,20 +24,28 @@ def result(code, out, err, expected_code, stdout=b"", error=None):
 
 
 @contextmanager
-def listener():
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
+def listener(address="127.0.0.1"):
+    family = socket.AF_INET6 if ":" in address else socket.AF_INET
+    with socket.socket(family, socket.SOCK_STREAM) as sock:
+        sock.bind((address, 0))
         sock.listen()
         sock.settimeout(15)
         yield sock, str(sock.getsockname()[1])
 
 
-def wire_case(cmd, env, work, source, data, reply, error=None, *, hold_open=False):
-    with listener() as (sock, port):
+def wire_case(cmd, env, work, source, data, reply, error=None, *, hold_open=False, address=None):
+    options = ["--address", address] if address else []
+    with listener(address or "127.0.0.1") as (sock, port):
         started = time.monotonic()
-        p = subprocess.Popen([*cmd, port, source], cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p = subprocess.Popen([*cmd, *options, port, source], cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
-            peer, _ = sock.accept()
+            try:
+                peer, _ = sock.accept()
+            except TimeoutError as exc:
+                if p.poll() is None:
+                    raise
+                out, err = p.communicate()
+                raise AssertionError((sock.getsockname(), p.returncode, out, err)) from exc
             with peer:
                 peer.settimeout(10)
                 body = bytearray()
@@ -72,10 +80,12 @@ def suite(cmd, env, work, service):
         p = subprocess.run([*cmd, *args], cwd=work, env=env, capture_output=True, timeout=20)
         result(p.returncode, p.stdout, p.stderr, code, out, error)
 
-    usage = b"usage: countctl PORT FILE\n"
+    usage = b"usage: countctl [--address IP] PORT FILE\n"
     invoke(["--help"], out=usage)
     for port in ["0", "65536", "-1", "abc"]:
         invoke([port, source], 2, error=usage.rstrip())
+    for address in ("localhost", "127.0.0.256", "[::1]", "::1%nope"):
+        invoke(["--address", address, "80", source], 2, error=b"invalid numeric IP address")
     with listener() as (sock, port):
         invoke([port, source.with_suffix(".missing")], 1, error=b"cannot open")
         source.write_bytes(bytes(65537))
@@ -106,6 +116,8 @@ def suite(cmd, env, work, service):
     data = bytes(range(256)) * 19 + b"\xff"
     source.write_bytes(data)
     expected = len(data).to_bytes(4, "big")
+    for address in ("127.0.0.1", "::1"):
+        wire_case(cmd, env, work, source, data, [expected], address=address)
     for reply, error in [
         ([expected[:1], expected[1:3], expected[3:]], None),
         ([expected[:3]], b"incomplete reply"),
@@ -152,7 +164,7 @@ def main():
         for opt in ("-O0", "-O2"):
             suite([build("countctl", opt)], standalone_environment(), w, service)
             suite([bit, "run", opt, *flags("countctl"), "--"], env, w, service)
-            print(f"{opt} native and JIT: countd round trips, reply framing, errors and deadline passed", flush=True)
+            print(f"{opt} native and JIT: IPv4/IPv6 round trips, reply framing, errors and deadline passed", flush=True)
         if any(lock.read_bytes() != original for lock, original in locks.items()):
             raise AssertionError("offline client or server build changed its lock")
 
