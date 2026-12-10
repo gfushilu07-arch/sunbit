@@ -235,7 +235,7 @@ endif()
 # frames are unwound with their unwind data instead.
 if(NOT MSVC)
     set_source_files_properties(src/jit_runtime.c PROPERTIES
-        COMPILE_OPTIONS -fno-omit-frame-pointer)
+        COMPILE_OPTIONS "-fno-omit-frame-pointer;$<$<C_COMPILER_ID:GNU>:-ffp-contract=off>")
 endif()
 set_property(TARGET goose PROPERTY C_STANDARD 11)
 

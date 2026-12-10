@@ -51,6 +51,10 @@ def check(bit, work):
                              (("-O1", "--debug-info", "--debug"), b"-O1")]:
             result = suite(backend, "--stats", *flags, code=1)
             overflow(result)
+            if backend == "--jit" and flags == ("-g",):
+                frames = [line for line in result.stderr.splitlines() if line.startswith(b"  at ")]
+                if frames != [b"  at next (a_overflow_test.goose:6)", b"  at main (a_overflow_test.goose:13)"]:
+                    raise AssertionError(f"unexpected JIT overflow backtrace: {frames!r}")
             stats(result, level, level, level)
         # Explicit optimization after -g also wins. Only preflight and the selected test compile.
         selected = suite(backend, "-g", "-O2", "--stats", second)

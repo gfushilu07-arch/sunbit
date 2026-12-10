@@ -58,22 +58,33 @@ def previous_package(archive, work, target):
     return version, work / folder
 
 
+# Original finite service from 8bf32123. Later versions share its manifest and lock.
+FINITE_COUNTD_DIGESTS = {
+    "bit.lock": "bb4893aaa66aa218b94caee6b75cc9577f296ec6966b256091ee47b0c65c2586",
+    "bit.project": "3533c199333e6065e4930391d81795fdafdbd85cb092090bd5649cdf256df06e",
+    "main.goose": "8771d1efca96e55e61a79e5c13506d796d9e68113e0f58e0e4439ee035bed555",
+}
+
+
+def finite_countd_source(original):
+    files = {}
+    for name, expected in FINITE_COUNTD_DIGESTS.items():
+        data = (original / name).read_bytes()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise ValueError(f"countd: unexpected original {name}")
+        files[name] = data
+    return files
+
+
 def check_countd_rollback(previous_bit, bit, original, current, work, env, target, previous_version, run):
     """Rebuild the same finite service before upgrade, after upgrade and on rollback."""
     from countd_service import request, server
-    import shutil
 
+    baseline = finite_countd_source(original)
     project = work / "source"
     project.mkdir(parents=True)
-    names = ("main.goose", "bit.project", "bit.lock")
-    baseline = {name: (original / name).read_bytes() for name in names}
-    # Original finite project from 8bf32123. A different but valid lock can
-    # survive all three builds unchanged and still invalidate the comparison.
-    lock_digest = hashlib.sha256(baseline["bit.lock"]).hexdigest()
-    if lock_digest != "bb4893aaa66aa218b94caee6b75cc9577f296ec6966b256091ee47b0c65c2586":
-        raise ValueError("countd: unexpected original lock")
-    for name in names:
-        shutil.copyfile(original / name, project / name)
+    for name, data in baseline.items():
+        (project / name).write_bytes(data)
     if previous_version == "snapshot-97d00b2":
         # This release predates group readiness. A different failure is not evidence
         # for the advertised minimum toolchain version.
@@ -96,7 +107,7 @@ def check_countd_rollback(previous_bit, bit, original, current, work, env, targe
                 raise ValueError(f"countd {stage}: {proc.returncode}, {out!r}, {err!r}")
         if any((project / name).read_bytes() != data for name, data in baseline.items()):
             raise ValueError(f"countd {stage} changed its original project")
-        print(f"countd {stage}: replies 0, 16, 257, STOP 3 0, lock {lock_digest}", flush=True)
+        print(f"countd {stage}: replies 0, 16, 257, STOP 3 0, lock {FINITE_COUNTD_DIGESTS['bit.lock']}", flush=True)
 
 
 def check_preview(bit, work, env, target, run):

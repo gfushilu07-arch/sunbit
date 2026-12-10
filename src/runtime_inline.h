@@ -105,7 +105,10 @@ R"GSRT(/* Every float operation rounds on its own. A C compiler may otherwise
    then print other digits there than TinyCC and other targets give it. */
 #if defined(__clang__)
 #pragma clang fp contract(off)
-#elif defined(__GNUC__) && !defined(__TINYC__)
+#elif defined(__GNUC__) && !defined(__TINYC__) && !defined(GS_HOSTED_JIT)
+/* The GCC-hosted JIT sets this on the command line alongside
+   -fno-omit-frame-pointer. A GCC optimize pragma here can reset that
+   option and break the frame chain used for debug backtraces. */
 #pragma GCC optimize("fp-contract=off")
 #elif defined(_MSC_VER)
 #pragma fp_contract(off)
