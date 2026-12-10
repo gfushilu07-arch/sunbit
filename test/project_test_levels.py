@@ -4,7 +4,12 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from packidx_cli import run
+from release_project import run
+
+
+def expect_report(result, lines, diagnostic=b""):
+    if result.stdout.splitlines() != lines or diagnostic not in result.stderr:
+        raise AssertionError(f"{result.args}: unexpected test report\n{result.stdout!r}\n{result.stderr!r}")
 
 
 def optimization_levels(bit, work):
@@ -36,25 +41,26 @@ fn main() {
 
     def suite(*args, code=0):
         return run([bit, "test", "--project", project / "bit.project", "--locked", "--offline", *args],
-                   cwd=work, env=env, code=code)
+                   cwd=work, env=env, expected_code=code)
 
     failure = b"checkfree fn total calls read_at"
     for backend in ("--jit", "--native"):
         failed = suite(backend, relative, "-O2", "-O0", code=1)
-        assert failure in failed.stderr and failed.stdout.splitlines()[-1] == b"0 passed, 1 failed", failed
+        expect_report(failed, [b"FAIL tests/level_test.goose (exit 1)", b"0 passed, 1 failed"], failure)
         for level in ("-O1", "-O2"):
             ok = suite("-O0", backend, level)
-            assert ok.stdout.splitlines() == [b"ok tests/level_test.goose", b"1 passed, 0 failed"], ok
+            expect_report(ok, [b"ok tests/level_test.goose", b"1 passed, 0 failed"])
     # Listing checks the app at the selected level but never compiles the test.
-    assert suite("--list", "-O0").stdout.splitlines() == [relative.encode()]
+    expect_report(suite("--list", "-O0"), [relative.encode()])
     (project / "main.goose").write_text(source)
     failed = suite("--list", "-O0", code=1)
-    assert failure in failed.stderr and not failed.stdout, failed
-    assert suite("--list").stdout.splitlines() == [relative.encode()]
+    expect_report(failed, [], failure)
+    expect_report(suite("--list"), [relative.encode()])
     for arg in ("-O", "-O3", "-O10"):
         failed = suite("--list", arg, code=1)
-        assert b"invalid or conflicting argument " + arg.encode() in failed.stderr and not failed.stdout, failed
-    assert lock.read_bytes() == original
+        expect_report(failed, [], b"invalid or conflicting argument " + arg.encode())
+    if lock.read_bytes() != original:
+        raise AssertionError("project tests modified bit.lock")
 
 
 if __name__ == "__main__":
