@@ -39,3 +39,28 @@ python3 bench/countd/steady.py --exe build/bit --output extended.json --backend 
 - macOS 用 `lsof -nP -a -p PID -Ff` 仅计数字编号的描述符，排除工作目录和映射文件条目，`ps -o rss=` 读取当前 RSS。Linux 用 [procfs](https://github.com/prometheus/procfs/blob/v0.16.1/proc.go) 中的 `/proc/PID/fd`，以及 [进程状态](https://man7.org/linux/man-pages/man5/proc_pid_status.5.html) 的 `VmRSS` 近似值。
 - Windows 使用 [GetProcessHandleCount](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesshandlecount) 与 [GetProcessMemoryInfo](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getprocessmemoryinfo) 的 `WorkingSetSize`。与 [psutil 7.0.0 的 Windows 实现](https://github.com/giampaolo/psutil/blob/release-7.0.0/psutil/_pswindows.py) 对照后复用了仓库的 Windows 计数器结构，避免引入外部 Python 包。`check_sampler.py` 在三种系统均观测到子进程明确打开后又关闭的 32 个资源，以及触及页后的常驻集变化。审计后，校准用例会触及 32 MiB 的匿名映射，再解除映射，分别要求观察到至少 8 MiB 的上升和下降，以捕捉误用峰值的实现。
 - 执行器[复用任务槽并释放连接、等待项和任务结果](../../src/runtime/runtime_tasks.h)，暂存的槽表容量可保留至执行器退出。系统工作集还包括分配器保留页、代码以及 JIT 所在编译器的页面。进程采样无法把每一页准确归因，也看不到采样间的瞬时峰值。当前结果没有显示逐批的资源累积，更小的泄漏仍可能低于测量分辨率。多客户端延迟和吞吐需要独立验证。
+
+## 多客户端吞吐与延迟
+
+2026-12-10 使用同一个 `snapshot-cad2e06` 编译器，以原锁和原生 `-O2` 分别构建串行服务与最多同时处理四个连接的服务。两版的清单和锁逐字节相同。每次请求都新建本机 IPv4 连接，发送数据并半关闭写端，随后核对四字节回复和 EOF。四个客户端持续发请求，每个客户端收到回复后再发下一个。[SUNB-27](https://multica.ai/sunbit/issues/01a25e25-d1aa-7f3b-b608-42512ef65070) · [串行源码](https://github.com/gfushilu07-arch/sunbit/blob/27c2bea43276b1398a1dcac2b99ebae0a1c30df9/examples/countd/main.goose) · [并发源码](https://github.com/gfushilu07-arch/sunbit/blob/1d3cb314a6acf3717eaeca540e0776e76ab2ff30/examples/countd/main.goose)
+
+纯快速负载中的客户端发完数据立即半关闭。混合负载中，每八个请求有一个在发送后等待 25 ms 再半关闭。每个进程先预热 32 个请求，再计时 256 个请求，最后须输出 `STOP 288 0` 并以 0 退出。各负载做四轮，逐轮交换两版服务的测试先后顺序。
+
+| 平台及逐请求数据 | 负载 | 串行请求/秒 | 四连接请求/秒 | 串行快速请求 P95（ms） | 四连接快速请求 P95（ms） |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [macOS arm64 · Apple M1](results/latency-macos-arm64.json) | 纯快速 | 6,760 | 6,216 | 0.854 | 1.049 |
+| macOS arm64 | 混合 | 265 | 1,014 | 30.891 | 0.887 |
+| [Windows x64 · MSVC](results/latency-windows-x64.json) | 纯快速 | 703 | 2,349 | 24.151 | 13.628 |
+| Windows x64 | 混合 | 236 | 791 | 36.683 | 9.007 |
+| [Linux x64 · Ubuntu 22.04 / WSL2](results/latency-linux-x64.json) | 纯快速 | 3,657 | 3,639 | 1.490 | 1.508 |
+| Linux x64 | 混合 | 270 | 1,124 | 28.472 | 0.540 |
+
+吞吐取四轮请求率的中位数，包含两类请求。延迟从客户端尝试建立连接开始，到校验回复并关闭连接为止。每轮先对快速请求的耗时排序，取第 `ceil(0.95 × 样本数)` 个，再对四轮 P95 取中位数。混合负载每轮包含 224 个快速请求和 32 个延迟半关闭的请求，JSON 也保留了后者的分位数和所有请求按提交顺序排列的纳秒读数。
+
+混合负载下，三种环境的快速请求 P95 均下降，吞吐提高约 3.3 至 4.2 倍。纯快速负载中，macOS 的吞吐中位数下降约 8%，Linux 两版接近，Windows 在这台机器上提高。数字包含本机 TCP 栈、Python 客户端调度和连接建立开销。固定客户端数的闭环负载会随服务变慢而降低发起频率，适用范围是本实验的四个同步客户端。固定到达率下的排队延迟需要另行测量。[Redis 基准测试方法](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/benchmarks/) · [wrk2 的到达率与延迟记录](https://github.com/giltene/wrk2/tree/44a94c17d8e6a0bac8559b53da76848e430cb7a7) · [NSDI 的开环与闭环比较](https://static.usenix.org/events/nsdi06/tech/full_papers/schroeder/schroeder_html/index.html)
+
+从仓库根目录运行以下命令。脚本从本地 Git 读取固定的串行版本，并以当前工作树的 `examples/countd` 作为并发版。仅有导出文件时，可用 `--serial-project` 传入串行版工程目录。要复现表中的并发版，使用上方固定提交的工程目录作为 `--project`。程序会核对两版清单与锁的摘要，并校验每次构建前后的工程文件。
+
+```sh
+python3 bench/countd/latency.py --exe /path/to/bit --output countd-latency.json
+```
