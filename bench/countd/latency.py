@@ -19,6 +19,12 @@ from countd_service import request, server
 from release_target import standalone_environment
 
 SERIAL_REV = "27c2bea43276b1398a1dcac2b99ebae0a1c30df9"
+# The equivalence of an exported baseline must also be checkable without Git.
+SERIAL_FILES = {
+    "bit.project": "3533c199333e6065e4930391d81795fdafdbd85cb092090bd5649cdf256df06e",
+    "bit.lock": "bb4893aaa66aa218b94caee6b75cc9577f296ec6966b256091ee47b0c65c2586",
+    "main.goose": "fd077102693bdc75069c7cb948a15768da2b5d7f69cb8b72279a2c884745af9c",
+}
 FILES = ("bit.project", "bit.lock", "main.goose")
 WARMUP = 32
 SLOW_EVERY = 8
@@ -36,6 +42,8 @@ def prepare_project(work, label, source, bit, env):
             data = (source / name).read_bytes()
         (project / name).write_bytes(data)
         hashes[name] = hashlib.sha256(data).hexdigest()
+        if label == "serial" and hashes[name] != SERIAL_FILES[name]:
+            raise ValueError(f"serial baseline {name} differs from {SERIAL_REV}")
     executable = project / ("countd" + bit.suffix)
     cache = str(project / "cache")
     subprocess.run([bit, "build", "-O2", "--locked", "--offline", "-o", executable], cwd=project,
@@ -95,6 +103,8 @@ def main():
     args = parser.parse_args()
     if args.clients < 1 or args.requests < 8 or args.rounds < 1:
         parser.error("require at least one client, eight requests and one round")
+    if args.clients > args.requests:
+        parser.error("--clients cannot exceed the number of measured requests")
     bit = args.exe.resolve()
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GOOSE_", "SUNBIT_")) or k == "GOOSE_CC"}
     env["GIT_ALLOW_PROTOCOL"] = ""
